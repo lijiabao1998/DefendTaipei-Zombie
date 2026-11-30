@@ -26,6 +26,7 @@ pub mod fortify;
 pub mod interiors;
 pub mod roofs;
 pub mod street;
+pub mod temple;
 pub mod textures;
 pub mod upstairs;
 pub mod wreckage;
@@ -117,7 +118,9 @@ pub fn build_chunk(w: &WorldData, key: ChunkKey, lod: Lod) -> ChunkMeshes {
     street::props(&w.props, min, max, lod == Lod::Far, &mut merged);
     let mut buildings = Vec::new();
     for b in &w.blds {
-        if b.c.x < min.x || b.c.y < min.y || b.c.x >= max.x || b.c.y >= max.y {
+        // v24.15 the walk-in temple stands where these were
+        if w.is_replaced(b.id) || b.c.x < min.x || b.c.y < min.y || b.c.x >= max.x || b.c.y >= max.y
+        {
             continue;
         }
         let mut m = build::building(b, lod);
@@ -198,7 +201,7 @@ pub(crate) struct MapMeshGeometry {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct MapMeshMaterial(pub Mat);
 
-fn material(m: &MapMaterials, k: Mat) -> Handle<StandardMaterial> {
+pub(crate) fn material(m: &MapMaterials, k: Mat) -> Handle<StandardMaterial> {
     match k {
         Mat::Wall(i) => m.walls[i as usize % m.walls.len()].clone(),
         Mat::Roof(i) => m.roofs[i as usize % m.roofs.len()].clone(),
@@ -479,7 +482,7 @@ fn spatial_refresh_due(anchor: Option<Vec2>, position: Vec2, distance: f32) -> b
 fn detail_candidates(w: &WorldData, p: Vec2, live: &HashMap<u32, Entity>) -> VecDeque<u32> {
     let discovery_radius = DETAIL_IN + DETAIL_QUERY_REFRESH_METRES;
     let mut candidates: Vec<_> = w
-        .blds_in(p - discovery_radius, p + discovery_radius)
+        .live_blds_in(p - discovery_radius, p + discovery_radius)
         .into_iter()
         .filter(|id| {
             !live.contains_key(id)
@@ -659,7 +662,9 @@ mod streaming_work_tests {
             .blds
             .iter()
             .find(|b| {
-                exterior::classify(b) == exterior::Typology::Walkup
+                // a building the player can meet (not one under the walk-in temple)
+                !data.is_replaced(b.id)
+                    && exterior::classify(b) == exterior::Typology::Walkup
                     && !exterior::plan(b, data).balconies.is_empty()
                     && commercial::plan(b, data).is_some_and(|plan| !plan.panels.is_empty())
                     && data.bld_at(b.c).is_some_and(|inside| inside.id == b.id)
@@ -908,9 +913,9 @@ fn cutaway(
     };
     let p = player.translation.xz();
     let w = world();
-    let inside = w.bld_at(p).map(|b| b.id);
+    let inside = w.live_bld_at(p).map(|b| b.id);
     let mut front: HashSet<u32> = HashSet::new();
-    for id in w.blds_in(p - 40.0, p + 40.0) {
+    for id in w.live_blds_in(p - 40.0, p + 40.0) {
         let b = &w.blds[id as usize];
         if exterior_blocks_camera(b, p) {
             front.insert(id);

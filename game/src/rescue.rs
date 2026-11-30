@@ -86,14 +86,14 @@ pub fn floor_words(f: u8, lang: Language) -> String {
 /// nearest named street; a marked spot within 15 m. Seeded by the day and karma.
 pub fn pick_call(day: u32, karma: i32, from: Vec2, home: Option<Vec2>) -> Option<Rescue> {
     let w = crate::map::world();
-    let home_b = home.and_then(|h| w.bld_at(h)).map(|b| b.id);
+    let home_b = home.and_then(|h| w.live_bld_at(h)).map(|b| b.id);
     let cand: Vec<_> = w
         .stairs
         .iter()
         .filter(|s| {
             let b = &w.blds[s.building as usize];
             let d = b.c.distance(from);
-            s.floors >= 3 && Some(b.id) != home_b && d > 80.0 && d < 320.0
+            s.floors >= 3 && Some(b.id) != home_b && !w.is_replaced(b.id) && d > 80.0 && d < 320.0
         })
         .collect();
     if cand.is_empty() {

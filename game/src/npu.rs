@@ -302,7 +302,7 @@ fn step_tactical_field(
         for x in 0..GRID_N {
             let wx = min_world.x + (x as f32 + 0.5) * CELL_M;
             let p = Vec2::new(wx, wz);
-            if world.bld_at(p).is_some() {
+            if world.live_bld_at(p).is_some() {
                 cover[z * GRID_N + x] = 96;
             }
         }

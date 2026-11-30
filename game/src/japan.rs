@@ -144,7 +144,7 @@ pub fn liaison_spot(w: &std::sync::Arc<crate::map::WorldData>, c: Vec2) -> Optio
     let mut cand: Vec<_> = w
         .blds
         .iter()
-        .filter(|b| b.door.is_some() && !b.fill)
+        .filter(|b| b.door.is_some() && !b.fill && !w.is_replaced(b.id))
         .filter(|b| (140.0..280.0).contains(&b.c.distance(c)))
         .collect();
     cand.sort_by_key(|b| b.id);
@@ -893,7 +893,7 @@ fn free_near(obstacles: &crate::map::Obstacles, p: Vec2) -> Vec2 {
     for r in 0..12 {
         for k in 0..8 {
             let q = p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r as f32 * 2.0;
-            if !obstacles.blocked(q, 1.0) && crate::map::world().bld_at(q).is_none() {
+            if !obstacles.blocked(q, 1.0) && crate::map::world().live_bld_at(q).is_none() {
                 return q;
             }
         }

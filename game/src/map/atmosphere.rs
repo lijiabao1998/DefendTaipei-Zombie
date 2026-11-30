@@ -472,6 +472,16 @@ fn apply_shadow_policy(
     }
 }
 
+/// A planned light source that is still there (the temple replaced some buildings).
+fn source_stands(w: &super::WorldData, source: LightSource) -> bool {
+    match source {
+        LightSource::Sign { building_id } | LightSource::Arcade { building_id, .. } => {
+            !w.is_replaced(building_id)
+        }
+        LightSource::Street { .. } => true,
+    }
+}
+
 /// Fog and clear colour follow the time of day and rain; the sun moves across
 /// the sky with the hour and its shadows follow the player (`dayLight` in main.ts).
 #[allow(clippy::type_complexity)]
@@ -585,7 +595,19 @@ fn update_lights(
         for (slot, _, _) in &lights {
             current[slot.slot] = slot.site;
         }
-        let desired = sites.index.select(&sites.sites, player, &current);
+        // v24.15 the signs and arcades of the buildings under the temple are gone
+        let w = world();
+        let desired = sites
+            .index
+            .select(&sites.sites, player, &current)
+            .map(|id| {
+                id.filter(|id| {
+                    sites
+                        .index
+                        .index_of(*id)
+                        .is_none_or(|i| source_stands(w, sites.sites[i].source))
+                })
+            });
         for (mut slot, _, _) in &mut lights {
             slot.target = desired[slot.slot];
         }
@@ -632,7 +654,7 @@ fn rain_positions(center: Vec2, elapsed: f32, amount: f32) -> Vec<[f32; 3]> {
         let y =
             (hash(i, 227) * 13.0 - elapsed * (9.0 + hash(i, 761) * 3.0)).rem_euclid(13.0) + 0.35;
         let p = Vec3::new(center.x + x + y * 0.08, y, center.y + z - y * 0.04);
-        if w.bld_at(p.xz()).is_some() {
+        if w.live_bld_at(p.xz()).is_some() || super::temple::under_roof(p.xz()) {
             continue;
         }
         let tail = p + Vec3::new(0.055, 0.68 + hash(i, 349) * 0.34, -0.025);

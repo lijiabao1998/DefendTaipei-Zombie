@@ -210,6 +210,10 @@ pub struct WorldData {
     pub wrecks: Vec<super::wreckage::Wreck>,
     /// v23.4 stairwells of multi-storey buildings, sorted by building id.
     pub stairs: Vec<super::upstairs::Stair>,
+    /// v24.15 buildings the walk-in Longshan Temple stands on, sorted. They stay
+    /// in the planned data above (ids, random streams, audited world identity);
+    /// the runtime neither draws nor enters them and drops their walls and furniture.
+    pub replaced: Vec<u32>,
 }
 
 const BG: f32 = 16.0;
@@ -284,6 +288,7 @@ impl WorldData {
             checkpoints: Vec::new(),
             wrecks: Vec::new(),
             stairs: Vec::new(),
+            replaced: Vec::new(),
         };
         for (ri, r) in w.roads.iter().enumerate() {
             let hw = r.w / 2.0;
@@ -340,7 +345,47 @@ impl WorldData {
         super::wreckage::install(&mut w);
         super::interiors::install(&mut w);
         super::upstairs::install(&mut w);
+        // after all planning, so nothing planned above can see the temple
+        w.replaced = super::temple::replaced_ids(&w);
         w
+    }
+
+    /// A building the walk-in temple replaced: still planned, never met.
+    pub fn is_replaced(&self, id: u32) -> bool {
+        self.replaced.binary_search(&id).is_ok()
+    }
+
+    /// Inside the footprint of a replaced building, where its furniture stood.
+    pub fn in_replaced(&self, p: Vec2) -> bool {
+        self.replaced.iter().any(|&id| {
+            let b = &self.blds[id as usize];
+            p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && pip(p, &b.pts)
+        })
+    }
+
+    /// The building at p as the player meets it: `bld_at` without the buildings
+    /// the temple replaced. Planning keeps using `bld_at` and the original city.
+    pub fn live_bld_at(&self, p: Vec2) -> Option<&Bld> {
+        let k = ((p.x / BG).floor() as i32, (p.y / BG).floor() as i32);
+        self.bld_grid
+            .get(&k)?
+            .iter()
+            .map(|&i| &self.blds[i as usize])
+            .find(|b| {
+                !self.is_replaced(b.id)
+                    && p.x > b.min.x
+                    && p.x < b.max.x
+                    && p.y > b.min.y
+                    && p.y < b.max.y
+                    && pip(p, &b.pts)
+            })
+    }
+
+    /// `blds_in` without the buildings the temple replaced.
+    pub fn live_blds_in(&self, min: Vec2, max: Vec2) -> Vec<u32> {
+        let mut v = self.blds_in(min, max);
+        v.retain(|&id| !self.is_replaced(id));
+        v
     }
 
     pub fn play_bounds(&self) -> (Vec2, Vec2) {
