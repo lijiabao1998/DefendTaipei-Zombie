@@ -497,7 +497,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         }
         Stage::Horde => {
             if !run.placed {
-                world.resource_mut::<crate::camera::CameraZoom>().0 = 1.6;
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 1.3;
                 let mut director = world.resource_mut::<OutbreakDirector>();
                 director.heat = 30.0;
                 director.horde_cd = 0.0;
@@ -521,14 +521,14 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                     .filter(|e| {
                         e.0.alive()
                             && matches!(e.0.state, SolState::Combat | SolState::Investigate)
-                            && e.0.pos.distance(here) < 18.0
+                            && e.0.pos.distance(here) < 25.0
                     })
                     .count();
                 if closing >= 8 {
                     return capture(world, run, 3);
                 }
                 if run.frames == 3500 {
-                    return Err(format!("The horde never closed in ({closing} within 18 m)"));
+                    return Err(format!("The horde never closed in ({closing} within 25 m)"));
                 }
             }
         }

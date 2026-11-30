@@ -84,8 +84,10 @@ by up to 15 %. The hard cap is 160, plus 36 for a horde. Infected beyond 70 m
 think every third frame.
 
 **Hordes.** Each survivor gunshot adds one point of heat, which fades at 0.11
-per second. At 14 heat (and at most every 150 s) a horde of 12 + 2 × day infected
-arrives from one side of the street, already heading for the shooter.
+per second. At 14 heat (and at most every 150 s, and not in the first 90 s after a
+start or Continue) a horde of 12 + 2 × day infected appears 46–66 m away on one
+side of the street and runs at full chase speed for the place the shots came
+from, searching there for up to 60 s.
 
 ## Infection
 

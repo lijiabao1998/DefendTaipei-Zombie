@@ -319,6 +319,8 @@ const HEAT_SHOT: f32 = 1.0;
 const HEAT_DECAY: f32 = 0.11;
 const HORDE_HEAT: f32 = 14.0;
 const HORDE_CD: f32 = 150.0;
+/// Seconds a horde keeps running at the shooter's last position before it searches.
+const HORDE_MEMORY: f32 = 60.0;
 
 /// A fresh infected standing at `pos`, facing `dir`.
 pub fn new_infected(id: u32, kind: EnemyKind, pos: Vec2, dir: f32) -> Soldier {
@@ -511,7 +513,7 @@ fn director(
         let side = director.rng.next_f32() * std::f32::consts::TAU;
         for _ in 0..size {
             let a = side + (director.rng.next_f32() - 0.5) * 1.6;
-            let r = 58.0 + director.rng.next_f32() * 28.0;
+            let r = 46.0 + director.rng.next_f32() * 20.0;
             let p = here + Vec2::from_angle(a) * r;
             if obstacles.blocked(p, 0.6) || home.is_some_and(|h| h.distance(p) < HOME_CLEAR) {
                 continue;
@@ -519,11 +521,12 @@ fn director(
             let roll = director.rng.next_f32();
             let kind = pick_kind(day.max(2), night, roll);
             let id = director.take_id();
+            // A horde runs at the gunfire at full chase speed, not a curious amble.
             let mut s = new_infected(id, kind, p, a + std::f32::consts::PI);
-            s.state = SolState::Investigate;
-            s.target = Some(here);
-            s.timer = 45.0;
-            s.alert = 0.8;
+            s.state = SolState::Combat;
+            s.last_seen = Some(here);
+            s.timer = HORDE_MEMORY;
+            s.alert = 1.0;
             spawn_infected(&mut commands, s);
         }
         notice.text = tr(
