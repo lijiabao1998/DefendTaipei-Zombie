@@ -6,7 +6,7 @@ An **Android-first Rust + Bevy** survival game with a shared desktop development
 
 The playable campaign now follows a **fictional infection disaster of unknown cause and calendar date**. Residents share supplies through Wanhua Mutual Aid, Neighbourhood Watch holds local routes, and River Relief provides radio contact, air support and helicopter evacuation. The opposing Cordon Militia are human breakaway cordon units controlling stores and junctions.
 
-The opening, broadcasts, journal, conversations, equipment descriptions, district signs and endings use this setting in Traditional Chinese and English. Connecting all fifteen districts restores a relief corridor; it does not end the infection disaster. The inherited city layout, roles, items, vehicles, combat and survival timing remain in place.
+The opening, broadcasts, journal, conversations, equipment descriptions and endings use this setting in Traditional Chinese and English. Physical street notices retain Chinese text and now describe the fictional Cordon Militia's controls. Connecting all fifteen districts restores a relief corridor; it does not end the infection disaster. The inherited city layout, roles, items, vehicles, combat and survival timing remain in place.
 
 **Wave 2 reconstructs the world. Infected actors, infection mechanics and hordes belong to Wave 3 and are not implemented in this build.** Home and About state this scope. The existing helicopter extraction is playable; the reserved boat ending is not an available route. See [the world contract](docs/WORLD-WAVE2.md).
 
