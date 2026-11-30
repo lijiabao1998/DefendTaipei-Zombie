@@ -1,0 +1,767 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debuginfo in CI: Bevy debug symbols are multi-GB and slow to link.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  desktop-build:
+    name: Desktop build, tests and audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libasound2-plugins libudev-dev libwayland-dev libxkbcommon-dev pkg-config mesa-vulkan-drivers pulseaudio pulseaudio-utils python3-pil
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: Gradle retry behavior
+        run: bash scripts/test-gradle-assemble.sh
+
+      - name: Python update, signature and audio helpers
+        run: PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: cargo clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: cargo test (desktop)
+        run: cargo test --locked -p defend_taipei_zombie --lib
+
+      - name: Exterior geometry budget and world preservation
+        run: |
+          mkdir -p native-qa
+          cargo run --locked -p defend_taipei_zombie --example exterior_workload -- --check > native-qa/exterior-workload.json
+
+      - name: Ground vehicle shared geometry and placement inventory
+        run: |
+          mkdir -p native-qa
+          cargo run --locked -p defend_taipei_zombie --example vehicle_workload > native-qa/vehicle-workload.json
+
+      - name: City lighting source, selection and bounded workload gate
+        run: |
+          mkdir -p native-qa
+          cargo run --locked -p defend_taipei_zombie --example lighting_workload -- --check > native-qa/lighting-workload.json
+
+      - name: cargo build (desktop)
+        run: cargo build --locked -p defend_taipei_zombie --bin defend-taipei-zombie
+
+      - name: Capture actual native audio output
+        env:
+          BEVY_ASSET_ROOT: ${{ github.workspace }}/game
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          python3 scripts/audio_capture.py --binary target/debug/defend-taipei-zombie --out native-audio-qa
+          python3 scripts/verify-wave5-native.py --audio native-audio-qa/audio-output-report.json
+
+      - name: Upload native audio evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-audio-qa
+          path: native-audio-qa/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Share the tested desktop binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qa-binary
+          path: target/debug/defend-taipei-zombie
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload geometry and lighting inventories
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qa-workloads
+          path: native-qa/*-workload.json
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop-visuals:
+    name: Native GPU (${{ matrix.shard }})
+    needs: desktop-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [campaign, scenery, encounters]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libasound2-plugins libudev-dev libwayland-dev libxkbcommon-dev pkg-config mesa-vulkan-drivers pulseaudio pulseaudio-utils python3-pil
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-binary
+          path: target/debug
+
+      - run: chmod +x target/debug/defend-taipei-zombie
+
+      - name: Native GPU screenshots
+        env:
+          DEFEND_TAIPEI_ZOMBIE_QA_SHARD: ${{ matrix.shard }}
+          DEFEND_TAIPEI_ZOMBIE_QA_OUT: ${{ github.workspace }}/native-qa
+          DEFEND_TAIPEI_ZOMBIE_SAVE_DIR: ${{ runner.temp }}/defendtaipei-qa-save
+          DEFEND_TAIPEI_ZOMBIE_PERF: "0"
+          DEFEND_TAIPEI_ZOMBIE_QA_DEADLINE_SECS: "2700"
+          BEVY_ASSET_ROOT: ${{ github.workspace }}/game
+        run: |
+          export VK_ICD_FILENAMES="$(python3 -c 'from pathlib import Path; paths=sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")); print(paths[0] if paths else "")')"
+          test -n "$VK_ICD_FILENAMES"
+          if [ "$DEFEND_TAIPEI_ZOMBIE_QA_SHARD" = encounters ]; then
+            mkdir -p "$DEFEND_TAIPEI_ZOMBIE_SAVE_DIR"
+            cp game/tests/fixtures/wave6-android-save.json "$DEFEND_TAIPEI_ZOMBIE_SAVE_DIR/defendtaipei-zombie-v1.json"
+          fi
+          timeout 2760s target/debug/defend-taipei-zombie --qa > native-qa.log 2>&1
+
+      - name: Upload raw captures and game report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qa-${{ matrix.shard }}
+          path: |
+            native-qa/
+            native-qa.log
+          if-no-files-found: error
+          retention-days: 14
+
+  model-visuals:
+    name: Production model GPU galleries
+    needs: desktop-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-binary
+          path: target/debug
+      - name: Render actual production models
+        env:
+          DEFEND_TAIPEI_ZOMBIE_MODEL_QA_OUT: ${{ github.workspace }}/model-qa
+          BEVY_ASSET_ROOT: ${{ github.workspace }}/game
+        run: |
+          chmod +x target/debug/defend-taipei-zombie
+          export VK_ICD_FILENAMES="$(python3 -c 'from pathlib import Path; paths=sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")); print(paths[0] if paths else "")')"
+          test -n "$VK_ICD_FILENAMES"
+          timeout 420s target/debug/defend-taipei-zombie --model-qa > model-qa.log 2>&1
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path("model-qa")
+          report = json.loads((root / "model-qa-report.json").read_text())
+          assert report["success"], report
+          assert report["build_revision"] == os.environ["GITHUB_SHA"], report
+          assert report["expected_captures"] == len(report["captures"]) == 4, report
+          assert [len(capture["models"]) for capture in report["captures"]] == [16, 16, 12, 4], report
+          for capture in report["captures"]:
+              assert (root / capture["file"]).is_file(), capture
+              assert capture["size"] == [2048, 1536], capture
+              assert all(model["foreground_pixels"] >= 64 for model in capture["models"]), capture
+          PY
+      - name: Upload model evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-qa
+          path: |
+            model-qa/
+            model-qa.log
+          if-no-files-found: error
+          retention-days: 30
+
+  desktop:
+    name: Desktop (fmt, clippy, tests, native QA)
+    needs: [desktop-build, desktop-visuals, model-visuals]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all three GPU processes and the tested build
+        env:
+          BUILD_RESULT: ${{ needs.desktop-build.result }}
+          GPU_RESULT: ${{ needs.desktop-visuals.result }}
+          MODEL_RESULT: ${{ needs.model-visuals.result }}
+        run: test "$BUILD_RESULT" = success && test "$GPU_RESULT" = success && test "$MODEL_RESULT" = success
+
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-campaign
+          path: shard-data/campaign
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-scenery
+          path: shard-data/scenery
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-encounters
+          path: shard-data/encounters
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-workloads
+          path: native-qa
+
+      - name: Verify all 89 screenshots and the continuous save flow
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          /usr/bin/python3 scripts/join-native-qa.py shard-data native-qa
+          cat shard-data/campaign/native-qa.log shard-data/scenery/native-qa.log shard-data/encounters/native-qa.log > native-qa.log
+          /usr/bin/python3 - <<'PY'
+          import json
+          report = json.load(open("native-qa/qa-report.json"))
+          assert report["success"] and report["scope"] == "full_sharded", report
+          assert report["expected_captures"] == 89 and len(report["captures"]) == 89, report
+          exterior = [capture["exterior"] for capture in report["captures"] if "exterior" in capture]
+          assert len(exterior) == 6, report
+          assert {capture["scene"] for capture in exterior} == {"Townhouse", "Walkup", "Shophouse", "ServiceStair", "Rooftop", "Cutaway"}, report
+          assert sum(capture["cutaway_hidden"] for capture in exterior) == 1, report
+          for capture in exterior:
+              groups = [capture[name] for name in ("persistent_shell", "facade_detail", "roof_fittings")]
+              assert all(group["meshes"] > 0 and group["vertices"] >= 20 for group in groups), capture
+              assert sum(group["meshes"] for group in groups) == capture["total_meshes"], capture
+              assert sum(group["vertices"] for group in groups) == capture["total_vertices"], capture
+              assert all((group["in_main_view"] == 0) == capture["cutaway_hidden"] for group in groups), capture
+          commercial = [capture["commercial"] for capture in report["captures"] if "commercial" in capture]
+          assert len(commercial) == 5, report
+          assert {capture["scene"] for capture in commercial} == {"Arcade", "Food", "Essentials", "Night", "Blackout"}, report
+          for capture in commercial:
+              assert capture["visibility_measurement"] == "uploaded_batches_and_main_view_membership_not_pixel_occlusion", capture
+              assert capture["commercial_vertices"] >= 40 and capture["storefront_panels"] > 0, capture
+              for name in ("base_batches", "persistent_shell_batches"):
+                  group = capture[name]
+                  assert group["meshes"] > 0 and group["vertices"] > 0 and group["in_main_view"] > 0, capture
+          by_scene = {capture["scene"]: capture for capture in commercial}
+          arcade = by_scene["Arcade"]
+          assert arcade["arcade"] and arcade["storefront_panels"] >= 2 and arcade["secondary_fascia"], arcade
+          assert 8.0 <= arcade["frontage_width"] <= 16.0 and arcade["building_height"] <= 12.0, arcade
+          assert by_scene["Food"]["family"] == "Food" and by_scene["Food"]["canopy"] and by_scene["Food"]["blade"] and not by_scene["Food"]["arcade"], by_scene
+          assert by_scene["Essentials"]["family"] in ("Pharmacy", "Convenience"), by_scene
+          day, night, blackout = (by_scene[name] for name in ("Food", "Night", "Blackout"))
+          for key in ("building_id", "player", "camera", "zoom", "projected_bounds", "sign_index"):
+              assert day[key] == night[key] == blackout[key], (key, day, night, blackout)
+          assert night["night"] > 0.9 and night["power"] and 0 < night["active_lights"] <= 6, night
+          assert all(value > 0.8 for value in night["sign_emissive"]), night
+          assert blackout["night"] > 0.9 and not blackout["power"] and blackout["active_lights"] == 0, blackout
+          assert all(value == 0.0 for value in blackout["sign_emissive"]), blackout
+          streets = [capture["streets"] for capture in report["captures"] if "streets" in capture]
+          assert len(streets) == 4, report
+          assert {capture["scene"] for capture in streets} == {"Junction", "Scooters", "Taxi", "Truck"}, report
+          for capture in streets:
+              assert capture["visibility_measurement"] == "uploaded_batches_and_main_view_membership_with_marking_pixel_probes_not_full_occlusion", capture
+              assert capture["feature_vertices"] >= 40 and capture["batches"], capture
+              assert all(batch["uploaded"]["meshes"] > 0 and batch["uploaded"]["vertices"] > 0 and batch["uploaded"]["in_main_view"] > 0 for batch in capture["batches"]), capture
+              assert capture["marking_pixel_samples"] == len(capture["marking_pixels"]), capture
+              assert capture["marking_pixel_hits"] == sum(pixel["matched"] for pixel in capture["marking_pixels"]), capture
+              for pixel in capture["marking_pixels"]:
+                  paint, asphalt = pixel["paint_rgb"], pixel["asphalt_rgb"]
+                  luma = lambda rgb: (54 * rgb[0] + 183 * rgb[1] + 19 * rgb[2]) // 256
+                  assert pixel["paint_luma"] == luma(paint) and pixel["asphalt_luma"] == luma(asphalt), pixel
+                  assert pixel["matched"] == (min(paint) >= 165 and max(paint) - min(paint) <= 65 and luma(paint) - luma(asphalt) >= 35), pixel
+              if capture["marking_pixel_samples"]:
+                  assert capture["marking_pixel_hits"] * 4 >= capture["marking_pixel_samples"], capture
+          street_scenes = {capture["scene"]: capture for capture in streets}
+          junction = street_scenes["Junction"]
+          assert junction["road_segment"] and junction["junction_end"] in (0, 1), junction
+          assert junction["junction_clearance"] > 0 and junction["approach_arrow"] and junction["marking_pixel_samples"] >= 8, junction
+          scooters = street_scenes["Scooters"]
+          assert scooters["prop_kinds"].count("Scooter") >= 2 and scooters["prop_kinds"].count("Lamp") == 1, scooters
+          assert scooters["parking_bays"] >= 2 and scooters["marking_pixel_samples"] >= 8, scooters
+          assert street_scenes["Taxi"]["prop_kinds"] == ["Taxi"], street_scenes["Taxi"]
+          assert street_scenes["Truck"]["prop_kinds"] == ["Truck"], street_scenes["Truck"]
+          # Fixed order from the complete, successful CI79 raw report (62 captures).
+          # Adding a development subset or renaming/deleting an earlier scene cannot pass.
+          original_stages = """01-title-landscape
+          02-title-portrait
+          02-settings-audio-portrait
+          02-settings-audio-small-landscape
+          02-settings-game-portrait
+          02-settings-performance-portrait
+          02-settings-performance-small-landscape
+          02-settings-diagnostics-portrait
+          02a-title-small-portrait
+          02b-survivor-portrait
+          02c-survivor-small-landscape
+          02d-briefing-small-landscape
+          02e-briefing-portrait
+          03-prologue
+          04-playing
+          04a-streetscape-portrait
+          04a1-streetscape-scale70-portrait
+          04b-entrance-landscape
+          04c-door-open-landscape
+          04d-door-closed-landscape
+          04d1-barricaded-portrait
+          04d2-barricade-blocked-portrait
+          04d3-barricade-removed-landscape
+          04d4-barricade-inventory-portrait
+          04d5-shop-interior-landscape
+          04d6-scavenge-portrait
+          04d7-scavenge-partial-portrait
+          04d8-scavenge-small-landscape
+          04d9-scavenge-empty-portrait
+          04d10-shop-depleted-landscape
+          04d11-home-interior-portrait
+          04d12-exterior-townhouse-landscape
+          04d13-exterior-walkup-landscape
+          04d14-exterior-shophouse-landscape
+          04d15-exterior-service-stair-landscape
+          04d16-exterior-rooftop-landscape
+          04d17-exterior-cutaway-portrait
+          04d18-commercial-arcade-landscape
+          04d19-commercial-food-landscape
+          04d20-commercial-essentials-landscape
+          04d21-commercial-night-landscape
+          04d22-commercial-blackout-landscape
+          04d23-streets-junction-landscape
+          04d24-streets-scooters-portrait
+          04d25-streets-taxi-landscape
+          04d26-streets-truck-landscape
+          04e-survivor-map-portrait
+          04f-survivor-map-small-landscape
+          04g-rain-portrait
+          04h-night-portrait
+          04i-blackout-portrait
+          04j-survival-warnings-portrait
+          05-shelter-landscape
+          06-shelter-small-landscape
+          07-shelter-portrait
+          08-inventory-portrait
+          08a-radio-journal-portrait
+          08b-pause-small-landscape
+          08c-settings-paused-small-landscape
+          09-barter-portrait
+          10-title-with-save
+          11-continued""".splitlines()
+          assert [capture["stage"] for capture in report["captures"] if "lighting" not in capture and not capture["stage"].startswith(("09w", "12w"))] == original_stages, report
+          # Six captures retain the original camera and world fixture. NoSpillControl is
+          # explicitly diagnostic: only the actual six SpotLight intensities are zeroed.
+          from pathlib import Path
+          from math import sqrt, cos
+          from PIL import Image
+          lighting_captures = [capture for capture in report["captures"] if "lighting" in capture]
+          assert len(lighting_captures) == 6, report
+          assert len({Path(capture["file"]).resolve() for capture in lighting_captures}) == 6, lighting_captures
+          lighting = {capture["lighting"]["scene"]: capture["lighting"] for capture in lighting_captures}
+          assert list(lighting) == ["Day", "Dusk", "Night", "NoSpillControl", "Blackout", "Restored"], lighting
+          expected_lighting_names = [
+              "04d27-lighting-day-landscape", "04d28-lighting-dusk-landscape",
+              "04d29-lighting-night-landscape", "04d30-lighting-no-spill-control-landscape",
+              "04d31-lighting-blackout-landscape", "04d32-lighting-restored-landscape",
+          ]
+          assert [capture["stage"] for capture in lighting_captures] == expected_lighting_names, lighting_captures
+          lighting_insert = original_stages.index("04e-survivor-map-portrait")
+          previous_stages = original_stages[:lighting_insert] + expected_lighting_names + original_stages[lighting_insert:]
+          assert [capture["stage"] for capture in report["captures"] if not capture["stage"].startswith(("09w", "12w"))] == previous_stages, report
+          workload = json.load(open("native-qa/lighting-workload.json"))
+          assert workload["success"] and workload["world_identity_matches_verified_wave3"] and workload["catalogue_deterministic"], workload
+          catalog = {int(site["id"]): site for site in workload["light_sites"]}
+          assert len(catalog) == workload["catalogue"]["admitted_spill_sites"], workload["catalogue"]
+          catalog_counts = [sum(site["kind"] == kind for site in catalog.values()) for kind in ("street", "sign", "arcade")]
+          luma = lambda rgb: (54 * rgb[0] + 183 * rgb[1] + 19 * rgb[2]) // 256
+          def distance(a, b):
+              return sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+          def in_cone(slot, point, margin=0.0):
+              delta = [x - y for x, y in zip(point, slot["actual_position"])]
+              length = sqrt(sum(x*x for x in delta))
+              return length > 0.001 and length < slot["range"] + margin and sum(x*y for x, y in zip(delta, slot["actual_direction"])) / length > cos(slot["outer_angle"] + margin / length)
+          for capture in lighting_captures:
+              evidence = capture["lighting"]
+              assert evidence["measurement"] == "actual_shadowless_spot_components_source_geometry_and_paired_gpu_pixels_not_full_occlusion", evidence
+              assert capture["width"] == 1280 and capture["height"] == 720, capture
+              assert evidence["actual_pool_entities"] == 6 and evidence["city_point_lights"] == 0, evidence
+              assert evidence["total_spot_lights"] == 6 and evidence["total_point_lights"] == 1 and evidence["unrelated_point_lights"] == 1, evidence
+              assert evidence["stable_observation_frames"] == 30 and evidence["stable_source_slots"], evidence
+              assert all(count > 0 for count in evidence["source_catalog_counts"]), evidence
+              assert evidence["source_catalog_counts"] == catalog_counts, evidence
+              assert [slot["slot"] for slot in evidence["slots"]] == list(range(6)), evidence
+              sources = [slot["source_id"] for slot in evidence["slots"] if slot["source_id"] is not None]
+              assert len(sources) == len(set(sources)), evidence
+              assert evidence["actual_active_lights"] == sum(slot["intensity"] > 0 for slot in evidence["slots"]), evidence
+              for slot in evidence["slots"]:
+                  assert not slot["shadow_maps"] and not slot["contact_shadows"], slot
+                  assert 0 <= slot["gain"] <= 1 and slot["intensity"] >= 0, slot
+                  if slot["source_id"] is None:
+                      assert slot["intensity"] == 0, slot
+                      continue
+                  assert slot["source_geometry_verified"], slot
+                  site = catalog[slot["source_id"]]
+                  assert slot["kind"].lower() == site["kind"], (slot, site)
+                  for actual_key, planned_key in (("source_position", "position"), ("source_direction", "direction"), ("receiver", "receiver")):
+                      assert distance(slot[actual_key], site[planned_key]) < 0.0001, (slot, site)
+                  assert distance(slot["color"], site["color_srgba"][:3]) < 0.0001, (slot, site)
+                  for actual_key, planned_key in (("range", "range"), ("inner_angle", "inner_angle_radians"), ("outer_angle", "outer_angle_radians")):
+                      assert abs(slot[actual_key] - site[planned_key]) < 0.0001, (slot, site)
+                  strength = evidence["night"] if evidence["power"] and not evidence["diagnostic_direct_light_override"] else 0
+                  expected_intensity = site["intensity_lumens_at_full_strength"] * strength * slot["gain"]
+                  assert abs(slot["intensity"] - expected_intensity) <= max(0.1, expected_intensity * 0.002), (slot, expected_intensity)
+                  assert slot["source_id"] >> 56 == {"Street": 1, "Sign": 2, "Arcade": 3}[slot["kind"]], slot
+                  assert (slot["kind"] == "Street") == (slot["slot"] < 4), slot
+                  assert distance(slot["actual_position"], slot["source_position"]) < 0.001, slot
+                  assert distance(slot["actual_direction"], slot["source_direction"]) < 0.0001, slot
+                  assert slot["actual_direction"][1] < -0.7 and abs(distance(slot["actual_direction"], [0, 0, 0]) - 1) < 0.0001, slot
+                  assert 0 < slot["inner_angle"] < slot["outer_angle"] < 1.571, slot
+                  assert 0 < slot["radius"] <= 0.3 and in_cone(slot, slot["receiver"]), slot
+                  allowance = {"Street": 0.22, "Sign": 0.65, "Arcade": 0.10}[slot["kind"]]
+                  assert all(lo - allowance <= value <= hi + allowance for lo, value, hi in zip(slot["source_geometry_bounds"][0], slot["actual_position"], slot["source_geometry_bounds"][1])), slot
+                  if evidence["scene"] in ("Dusk", "Night", "NoSpillControl", "Restored"):
+                      assert distance([slot["actual_position"][0], slot["actual_position"][2]], [evidence["player"][0], evidence["player"][2]]) <= 36.001, slot
+                      assert slot["gain"] >= 0.999, slot
+              # Re-read each PNG rather than trusting self-reported RGB or pass counters.
+              assert Path(capture["file"]).resolve() == (Path("native-qa") / (capture["stage"] + ".png")).resolve(), capture
+              image = Image.open(Path(capture["file"])).convert("RGB")
+              assert image.size == (capture["width"], capture["height"]), capture
+              assert len({tuple(pixel["probe"]["point"]) for pixel in evidence["probes"]}) == len(evidence["probes"]), evidence
+              for pixel in evidence["probes"]:
+                  x, y = pixel["probe"]["point"]
+                  assert 1 <= x < image.width - 1 and 1 <= y < image.height - 1, pixel
+                  samples = [image.getpixel((x + dx, y + dy)) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+                  median = sorted(samples, key=luma)[4]
+                  assert list(median) == pixel["rgb"] and pixel["luma"] == luma(median), pixel
+          for key in ("building_id", "player", "camera", "zoom", "wetness", "source_catalog_counts", "unrelated_point_lights"):
+              assert all(evidence[key] == lighting["Day"][key] for evidence in lighting.values()), (key, lighting)
+          assert lighting["Day"]["night"] < 0.01 and lighting["Day"]["actual_active_lights"] == 0, lighting["Day"]
+          assert 0.49 <= lighting["Dusk"]["night"] <= 0.51 and 0 < lighting["Dusk"]["actual_active_lights"] <= 6, lighting["Dusk"]
+          night = lighting["Night"]
+          assert night["night"] > 0.99 and night["power"] and 0 < night["actual_active_lights"] <= 6, night
+          assert {slot["kind"] for slot in night["slots"] if slot["intensity"] > 0} == {"Street", "Sign", "Arcade"}, night
+          for role in ("GroundStreet", "GroundSign", "GroundArcade"):
+              probes = [pixel["probe"] for pixel in night["probes"] if pixel["probe"]["role"] == role]
+              assert len(probes) >= 3, (role, night)
+              for probe in probes:
+                  slot = next(slot for slot in night["slots"] if slot["source_id"] == probe["source_id"])
+                  assert role == "Ground" + slot["kind"] and in_cone(slot, probe["world"]), (probe, slot)
+                  assert slot["inherited_visible"] and slot["view_visible"] and slot["in_main_view_cluster"], slot
+          for pixel in night["probes"]:
+              # Coverage records possible overlap; the A/B disables the entire
+              # bounded pool and makes no isolated per-emitter pixel claim.
+              assert pixel["probe"]["geometric_cone_sources"] == [slot["source_id"] for slot in night["slots"] if slot["source_id"] is not None and in_cone(slot, pixel["probe"]["world"])], pixel
+              if pixel["probe"]["role"] == "GroundControl":
+                  assert all(not in_cone(slot, pixel["probe"]["world"], 0.8) for slot in night["slots"] if slot["source_id"] is not None), pixel
+          for scene in ("NoSpillControl", "Blackout", "Restored"):
+              evidence = lighting[scene]
+              assert evidence["comparison_reference"] == "Night", evidence
+              assert [pixel["probe"] for pixel in night["probes"]] == [pixel["probe"] for pixel in evidence["probes"]], evidence
+              assert len(evidence["comparisons"]) == len(night["probes"]), evidence
+              for old, new in zip(night["slots"], evidence["slots"]):
+                  for key in ("slot", "source_id", "actual_position", "actual_direction", "range", "radius", "inner_angle", "outer_angle", "color"):
+                      assert old[key] == new[key], (scene, key, old, new)
+              if scene != "Blackout":
+                  for key in ("minute", "night", "power", "ambient", "ambient_color", "sun_illuminance", "sun_color", "material_state", "material_emissive"):
+                      assert evidence[key] == night[key], (scene, key, evidence, night)
+              for reference, current, comparison in zip(night["probes"], evidence["probes"], evidence["comparisons"]):
+                  delta = reference["luma"] - current["luma"]
+                  channel_delta = max(abs(a - b) for a, b in zip(reference["rgb"], current["rgb"]))
+                  role = current["probe"]["role"]
+                  ground = role in ("GroundStreet", "GroundSign", "GroundArcade")
+                  matched = (delta >= 8 if ground else channel_delta <= 3) if scene == "NoSpillControl" else (delta >= 15 if scene == "Blackout" else channel_delta <= 4)
+                  assert comparison["reference_rgb"] == reference["rgb"] and comparison["current_rgb"] == current["rgb"], comparison
+                  assert comparison["reference_luma"] == luma(reference["rgb"]) and comparison["current_luma"] == luma(current["rgb"]), comparison
+                  assert comparison["difference"] == delta and comparison["matched"] == matched, comparison
+                  assert comparison["role"] == role and comparison["source_id"] == current["probe"]["source_id"] and comparison["point"] == current["probe"]["point"], comparison
+          control = lighting["NoSpillControl"]
+          assert control["diagnostic_direct_light_override"] and control["power"] and control["actual_active_lights"] == 0, control
+          assert all(not evidence["diagnostic_direct_light_override"] for scene, evidence in lighting.items() if scene != "NoSpillControl"), lighting
+          ground = [sample for sample in control["comparisons"] if sample["role"] in ("GroundStreet", "GroundSign", "GroundArcade")]
+          unchanged = [sample for sample in control["comparisons"] if sample["role"] == "GroundControl"]
+          assert control["ground_response_samples"] == len(ground) >= 9, control
+          assert control["ground_response_hits"] == sum(sample["matched"] for sample in ground), control
+          assert control["ground_response_hits"] * 4 >= len(ground), control
+          assert control["unchanged_control_samples"] == len(unchanged) >= 4, control
+          assert control["unchanged_control_hits"] == sum(sample["matched"] for sample in unchanged), control
+          assert control["unchanged_control_hits"] * 4 >= len(unchanged) * 3, control
+          assert all(any(sample["matched"] and sample["role"] == role for sample in ground) for role in ("GroundStreet", "GroundSign", "GroundArcade")), control
+          blackout = lighting["Blackout"]
+          assert not blackout["power"] and blackout["actual_active_lights"] == 0, blackout
+          assert all(value == 0 for _, rgb in blackout["material_emissive"] for value in rgb), blackout
+          for role, key in (("OccupiedWindow", "window_response_hits"), ("Sign", "sign_response_hits")):
+              assert blackout[key] == sum(sample["matched"] for sample in blackout["comparisons"] if sample["role"] == role) > 0, blackout
+          restored = lighting["Restored"]
+          assert restored["power"] and restored["actual_active_lights"] == night["actual_active_lights"], restored
+          assert all(abs(old["intensity"] - new["intensity"]) <= 0.1 and old["gain"] == new["gain"] for old, new in zip(night["slots"], restored["slots"])), restored
+          assert restored["restoration_samples"] == len(restored["comparisons"]) > 0, restored
+          assert restored["restoration_hits"] == sum(sample["matched"] for sample in restored["comparisons"]), restored
+          assert restored["restoration_hits"] * 10 >= restored["restoration_samples"] * 9, restored
+          PY
+          /usr/bin/python3 scripts/verify-wave5-native.py --report native-qa/qa-report.json
+
+      - name: Upload native QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-qa
+          path: |
+            native-qa/
+            native-qa.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  android:
+    name: Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/gradle/libs.versions.toml
+
+      - name: Build Rust library (.so) with cargo-ndk
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "Using NDK: $ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs \
+            build --locked --release -p defend_taipei_zombie_android
+
+      - name: Package debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/DefendTaipeiZombie-arm64-debug.apk"
+
+      - name: Verify stable test signature (arm64)
+        run: |
+          bash android/test-signing/verify-apk.sh DefendTaipeiZombie-arm64-debug.apk > apk-test-signature-arm64.txt
+          cat apk-test-signature-arm64.txt
+          python3 scripts/verify-zombie-apk.py DefendTaipeiZombie-arm64-debug.apk --abi arm64-v8a --revision "$GITHUB_SHA" --out apk-identity-arm64.json
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DefendTaipeiZombie-arm64-debug-apk
+          path: |
+            DefendTaipeiZombie-arm64-debug.apk
+            apk-test-signature-arm64.txt
+            apk-identity-arm64.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # x86_64 APK + emulator smoke. Production APK stays arm64-only (job above);
+  # hosted runners speak x86_64, so we build a second ABI for CI only.
+  # Vulkan via SwiftShader (`-gpu swiftshader_indirect`). Both runtime startup
+  # and real touch/save/orientation checks must pass; this is a required job.
+  emulator:
+    name: Emulator gameplay (x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Independent of the arm64 APK job; builds its own x86_64 package for the emulator.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-x86_64
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/gradle/libs.versions.toml
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Enable captured emulator audio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pulseaudio pulseaudio-utils xvfb x11-utils libgl1 libopengl0 \
+            libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+            libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=defendtaipei_android rate=48000 channels=2 format=s16le
+          python3 scripts/emulator-audio-preflight.py --configure --out emulator-audio-host
+
+      - name: Start virtual display for emulator audio
+        # Current AOSP audio/paaudio-headless-impl.c intentionally returns NULL
+        # for Pulse contexts. -no-window/-no-qt select that headless executable.
+        # Keep the GUI executable on a local X server so real PA output exists:
+        # https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/audio/paaudio-headless-impl.c
+        run: |
+          mkdir -p emulator-audio-host
+          Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp > emulator-audio-host/xvfb.log 2>&1 &
+          emulator_xvfb_pid=$!
+          emulator_display_ready=0
+          for attempt in $(seq 1 20); do
+            if ! kill -0 "$emulator_xvfb_pid" 2>/dev/null; then
+              cat emulator-audio-host/xvfb.log
+              exit 1
+            fi
+            if timeout 1s env DISPLAY=:99 xdpyinfo >/dev/null 2>&1; then
+              emulator_display_ready=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [[ "$emulator_display_ready" != 1 ]]; then
+            cat emulator-audio-host/xvfb.log
+            echo "Virtual display did not become ready" >&2
+            exit 1
+          fi
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "QT_QPA_PLATFORM=xcb" >> "$GITHUB_ENV"
+
+      - name: Build Rust library (.so) x86_64
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "Using NDK: $ANDROID_NDK_HOME"
+          cargo ndk -t x86_64 -P 31 -o android/app/src/main/jniLibs \
+            build --locked --release -p defend_taipei_zombie_android
+
+      - name: Package x86_64 debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh assembleDebug -PABI_FILTERS=x86_64
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk"
+
+      - name: Verify stable test signature (x86_64)
+        run: |
+          bash android/test-signing/verify-apk.sh DefendTaipeiZombie-x86_64-debug.apk > apk-test-signature-x86_64.txt
+          cat apk-test-signature-x86_64.txt
+          python3 scripts/verify-zombie-apk.py DefendTaipeiZombie-x86_64-debug.apk --abi x86_64 --revision "$GITHUB_SHA" --out apk-identity-x86_64.json
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DefendTaipeiZombie-x86_64-debug-apk
+          path: |
+            DefendTaipeiZombie-x86_64-debug.apk
+            apk-test-signature-x86_64.txt
+            apk-identity-x86_64.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: AVD cache
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-api34-x86_64-google_apis-audio-gui-48k-v3
+
+      - name: Create AVD snapshot (cache miss)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          disable-animations: true
+          script: echo "AVD ready"
+
+      - name: Emulator launch and touch gameplay
+        id: smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          disable-animations: true
+          # android-emulator-runner runs each line as its own `sh -c`, so keep
+          # this as a single line (no backslash continuations).
+          script: chmod +x scripts/emulator-smoke.sh scripts/emulator-gameplay-smoke.sh && SMOKE_SECS=45 SMOKE_OUT="$GITHUB_WORKSPACE/emulator-smoke" ./scripts/emulator-smoke.sh "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk" && python3 scripts/emulator-audio-preflight.py --out "$GITHUB_WORKSPACE/emulator-audio-host" && GAMEPLAY_SMOKE_OUT="$GITHUB_WORKSPACE/emulator-gameplay-smoke" ./scripts/emulator-gameplay-smoke.sh "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk" && timeout 720s python3 scripts/emulator-wave7-smoke.py --out "$GITHUB_WORKSPACE/emulator-wave7-qa" && python3 scripts/emulator-audio-smoke.py --apk "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk" --out "$GITHUB_WORKSPACE/emulator-audio-qa" && timeout 600s python3 scripts/emulator-performance-smoke.py --out "$GITHUB_WORKSPACE/emulator-performance-qa" && timeout 1200s python3 scripts/emulator-wave5-smoke.py --out "$GITHUB_WORKSPACE/emulator-wave5-qa" && UPDATE_SMOKE_OUT="$GITHUB_WORKSPACE/emulator-update-smoke" bash scripts/emulator-update-smoke.sh "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk"
+
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke
+          path: |
+            emulator-smoke/
+            emulator-gameplay-smoke/
+            emulator-update-smoke/
+            emulator-audio-qa/
+            emulator-audio-host/
+            emulator-performance-qa/
+            emulator-wave5-qa/
+            emulator-wave7-qa/
+          if-no-files-found: warn
+          retention-days: 14

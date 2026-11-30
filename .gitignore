@@ -1,0 +1,24 @@
+# Rust
+/target
+/model-qa
+
+# Python helper bytecode
+__pycache__/
+*.pyc
+
+# Android build artifacts
+*.apk
+*.aab
+local.properties
+.gradle/
+build/
+
+# Signing keys (never commit)
+*.jks
+*.keystore
+
+# Native libraries produced by cargo-ndk (built in CI / locally, not committed)
+android/app/src/main/jniLibs/
+.cxx/
+.idea/
+.DS_Store
