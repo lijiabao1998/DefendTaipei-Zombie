@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Install this project's debug APK, preserving a verified save across signer changes.
+"""Install this project's debug APK, preserving both verified save slots across signer changes.
 
 Python standard library + adb only. No device is modified at import time.
+Cross-signer reinstall preserves the two known progress files; preferences are
+not backed up and are reset by uninstall. Same-signer update keeps app data.
 """
 
 from __future__ import annotations
@@ -26,7 +28,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 PACKAGE = "tw.lijiabao.defendtaipei.zombie"
-SAVE_NAME = "defendtaipei-zombie-v1.json"
+SAVE_NAME = "defendtaipei-zombie-outbreak-v2.json"
+LEGACY_SAVE_NAME = "defendtaipei-zombie-v1.json"
+SAVE_VERSION = 2
+WORLD_ID = "wanhua-outbreak-v1"
+WORLD_REVISION = 1
+SAVE_SLOTS = (SAVE_NAME, LEGACY_SAVE_NAME)
 REMOTE_SAVE = "files/" + SAVE_NAME
 MAX_SAVE_BYTES = 4 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
@@ -41,6 +48,7 @@ class Backup:
     path: Path
     digest: str
     size: int
+    slot_name: str = SAVE_NAME
 
 
 def sha256(data: bytes) -> str:
@@ -218,7 +226,7 @@ def _unique_object(pairs):
     return result
 
 
-def validate_save(data: bytes) -> None:
+def validate_save(data: bytes, slot_name: str = SAVE_NAME) -> None:
     """Reject missing, corrupt, foreign, non-finite, or incomplete native saves.
 
     This is a structural/version sanity check. The game's full world/item
@@ -265,7 +273,14 @@ def validate_save(data: bytes) -> None:
         elif type(node) is float:
             require(math.isfinite(node), "finite JSON values")
     require(isinstance(save, dict), "root")
-    require(type(save.get("version")) is int and save["version"] == 1, "version (expected 1)")
+    require(slot_name in SAVE_SLOTS, "known save slot")
+    expected_version = SAVE_VERSION if slot_name == SAVE_NAME else 1
+    require(type(save.get("version")) is int and save["version"] == expected_version, "version for " + slot_name)
+    if slot_name == SAVE_NAME:
+        require(save.get("world_id") == WORLD_ID, "world_id")
+        require(type(save.get("world_revision")) is int and save["world_revision"] == WORLD_REVISION, "world_revision")
+    else:
+        require("world_id" not in save and "world_revision" not in save, "unmodified Wave 1 identity")
     for key in ("campaign", "player", "inventory", "shelter", "environment", "needs", "world"):
         require(isinstance(save.get(key), dict), key)
     require(save.get("role_id") in ("office", "student", "courier", "nurse", "tech", "jp"), "role_id")
@@ -334,8 +349,8 @@ def _write_exclusive(path: Path, data: bytes) -> None:
         os.fsync(output.fileno())
 
 
-def persist_backup(data: bytes, directory: Path) -> Backup:
-    validate_save(data)
+def persist_backup(data: bytes, directory: Path, slot_name: str = SAVE_NAME) -> Backup:
+    validate_save(data, slot_name)
     directory = directory.expanduser().resolve()
     created = []
     ancestor = directory
@@ -344,7 +359,7 @@ def persist_backup(data: bytes, directory: Path) -> Backup:
         ancestor = ancestor.parent
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = directory / ("defendtaipei-zombie-save-" + stamp + "-" + uuid.uuid4().hex[:12] + ".json")
+    path = directory / (Path(slot_name).stem + "-" + stamp + "-" + uuid.uuid4().hex[:12] + ".json")
     digest = sha256(data)
     _write_exclusive(path, data)
     _write_exclusive(Path(str(path) + ".sha256"), (digest + "\n").encode("ascii"))
@@ -354,12 +369,12 @@ def persist_backup(data: bytes, directory: Path) -> Backup:
     for child in created:
         _fsync_directory(child.parent)
     restored = path.read_bytes()
-    validate_save(restored)
+    validate_save(restored, slot_name)
     if sha256(restored) != digest:
         raise UpdateError("Local backup read-back failed; original app was not removed.")
     if Path(str(path) + ".sha256").read_text(encoding="ascii").strip() != digest:
         raise UpdateError("Local checksum read-back failed; original app was not removed.")
-    return Backup(path, digest, len(data))
+    return Backup(path, digest, len(data), slot_name)
 
 
 def load_backup(path: Path) -> tuple[Backup, bytes]:
@@ -371,10 +386,17 @@ def load_backup(path: Path) -> tuple[Backup, bytes]:
         digest = Path(str(path) + ".sha256").read_text(encoding="ascii").strip()
     except (OSError, UnicodeError) as error:
         raise UpdateError("Cannot read the backup and its matching .json.sha256 file: " + str(path)) from error
-    validate_save(data)
+    # Slot identity is derived from validated bytes, never a user-controlled path
+    # or a version relabel. Old updater backups remain recoverable to Wave 1.
+    try:
+        header = json.loads(data, object_pairs_hook=_unique_object)
+        slot_name = LEGACY_SAVE_NAME if isinstance(header, dict) and type(header.get("version")) is int and header["version"] == 1 else SAVE_NAME
+    except (ValueError, UnicodeError, RecursionError) as error:
+        raise UpdateError("The backup is not valid JSON.") from error
+    validate_save(data, slot_name)
     if not re.fullmatch(r"[0-9a-f]{64}", digest) or sha256(data) != digest:
         raise UpdateError("Backup checksum does not match; no restore was attempted.")
-    return Backup(path, digest, len(data)), data
+    return Backup(path, digest, len(data), slot_name), data
 
 
 class Adb:
@@ -420,16 +442,32 @@ def force_stop(adb: Adb) -> None:
     adb.require(["shell", "am", "force-stop", PACKAGE], "Stopping the game")
 
 
-def backup_device(adb: Adb, directory: Path, say: Callable[[str], None] = print) -> Backup:
+def backup_device(adb: Adb, directory: Path, say: Callable[[str], None] = print) -> list[Backup]:
     force_stop(adb)
-    data = adb.require(["exec-out", "run-as", PACKAGE, "cat", REMOTE_SAVE], "Reading the debug app's saved game")
+    # A failed run-as/list operation is not evidence that a slot is absent.
+    listing = adb.require(["shell", "run-as", PACKAGE, "ls", "-1", "files"], "Listing the debug app's save slots")
     try:
-        backup = persist_backup(data, directory)
+        present = set(listing.decode("utf-8", "strict").splitlines())
+    except UnicodeError as error:
+        raise UpdateError("Cannot verify the save-slot listing; original app was not removed.") from error
+    slots = [name for name in SAVE_SLOTS if name in present]
+    if not slots:
+        raise UpdateError("No existing native save slot was found; original app was not removed.")
+    payloads = []
+    for name in slots:
+        data = adb.require(["exec-out", "run-as", PACKAGE, "cat", "files/" + name], "Reading " + name)
+        validate_save(data, name)
+        payloads.append((name, data))
+    backups = []
+    try:
+        for name, data in payloads:
+            backup = persist_backup(data, directory, name)
+            backups.append(backup)
+            say("Verified backup (" + name + "): " + str(backup.path))
+            say("SHA-256: " + backup.digest)
     except OSError as error:
-        raise UpdateError("Could not durably write the local backup; original app was not removed.") from error
-    say("Verified backup: " + str(backup.path))
-    say("SHA-256: " + backup.digest)
-    return backup
+        raise UpdateError("Could not durably write every local backup; original app was not removed.") from error
+    return backups
 
 
 def signature_mismatch(result) -> bool:
@@ -482,7 +520,8 @@ def report_install_diagnostics(result, say: Callable[[str], None]) -> None:
 
 
 def restore_bytes(adb: Adb, backup: Backup, data: bytes) -> None:
-    validate_save(data)
+    validate_save(data, backup.slot_name)
+    remote_save = "files/" + backup.slot_name
     if sha256(data) != backup.digest:
         raise UpdateError("Backup bytes changed before restore.")
     force_stop(adb)
@@ -495,9 +534,9 @@ def restore_bytes(adb: Adb, backup: Backup, data: bytes) -> None:
         staged = adb.require(["exec-out", "run-as", PACKAGE, "cat", temporary], "Checking the private restore file")
         if sha256(staged) != backup.digest:
             raise UpdateError("Private staging checksum differs; the saved-game slot was not replaced.")
-        replace = "sync && mv -f " + temporary + " " + REMOTE_SAVE + " && sync"
+        replace = "sync && mv -f " + temporary + " " + remote_save + " && sync"
         adb.require(["shell", "-T", "run-as", PACKAGE, "sh", "-c", shlex.quote(replace)], "Atomically restoring the saved game")
-        restored = adb.require(["exec-out", "run-as", PACKAGE, "cat", REMOTE_SAVE], "Checking the restored saved game")
+        restored = adb.require(["exec-out", "run-as", PACKAGE, "cat", remote_save], "Checking the restored saved game")
         if sha256(restored) != backup.digest:
             raise UpdateError("Restored save checksum differs. The local verified backup is still available.")
     except UpdateError:
@@ -517,7 +556,7 @@ def recovery_command(adb: Adb, apk: Path | None, backup: Backup) -> str:
     return shlex.join(command)
 
 
-def update(adb: Adb, apk: Path, directory: Path, migrate: bool, say: Callable[[str], None] = print) -> Backup | None:
+def update(adb: Adb, apk: Path, directory: Path, migrate: bool, say: Callable[[str], None] = print) -> list[Backup] | None:
     result = install(adb, apk)
     if install_succeeded(result):
         say("APK installed successfully without clearing app data. Open the game and choose Continue if available.")
@@ -529,12 +568,18 @@ def update(adb: Adb, apk: Path, directory: Path, migrate: bool, say: Callable[[s
     if not migrate:
         raise UpdateError("The installed test build uses a different signing key. Save in the old game, then rerun with --migrate and --backup-dir. Nothing was uninstalled.")
     try:
-        backup = backup_device(adb, directory, say)
+        backups = backup_device(adb, directory, say)
     except UpdateError as error:
         raise UpdateError(str(error) + " Nothing was uninstalled.") from error
-    # Reload both files immediately before the destructive operation; a failed
-    # write, bad checksum, invalid save, or missing private slot cannot reach it.
-    checked, data = load_backup(backup.path)
+    # Re-read every save and checksum before uninstall. Failure of either slot
+    # leaves the installed app intact; no single-slot partial backup authorizes it.
+    verified = []
+    for backup in backups:
+        checked, data = load_backup(backup.path)
+        if checked.digest != backup.digest or checked.slot_name != backup.slot_name:
+            raise UpdateError("A backup changed before uninstall; original app was not removed.")
+        verified.append((checked, data))
+    say("Cross-signer reinstall preserves known progress slots. Preferences are not backed up and will reset.")
     try:
         result = adb.run(["uninstall", PACKAGE])
         if not install_succeeded(result):
@@ -544,13 +589,17 @@ def update(adb: Adb, apk: Path, directory: Path, migrate: bool, say: Callable[[s
             report_install_diagnostics(replacement, say)
             raise UpdateError("The old build was removed, but the new APK did not install ("
                               + install_error_code(replacement) + "). No rollback was performed.")
-        restore_bytes(adb, checked, data)
+        for checked, data in verified:
+            restore_bytes(adb, checked, data)
     except UpdateError as error:
-        raise UpdateError(str(error) + "\nVerified backup retained: " + str(backup.path)
-                          + "\nAfter resolving the APK/ADB issue, recover with:\n" + recovery_command(adb, apk, backup)) from error
-    say("Migration completed. The restored private save matches the verified backup byte for byte.")
-    say("Open the game and choose Continue. Keep the .json and .json.sha256 backup files.")
-    return backup
+        recovery = "\n".join("Verified backup retained: " + str(item.path) + "\n" + recovery_command(adb, apk, item) for item in backups)
+        raise UpdateError(str(error) + "\nAfter resolving the APK/ADB issue, recover every retained slot:\n" + recovery) from error
+    say("Migration completed. Every restored private save matches its verified backup byte for byte.")
+    if any(item.slot_name == SAVE_NAME for item in backups):
+        say("The Outbreak save is ready for Continue. Keep every .json and .json.sha256 backup file.")
+    if any(item.slot_name == LEGACY_SAVE_NAME for item in backups):
+        say("Wave 1 progress is retained in its original slot; this world requires a new Outbreak journey.")
+    return backups
 
 
 def main(argv: list[str] | None = None, runner: Callable = subprocess.run, say: Callable[[str], None] = print) -> int:
@@ -593,7 +642,11 @@ def main(argv: list[str] | None = None, runner: Callable = subprocess.run, say: 
             except UpdateError as error:
                 raise UpdateError(str(error) + "\nVerified backup retained: " + str(backup.path)
                                   + "\nRetry after resolving the issue:\n" + recovery_command(adb, apk, backup)) from error
-            say("Restore verified byte for byte. Open the game and choose Continue.")
+            say("Restore verified byte for byte in " + backup.slot_name + ".")
+            if backup.slot_name == SAVE_NAME:
+                say("Open the game and choose Continue for the Outbreak journey.")
+            else:
+                say("Wave 1 progress is retained; start a new Outbreak journey in this world.")
         return 0
     except (UpdateError, OSError) as error:
         say("Stopped: " + str(error))

@@ -1,0 +1,19 @@
+{
+  "purpose": "Explicit Outbreak gameplay QA setup derived from a mechanical reference checkpoint; not a production save migration and not evidence that Wave 1 Continue is supported.",
+  "source_file": "wave6-android-save.json",
+  "source_sha256": "e0efe0a077b02a5976dc1e8fed976fffcdaba6b81db8312365941862e52c1357",
+  "source_provenance": "Wave 6 Android emulator run 46157521669, emulator-gameplay-smoke/after-continue.json; original fixture is unchanged.",
+  "fixture_file": "outbreak-qa-save-v2.json",
+  "fixture_sha256": "ce1d5ab95d434c60acef11b6dae37e4dc784775a17584354ae89590a2b154517",
+  "save_identity": {
+    "version": 2,
+    "world_id": "wanhua-outbreak-v1",
+    "world_revision": 1
+  },
+  "deliberate_setup": [
+    "Required Outbreak identity for a new QA scenario",
+    "Reset prologue stage, delivered story IDs, rendered notices, recovery progress and evacuation flag",
+    "Clear shelter event/log narrative; retain stable mechanical reference data including geometry IDs, survivor, supplies, clock and fleets"
+  ],
+  "runtime_policy": "The game rejects schema 1 and never imports this source fixture or a Wave 1 user save."
+}

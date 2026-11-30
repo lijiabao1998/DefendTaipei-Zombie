@@ -8,6 +8,7 @@ use crate::game_flow::{Campaign, Ending, GameFlow, RestartGame, SkipPrologue};
 use crate::i18n::{Language, UiFont, tr};
 use crate::input::ScreenRect;
 use crate::survival::Shelter;
+use crate::world_lore::{Faction, PREMISE, faction_name};
 
 use super::layout::{death_layout, prologue_layout};
 use super::pause::{MenuButton, PauseHeading, ResumeButton};
@@ -50,7 +51,7 @@ pub(super) fn restyle(
 ) {
     let viewport = viewport_of(&windows);
     let layout = match flow.get() {
-        GameFlow::Prologue => prologue_layout(viewport),
+        GameFlow::Prologue => prologue_layout(viewport).screen,
         GameFlow::GameOver(_) => death_layout(viewport),
         _ => return,
     };
@@ -111,19 +112,12 @@ pub(super) fn refresh_copy(
             GameFlow::Prologue if intro.is_some() => Some(
                 tr(
                     *lang,
-                    "今天也要去西門町",
-                    "Another morning heading to Ximending",
+                    "萬華，異常通報接連傳來",
+                    "Wanhua. Reports of an unexplained outbreak.",
                 )
                 .to_owned(),
             ),
-            GameFlow::Prologue if detail.is_some() => Some(
-                tr(
-                    *lang,
-                    "跟著路上的人流。",
-                    "Follow the people on the street.",
-                )
-                .to_owned(),
-            ),
+            GameFlow::Prologue if detail.is_some() => Some(PREMISE.text(*lang).to_owned()),
             GameFlow::Prologue if skip.is_some() => {
                 Some(tr(*lang, "跳過開場 ▶", "Skip intro ▶").to_owned())
             }
@@ -188,7 +182,7 @@ pub(super) fn prologue_clicks(
     if !matches!(flow.get(), GameFlow::Prologue) {
         return;
     }
-    let skip_rect = prologue_layout(viewport_of(&windows)).restart;
+    let skip_rect = prologue_layout(viewport_of(&windows)).screen.restart;
     let on_button = consumed
         .points
         .iter()
@@ -250,7 +244,7 @@ fn spawn_overlay(
     let layout = if ending {
         death_layout(viewport)
     } else {
-        prologue_layout(viewport)
+        prologue_layout(viewport).screen
     };
     let color = if ending {
         Color::srgb(0.86, 0.22, 0.18)
@@ -318,30 +312,39 @@ fn ending_line(
     let (head, sub, body, button) = match ending {
         Ending::Death => (
             tr(lang, "你陣亡了", "You died"),
-            tr(lang, "這就是你的結局。", "This is how your story ends."),
+            tr(lang, "這就是你的結局。", "This is how your story ends.").to_owned(),
             match lang {
                 Language::ZhTw => format!(
-                    "你在淪陷的台北撐過了 {day} 天，擊倒 {kills} 名佔領軍，奪回了 {reclaimed} 個街區。"
+                    "你在萬華災變中撐過了 {day} 天，擊倒 {kills} 名{}成員，接通了 {reclaimed} 個互助區。",
+                    faction_name(Faction::CordonMilitia, lang)
                 ),
                 Language::En => format!(
-                    "You survived occupied Taipei for {day} days, defeated {kills} occupation troops and reclaimed {reclaimed} districts."
+                    "Days survived in Wanhua: {day}. You defeated {kills} {} members and reconnected {reclaimed} mutual-aid zones.",
+                    faction_name(Faction::CordonMilitia, lang)
                 ),
             },
             tr(lang, "重新開始（新的倖存者）", "Start again (new survivor)"),
         ),
         Ending::Reclaimed => (
-            tr(lang, "奪回萬華", "Wanhua reclaimed"),
-            tr(
-                lang,
-                "結局：國軍與萬華的街坊並肩，把佔領軍趕出了艋舺。",
-                "Ending: the army and Wanhua's neighbors drove the occupation out of Bangka.",
-            ),
+            tr(lang, "救援走廊恢復", "Relief corridor restored"),
+            match lang {
+                Language::ZhTw => format!(
+                    "你與{}、{}接通了 {reclaimed} 個街區的補給路線。",
+                    faction_name(Faction::MutualAid, lang),
+                    faction_name(Faction::StreetWatch, lang)
+                ),
+                Language::En => format!(
+                    "With {} and {}, you reconnected relief routes across all {reclaimed} zones.",
+                    faction_name(Faction::MutualAid, lang),
+                    faction_name(Faction::StreetWatch, lang)
+                ),
+            },
             match lang {
                 Language::ZhTw => {
-                    format!("存活 {day} 天　奪回街區 {reclaimed}　擊倒佔領軍 {kills}")
+                    format!("存活 {day} 天　互助區 {reclaimed}　擊倒人類武裝 {kills}\n主要路口的武裝封鎖已解除，感染事件仍未解決。")
                 }
                 Language::En => {
-                    format!("Survived {day} days. Districts {reclaimed}. Troops defeated {kills}.")
+                    format!("Days survived: {day}. Aid zones {reclaimed}. Human opponents defeated {kills}.\nThe militia cordon is broken; the outbreak remains unresolved.")
                 }
             },
             tr(lang, "再玩一次", "Play again"),
@@ -349,18 +352,23 @@ fn ending_line(
         Ending::EvacHelicopter => (
             tr(
                 lang,
-                "您已成功撤離至 福特號航空母艦（USS Gerald R. Ford, CVN-78）",
-                "You evacuated to USS Gerald R. Ford (CVN-78)",
+                "已抵達沿岸救援站",
+                "Reached the relief station",
             ),
+            match lang {
+                Language::ZhTw => format!(
+                    "{}的直升機帶你離開封鎖區。你把萬華的消息帶了出去。",
+                    faction_name(Faction::RiverRelief, lang)
+                ),
+                Language::En => format!(
+                    "A {} helicopter carried you out of the cordon, with news from Wanhua.",
+                    faction_name(Faction::RiverRelief, lang)
+                ),
+            },
             tr(
                 lang,
-                "另一個結局：你活了下來，把萬華的故事帶出去。",
-                "Another ending: you lived, and carried Wanhua's story out.",
-            ),
-            tr(
-                lang,
-                "撤離路線：直升機・河濱撤離區",
-                "Route: helicopter, riverside LZ",
+                "撤離路線：直升機・河濱接應區\n你活了下來，感染事件仍未解決。",
+                "Route: helicopter from the riverside.\nYou survived; the outbreak remains unresolved.",
             )
             .to_string(),
             tr(lang, "新遊戲", "New game"),
@@ -368,18 +376,19 @@ fn ending_line(
         Ending::EvacBoat => (
             tr(
                 lang,
-                "您已成功撤離至 福特號航空母艦（USS Gerald R. Ford, CVN-78）",
-                "You evacuated to USS Gerald R. Ford (CVN-78)",
+                "撤離紀錄",
+                "Evacuation record",
             ),
             tr(
                 lang,
-                "另一個結局：你活了下來，把萬華的故事帶出去。",
-                "Another ending: you lived, and carried Wanhua's story out.",
-            ),
+                "此路線尚未在本測試版開放。",
+                "This route is not playable in this build.",
+            )
+            .to_owned(),
             tr(
                 lang,
-                "撤離路線：小艇・淡水河出海",
-                "Route: boat, down the Tamsui",
+                "目前可從河濱接應區搭直升機撤離。",
+                "The playable evacuation route is a helicopter from the riverside.",
             )
             .to_string(),
             tr(lang, "新遊戲", "New game"),
@@ -388,7 +397,7 @@ fn ending_line(
     if heading {
         Some(head.to_string())
     } else if intro {
-        Some(sub.to_string())
+        Some(sub)
     } else if detail {
         Some(body)
     } else if restart {
@@ -499,4 +508,63 @@ fn place(node: &mut Node, rect: ScreenRect) {
     node.top = px(rect.min.y);
     node.width = px(rect.width());
     node.height = px(rect.height());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ending_copy(ending: Ending, language: Language) -> String {
+        [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ]
+        .into_iter()
+        .map(|(heading, intro, detail)| {
+            ending_line(ending, language, 8, 109, 15, heading, intro, detail, false).unwrap()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+
+    #[test]
+    fn endings_distinguish_relief_from_an_end_to_the_outbreak() {
+        for language in [Language::ZhTw, Language::En] {
+            let death = ending_copy(Ending::Death, language);
+            assert!(death.contains(faction_name(Faction::CordonMilitia, language)));
+            let reclaimed = ending_copy(Ending::Reclaimed, language);
+            assert!(reclaimed.contains(faction_name(Faction::MutualAid, language)));
+            assert!(reclaimed.contains(faction_name(Faction::StreetWatch, language)));
+            let helicopter = ending_copy(Ending::EvacHelicopter, language);
+            assert!(helicopter.contains(faction_name(Faction::RiverRelief, language)));
+            for copy in [&reclaimed, &helicopter] {
+                assert!(copy.contains(tr(
+                    language,
+                    "感染事件仍未解決",
+                    "outbreak remains unresolved"
+                )));
+            }
+            let unavailable = ending_copy(Ending::EvacBoat, language);
+            assert!(unavailable.contains(tr(
+                language,
+                "尚未在本測試版開放",
+                "not playable in this build"
+            )));
+            assert!(!unavailable.contains("小艇") && !unavailable.contains("boat"));
+        }
+        for (ending, first_day_label, eighth_day_label) in [
+            (
+                Ending::Death,
+                "Days survived in Wanhua: 1.",
+                "Days survived in Wanhua: 8.",
+            ),
+            (Ending::Reclaimed, "Days survived: 1.", "Days survived: 8."),
+        ] {
+            let first_day =
+                ending_line(ending, Language::En, 1, 109, 15, false, false, true, false).unwrap();
+            assert!(first_day.starts_with(first_day_label));
+            assert!(ending_copy(ending, Language::En).contains(eighth_day_label));
+        }
+    }
 }

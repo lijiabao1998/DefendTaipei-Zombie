@@ -290,35 +290,90 @@ pub fn death_layout(viewport: Vec2) -> DeathLayout {
     }
 }
 
-/// Same column as the ending screen, shifted down so the prologue phone card
-/// (drawn above this UI) does not cover the heading.
-pub fn prologue_layout(viewport: Vec2) -> DeathLayout {
-    overlay_layout(viewport, 88.0)
+/// Shared by the opening screen, its real phone notice and the Skip hit target.
+/// A long notice gets its own rectangle instead of growing over the heading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrologueLayout {
+    pub screen: DeathLayout,
+    pub notice: ScreenRect,
+    pub notice_font: f32,
 }
 
-fn overlay_layout(viewport: Vec2, top_gap: f32) -> DeathLayout {
+pub fn prologue_layout(viewport: Vec2) -> PrologueLayout {
     let insets = safe_insets(viewport);
     let portrait = orientation(viewport) == Orientation::Portrait;
     let inner_w = (viewport.x - insets.left - insets.right).max(1.0);
     let x = insets.left;
-    let top = insets.top + top_gap;
-    let heading = ScreenRect::new(x, top, inner_w, 48.0);
-    let sub = ScreenRect::new(x, heading.max.y + 8.0, inner_w, 32.0);
-    let body = ScreenRect::new(x, sub.max.y + 8.0, inner_w, 48.0);
-    let button_w = inner_w.min(if portrait { inner_w } else { 460.0 });
-    let restart = ScreenRect::new(
-        x + (inner_w - button_w) * 0.5,
-        body.max.y + 16.0,
-        button_w,
-        72.0,
-    );
-    DeathLayout {
-        heading,
-        sub,
-        body,
-        restart,
-        heading_font: if portrait { 32.0 } else { 40.0 },
-        body_font: if portrait { 16.0 } else { 18.0 },
+    let top = insets.top;
+    let bottom = viewport.y - insets.bottom;
+    if portrait {
+        let compact = viewport.y < 700.0;
+        let context_gap = if compact { 6.0 } else { 8.0 };
+        let notice_gap = if compact { 8.0 } else { 12.0 };
+        let button_gap = if compact { 12.0 } else { 16.0 };
+        let heading = ScreenRect::new(x, top, inner_w, if compact { 64.0 } else { 76.0 });
+        let sub = ScreenRect::new(
+            x,
+            heading.max.y + context_gap,
+            inner_w,
+            if compact { 36.0 } else { 44.0 },
+        );
+        let body = ScreenRect::new(
+            x,
+            sub.max.y + context_gap,
+            inner_w,
+            if compact { 72.0 } else { 88.0 },
+        );
+        let restart = ScreenRect::new(x, bottom - 72.0, inner_w, 72.0);
+        let notice = ScreenRect::new(
+            x,
+            body.max.y + notice_gap,
+            inner_w,
+            (restart.min.y - body.max.y - notice_gap - button_gap).max(1.0),
+        );
+        PrologueLayout {
+            screen: DeathLayout {
+                heading,
+                sub,
+                body,
+                restart,
+                heading_font: if compact { 26.0 } else { 30.0 },
+                body_font: if compact { 14.0 } else { 16.0 },
+            },
+            notice,
+            notice_font: if compact { 14.0 } else { 16.0 },
+        }
+    } else {
+        // Short landscape screens need the full height for the notice. Keep
+        // context and its 72 px Skip target in a separate left-hand column.
+        let context_w = (inner_w * 0.4).clamp(260.0, 360.0).min(inner_w * 0.5);
+        let gap = 16.0;
+        let heading = ScreenRect::new(x, top, context_w, 64.0);
+        let sub = ScreenRect::new(x, heading.max.y + 8.0, context_w, 44.0);
+        let restart = ScreenRect::new(x, bottom - 72.0, context_w, 72.0);
+        let body = ScreenRect::new(
+            x,
+            sub.max.y + 8.0,
+            context_w,
+            (restart.min.y - sub.max.y - 20.0).max(1.0),
+        );
+        PrologueLayout {
+            screen: DeathLayout {
+                heading,
+                sub,
+                body,
+                restart,
+                heading_font: 26.0,
+                body_font: 14.0,
+            },
+            notice: ScreenRect::new(
+                x + context_w + gap,
+                top,
+                (inner_w - context_w - gap).max(1.0),
+                (bottom - top).max(1.0),
+            ),
+            notice_font: 16.0,
+        }
     }
 }
 
@@ -495,6 +550,39 @@ mod tests {
             let layout = death_layout(viewport);
             assert!(layout.restart.height() >= 64.0);
             inside(layout.restart, viewport);
+        }
+    }
+
+    #[test]
+    fn prologue_notice_context_and_skip_have_separate_screen_space() {
+        for viewport in VIEWPORTS {
+            let layout = prologue_layout(viewport);
+            let screen = layout.screen;
+            let regions = [
+                screen.heading,
+                screen.sub,
+                screen.body,
+                layout.notice,
+                screen.restart,
+            ];
+            assert!(screen.restart.height() >= 72.0);
+            assert!(layout.notice_font >= 14.0 && screen.body_font >= 14.0);
+            for (index, rect) in regions.iter().enumerate() {
+                inside(*rect, viewport);
+                for other in regions.iter().skip(index + 1) {
+                    assert!(
+                        !rect.intersects(*other),
+                        "{viewport:?}: {rect:?} overlaps {other:?}"
+                    );
+                }
+            }
+            if orientation(viewport) == Orientation::Portrait {
+                assert!(layout.notice.min.y > screen.body.max.y);
+                assert!(layout.notice.max.y < screen.restart.min.y);
+            } else {
+                assert!(layout.notice.min.x > screen.heading.max.x);
+                assert!(layout.notice.min.x > screen.restart.max.x);
+            }
         }
     }
 

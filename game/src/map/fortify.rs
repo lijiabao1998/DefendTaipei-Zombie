@@ -1,5 +1,5 @@
 //! Fortified positions that are part of the street (Web `main.ts` `remnantSites`,
-//! `sandbags`): the four corners the v24.3 ROC remnants hold, their sandbag walls
+//! `sandbags`): the four corners the Neighbourhood Watch holds, their sandbag walls
 //! and flag. Planned with the world so the sandbags are ordinary low cover for
 //! movement, sight and shots, exactly as `addSeg(…, true)` makes them in the Web.
 
@@ -186,7 +186,7 @@ impl SandbagRow {
     }
 }
 
-/// A 解放軍 checkpoint across a wide street near the start (`decay.ts`): two
+/// A human Cordon Militia checkpoint across a wide street near the start (`decay.ts`): two
 /// sandbag emplacements, one on each side, held by two sentries each.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checkpoint {

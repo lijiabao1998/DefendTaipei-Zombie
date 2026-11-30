@@ -27,13 +27,12 @@ use crate::player::{MoveInput, Player};
 use crate::roles::{Gender, ROLES, SelectedRole};
 use crate::story::{PRO_NEWS, WANHUA_DISTRICTS};
 use crate::survival::{DawnTracker, Shelter, ShelterEnvironment};
+use crate::world_lore::{LEGACY_SAVE_NAME, SAVE_NAME, SAVE_VERSION, WORLD_ID, WORLD_REVISION};
 use crate::worldmap::MapProgress;
 use crate::worldplay::{PlayerNeeds, ScavengeState};
 
-const SAVE_VERSION: u32 = 1;
-// A distinct filename and default directory keep the original native game untouched.
+// The active outbreak slot never imports, rewrites, or removes the Wave 1 slot.
 // Legacy DEFEND_TAIPEI_* overrides are deliberately not read.
-const SAVE_NAME: &str = "defendtaipei-zombie-v1.json";
 const MAX_SAVE_BYTES: usize = 4 * 1024 * 1024;
 const AUTOSAVE_SECONDS: f32 = 20.0;
 const MAX_WORLD_ENTRIES: usize = 100_000;
@@ -57,6 +56,8 @@ pub struct LoadCompleted;
 pub struct SaveStatus {
     /// True only if the slot was read and passed schema/value validation.
     pub available: bool,
+    /// The Wave 1 file exists, but is never an authority for outbreak Continue.
+    pub legacy_present: bool,
     pub error: Option<String>,
     pub notice: String,
 }
@@ -83,6 +84,9 @@ struct SaveRequests {
 #[serde(deny_unknown_fields)]
 struct SaveFile {
     version: u32,
+    // Required identity: a missing field must not silently select a new world.
+    world_id: String,
+    world_revision: u32,
     campaign: Campaign,
     player: PlayerSnapshot,
     role_id: String,
@@ -160,6 +164,11 @@ impl SaveFile {
         if self.version != SAVE_VERSION {
             return Err(SaveError::Version(self.version));
         }
+        if self.world_id != WORLD_ID || self.world_revision != WORLD_REVISION {
+            return Err(SaveError::Invalid(
+                "Unsupported save world or world revision",
+            ));
+        }
         let capture_ids: Vec<_> = self
             .armor
             .units
@@ -235,10 +244,10 @@ impl SaveFile {
             return Err(SaveError::Invalid("Invalid map exploration or notes"));
         }
         if !self.remnants.is_valid() {
-            return Err(SaveError::Invalid("Invalid ROC remnant state"));
+            return Err(SaveError::Invalid("Invalid Neighbourhood Watch state"));
         }
         if !self.japan.is_valid() {
-            return Err(SaveError::Invalid("Invalid JSDF support state"));
+            return Err(SaveError::Invalid("Invalid River Relief state"));
         }
         if !self.rescue.is_valid() {
             return Err(SaveError::Invalid("Invalid rescue state"));
@@ -478,11 +487,20 @@ impl Plugin for SavePlugin {
             .add_message::<SaveAndMenu>()
             .add_message::<LoadCompleted>()
             .add_systems(Startup, discover_slot)
+            .add_systems(Update, clear_notice_on_language_change)
             .add_systems(OnEnter(GameFlow::Prologue), clear_slot)
             .add_systems(OnEnter(GameFlow::GameOver(Ending::Death)), clear_slot)
             // Capture after every gameplay system, including that frame's dawn,
             // inventory actions and damage. Load before the next state transition.
             .add_systems(Last, (collect_requests, service_requests).chain());
+    }
+}
+
+fn clear_notice_on_language_change(language: Res<Language>, mut status: ResMut<SaveStatus>) {
+    if language.is_changed() {
+        // Success messages are transient text from the previous locale. Errors
+        // and slot availability remain authoritative until the next operation.
+        status.notice.clear();
     }
 }
 
@@ -496,6 +514,9 @@ fn discover_slot(mut location: ResMut<SaveLocation>, mut status: ResMut<SaveStat
             return;
         }
     };
+    // Presence is enough for the preservation notice. Never decode an old slot
+    // as fallback, even when the active slot is missing, corrupt, or unsupported.
+    status.legacy_present = path.with_file_name(LEGACY_SAVE_NAME).exists();
     match read_slot(&path) {
         Ok(_) => status.available = true,
         Err(SaveError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {}
@@ -589,6 +610,8 @@ fn snapshot(world: &mut World) -> Result<SaveFile, SaveError> {
     let selected = world.resource::<SelectedRole>();
     let save = SaveFile {
         version: SAVE_VERSION,
+        world_id: WORLD_ID.into(),
+        world_revision: WORLD_REVISION,
         campaign: world.resource::<Campaign>().clone(),
         player,
         role_id: selected.id.to_owned(),
@@ -678,6 +701,11 @@ fn restore(world: &mut World, mut save: SaveFile) -> Result<(), SaveError> {
     // or accelerated controls after reopening the game.
     save.campaign.speed = 1;
     save.campaign.sleeping = false;
+    // A rendered phone/radio banner is transient presentation in the language
+    // used at save time. Keep delivered story IDs, but never replay that text
+    // after Continue; settings may now select a different language.
+    save.campaign.notice.clear();
+    save.campaign.notice_t = 0.0;
     world.insert_resource(save.campaign);
     world.insert_resource(save.inventory);
     world.insert_resource(save.shelter);
@@ -823,6 +851,8 @@ mod tests {
     fn sample() -> SaveFile {
         SaveFile {
             version: SAVE_VERSION,
+            world_id: WORLD_ID.into(),
+            world_revision: WORLD_REVISION,
             campaign: Campaign {
                 game_min: 1800.0,
                 ..default()
@@ -854,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_save_adds_deterministic_ground_transport_without_changing_supplies() {
+    fn outbreak_optional_transport_defaults_do_not_change_supplies() {
         let sample = sample();
         let expected = serde_json::to_value(&sample.vehicles).unwrap();
         let mut legacy = serde_json::to_value(&sample).unwrap();
@@ -916,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_save_has_no_retroactive_container_aging() {
+    fn outbreak_optional_aging_has_no_retroactive_decay() {
         let mut json = serde_json::to_value(sample()).unwrap();
         json["world"]
             .as_object_mut()
@@ -978,13 +1008,13 @@ mod tests {
             let root = PathBuf::from(std::env::var_os(CHILD_ROOT).unwrap());
             let (expected_save, expected_settings) = if mode == "overrides" {
                 (
-                    root.join("zombie-save/defendtaipei-zombie-v1.json"),
+                    root.join("zombie-save").join(SAVE_NAME),
                     root.join("zombie-settings/settings.json"),
                 )
             } else {
                 assert_eq!(mode, "platform-defaults");
                 (
-                    root.join("data/DefendTaipeiZombie/defendtaipei-zombie-v1.json"),
+                    root.join("data/DefendTaipeiZombie").join(SAVE_NAME),
                     root.join("config/DefendTaipeiZombie/settings.json"),
                 )
             };
@@ -1107,8 +1137,8 @@ mod tests {
     fn corrupt_and_future_saves_are_rejected_without_fallback() {
         assert!(decode(b"{\"version\":1,").is_err());
         assert!(matches!(
-            decode(b"{\"version\":2}"),
-            Err(SaveError::Version(2))
+            decode(b"{\"version\":3}"),
+            Err(SaveError::Version(3))
         ));
         assert!(decode(&vec![b' '; MAX_SAVE_BYTES + 1]).is_err());
         let mut save = sample();
@@ -1117,6 +1147,141 @@ mod tests {
         save.player.hp = 100.0;
         save.player.position[0] = f32::NAN;
         assert!(save.validate().is_err());
+    }
+
+    #[test]
+    fn actual_wave1_and_missing_wrong_or_future_world_identity_are_rejected() {
+        let wave1 = include_bytes!("../tests/fixtures/wave6-android-save.json");
+        assert!(matches!(decode(wave1), Err(SaveError::Version(1))));
+        for field in ["world_id", "world_revision"] {
+            let mut json = serde_json::to_value(sample()).unwrap();
+            json.as_object_mut().unwrap().remove(field);
+            assert!(decode(&serde_json::to_vec(&json).unwrap()).is_err());
+        }
+        let mut world = World::new();
+        let player = world.spawn((Player, Transform::default())).id();
+        world.insert_resource(NextState::<GameFlow>::Unchanged);
+        world.init_resource::<Messages<LoadCompleted>>();
+        restore(&mut world, sample()).unwrap();
+        world.resource_mut::<Messages<LoadCompleted>>().clear();
+        let before = world.get::<Transform>(player).unwrap().translation;
+        for (id, revision) in [
+            ("foreign-world", WORLD_REVISION),
+            (WORLD_ID, WORLD_REVISION + 1),
+        ] {
+            let mut saved = sample();
+            saved.world_id = id.into();
+            saved.world_revision = revision;
+            saved.player.hp = 17.0;
+            assert!(restore(&mut world, saved).is_err());
+            assert_eq!(world.resource::<GameState>().hp, 73.0);
+            assert_eq!(world.get::<Transform>(player).unwrap().translation, before);
+            assert!(world.resource::<Messages<LoadCompleted>>().is_empty());
+        }
+    }
+
+    #[test]
+    fn legacy_only_and_invalid_active_slots_never_fall_back_or_rewrite_files() {
+        let wave1 = include_bytes!("../tests/fixtures/wave6-android-save.json");
+        let mut bad_world = serde_json::to_value(sample()).unwrap();
+        bad_world["world_id"] = "other-world".into();
+        let mut future_world = serde_json::to_value(sample()).unwrap();
+        future_world["world_revision"] = (WORLD_REVISION + 1).into();
+        let mut missing_identity = serde_json::to_value(sample()).unwrap();
+        missing_identity.as_object_mut().unwrap().remove("world_id");
+        let cases = [
+            None,
+            Some(wave1.to_vec()),
+            Some(b"broken-json".to_vec()),
+            Some(b"{\"version\":3}".to_vec()),
+            Some(serde_json::to_vec(&bad_world).unwrap()),
+            Some(serde_json::to_vec(&future_world).unwrap()),
+            Some(serde_json::to_vec(&missing_identity).unwrap()),
+        ];
+        for active in cases {
+            let slot = TempSlot::new();
+            fs::create_dir_all(&slot.0).unwrap();
+            let legacy = slot.0.join(LEGACY_SAVE_NAME);
+            fs::write(&legacy, wave1).unwrap();
+            if let Some(bytes) = &active {
+                fs::write(slot.path(), bytes).unwrap();
+            }
+            let mut app = save_app(slot.path());
+            app.update();
+            let status = app.world().resource::<SaveStatus>();
+            assert!(status.legacy_present);
+            assert!(!status.available);
+            assert_eq!(status.error.is_some(), active.is_some());
+            app.world_mut().resource_mut::<GameState>().hp = 41.0;
+            // Even an injected request cannot bypass the UI's disabled button.
+            app.world_mut().write_message(ContinueGame);
+            app.update();
+            app.update();
+            assert_eq!(
+                app.world().resource::<State<GameFlow>>().get(),
+                &GameFlow::Title
+            );
+            assert_eq!(app.world().resource::<GameState>().hp, 41.0);
+            assert!(app.world().resource::<Messages<LoadCompleted>>().is_empty());
+            assert_eq!(fs::read(&legacy).unwrap(), wave1);
+            assert_eq!(fs::read(slot.path()).ok(), active);
+        }
+    }
+
+    #[test]
+    fn outbreak_lifecycle_preserves_wave1_bytes_and_existing_preferences() {
+        let slot = TempSlot::new();
+        fs::create_dir_all(&slot.0).unwrap();
+        let wave1 = include_bytes!("../tests/fixtures/wave6-android-save.json");
+        let legacy = slot.0.join(LEGACY_SAVE_NAME);
+        let preferences = slot.0.join("settings.json");
+        let preference_bytes = br#"{"version":1,"language":"en","day_hours":4}"#;
+        fs::write(&legacy, wave1).unwrap();
+        fs::write(&preferences, preference_bytes).unwrap();
+        // An existing outbreak run is replaced only when Depart starts a new run.
+        write_slot(&slot.path(), &sample()).unwrap();
+        let mut app = save_app(slot.path());
+        app.update();
+        assert!(app.world().resource::<SaveStatus>().available);
+        assert!(app.world().resource::<SaveStatus>().legacy_present);
+        app.world_mut().write_message(StartGame);
+        app.update();
+        app.update();
+        assert!(!slot.path().exists());
+        assert_eq!(fs::read(&legacy).unwrap(), wave1);
+        app.world_mut().write_message(SkipPrologue);
+        for _ in 0..23 {
+            app.update();
+        }
+        let saved = read_slot(&slot.path()).unwrap();
+        assert_eq!(saved.world_id, WORLD_ID);
+        assert_eq!(saved.world_revision, WORLD_REVISION);
+        assert_eq!(saved.version, SAVE_VERSION);
+        app.world_mut().resource_mut::<GameState>().hp = 61.0;
+        app.world_mut().write_message(AppLifecycle::WillSuspend);
+        app.world_mut().run_schedule(Last);
+        assert_eq!(read_slot(&slot.path()).unwrap().player.hp, 61.0);
+        app.world_mut().write_message(SaveAndMenu);
+        for _ in 0..3 {
+            app.update();
+        }
+        app.world_mut().resource_mut::<GameState>().hp = 99.0;
+        app.world_mut().write_message(ContinueGame);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<GameState>().hp, 61.0);
+        assert_eq!(
+            app.world().resource::<State<GameFlow>>().get(),
+            &GameFlow::Playing
+        );
+        app.world_mut().write_message(PlayerDied);
+        app.update();
+        app.update();
+        assert!(!slot.path().exists());
+        assert!(!app.world().resource::<SaveStatus>().available);
+        assert!(app.world().resource::<SaveStatus>().legacy_present);
+        assert_eq!(fs::read(&legacy).unwrap(), wave1);
+        assert_eq!(fs::read(preferences).unwrap(), preference_bytes);
     }
 
     #[test]
@@ -1130,7 +1295,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_saves_without_map_and_door_fields_preserve_their_open_passages() {
+    fn outbreak_optional_map_and_door_fields_preserve_open_passages() {
         let mut json = serde_json::to_value(sample()).unwrap();
         json.as_object_mut().unwrap().remove("map");
         json["world"]
@@ -1339,7 +1504,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_continue_repairs_new_furniture_overlap_but_preserves_clear_floor() {
+    fn outbreak_continue_repairs_furniture_overlap_but_preserves_clear_floor() {
         let map = crate::map::world().clone();
         let fixture = map
             .interiors
@@ -1636,6 +1801,110 @@ mod tests {
     }
 
     #[test]
+    fn locale_change_clears_loaded_notice_without_changing_slot_status_or_disk() {
+        for error in [None, Some("Retain this storage diagnostic".to_string())] {
+            let slot = TempSlot::new();
+            write_slot(&slot.path(), &sample()).unwrap();
+            let legacy_path = slot.0.join(LEGACY_SAVE_NAME);
+            let legacy_bytes = include_bytes!("../tests/fixtures/wave6-android-save.json");
+            fs::write(&legacy_path, legacy_bytes).unwrap();
+            let active_bytes = fs::read(slot.path()).unwrap();
+            let mut app = save_app(slot.path());
+            app.update();
+            app.world_mut().write_message(ContinueGame);
+            app.update();
+            let loaded_notice = tr(Language::ZhTw, "已載入進度。", "Progress restored.");
+            assert_eq!(app.world().resource::<SaveStatus>().notice, loaded_notice);
+            app.update();
+            app.world_mut().write_message(RestartGame);
+            app.update();
+            app.update();
+            assert_eq!(
+                app.world().resource::<State<GameFlow>>().get(),
+                &GameFlow::Title
+            );
+            assert_eq!(app.world().resource::<SaveStatus>().notice, loaded_notice);
+            app.world_mut().resource_mut::<SaveStatus>().error = error.clone();
+            *app.world_mut().resource_mut::<Language>() = Language::En;
+            app.update();
+            let status = app.world().resource::<SaveStatus>();
+            assert!(status.notice.is_empty());
+            assert!(status.available);
+            assert!(status.legacy_present);
+            assert_eq!(status.error, error);
+            assert_eq!(fs::read(slot.path()).unwrap(), active_bytes);
+            assert_eq!(fs::read(&legacy_path).unwrap(), legacy_bytes);
+        }
+    }
+
+    #[test]
+    fn save_then_language_switch_and_continue_discards_only_the_transient_banner() {
+        use crate::story::{RunStoryEvent, event_by_id};
+        let slot = TempSlot::new();
+        let mut app = save_app(slot.path());
+        app.update();
+        restore(app.world_mut(), sample()).unwrap();
+        app.update();
+        let event = event_by_id("act1_drill_news").unwrap();
+        app.world_mut().write_message(RunStoryEvent {
+            id: event.id.into(),
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<Campaign>().notice,
+            event.body(Language::ZhTw)
+        );
+        assert!(app.world().resource::<Campaign>().notice_t > 0.0);
+        app.world_mut().write_message(SaveAndMenu);
+        app.world_mut().run_schedule(Last);
+        let saved_bytes = fs::read(slot.path()).unwrap();
+        let saved = read_slot(&slot.path()).unwrap();
+        assert_eq!(saved.campaign.notice, event.body(Language::ZhTw));
+        assert!(saved.campaign.fired.iter().any(|id| id == event.id));
+        let mut expected = serde_json::to_value(&saved).unwrap();
+        expected["campaign"]["notice"] = serde_json::json!("");
+        expected["campaign"]["notice_t"] = serde_json::json!(0.0);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<GameFlow>>().get(),
+            &GameFlow::Title
+        );
+        *app.world_mut().resource_mut::<Language>() = Language::En;
+        app.world_mut().write_message(ContinueGame);
+        // Observe the real disk restore before the simulation clock advances.
+        app.world_mut().run_schedule(Last);
+        assert_eq!(app.world().resource::<SaveStatus>().error, None);
+        assert!(!app.world().resource::<Messages<LoadCompleted>>().is_empty());
+        assert_eq!(
+            serde_json::to_value(snapshot(app.world_mut()).unwrap()).unwrap(),
+            expected
+        );
+        assert_eq!(
+            fs::read(slot.path()).unwrap(),
+            saved_bytes,
+            "Continue does not rewrite saved text"
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<GameFlow>>().get(),
+            &GameFlow::Playing
+        );
+        app.world_mut().write_message(RunStoryEvent {
+            id: event.id.into(),
+        });
+        app.update();
+        let campaign = app.world().resource::<Campaign>();
+        assert_eq!(
+            campaign.fired, saved.campaign.fired,
+            "delivered events cannot replay in the new language"
+        );
+        assert!(campaign.notice.is_empty());
+        assert_eq!(campaign.notice_t, 0.0);
+        assert_eq!(*app.world().resource::<Language>(), Language::En);
+    }
+
+    #[test]
     fn pending_evacuation_saves_final_progress_and_death_removes_slot() {
         let slot = TempSlot::new();
         let mut app = save_app(slot.path());
@@ -1721,7 +1990,7 @@ mod tests {
     }
 
     #[test]
-    fn earlier_v1_saves_default_new_clock_and_fixture_fields() {
+    fn outbreak_optional_clock_and_fixture_fields_receive_defaults() {
         let mut json = serde_json::to_value(sample()).unwrap();
         json["campaign"]
             .as_object_mut()

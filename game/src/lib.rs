@@ -48,6 +48,9 @@ pub mod ui;
 pub mod upstairs;
 pub mod vehicles;
 pub mod war;
+pub mod world_lore;
+#[cfg(not(target_os = "android"))]
+mod world_qa;
 pub mod worldmap;
 pub mod worldplay;
 
@@ -65,6 +68,12 @@ pub fn run() {
     }
     // Early marker for CI / logcat grepping (before window / GPU init).
     println!("DTPERF boot starting");
+    println!(
+        "DTWORLD id={} revision={} save_schema={} infected_ai=false",
+        world_lore::WORLD_ID,
+        world_lore::WORLD_REVISION,
+        world_lore::SAVE_VERSION
+    );
 
     let window = Window {
         title: "保衛台北：屍城 / Defend Taipei: Zombie".into(),
@@ -157,13 +166,18 @@ pub fn run() {
             sniper::SniperPlugin,
             heli::HeliPlugin,
             npu::NpuPlugin,
+            world_lore::WorldLorePlugin,
         ));
     #[cfg(not(target_os = "android"))]
     if qa_mode {
-        app.add_plugins((
-            bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(16)),
-            qa::QaPlugin,
+        app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_millis(16),
         ));
+        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_WORLD_QA").is_some_and(|value| value == "1") {
+            app.add_plugins(world_qa::WorldQaPlugin);
+        } else {
+            app.add_plugins(qa::QaPlugin);
+        }
     }
     let exit = app.run();
     #[cfg(not(target_os = "android"))]

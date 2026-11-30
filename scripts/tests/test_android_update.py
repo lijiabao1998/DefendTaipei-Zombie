@@ -14,6 +14,7 @@ import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "update-android-test-build.py"
+LEGACY_FIXTURE = SCRIPT.parent.parent / "game/tests/fixtures/wave6-android-save.json"
 SPEC = importlib.util.spec_from_file_location("android_test_update", SCRIPT)
 updater = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = updater
@@ -24,7 +25,7 @@ PRIVATE_TEXT = "DO_NOT_PRINT_私人存檔"
 
 def saved_game():
     return {
-        "version": 1,
+        "version": 2, "world_id": updater.WORLD_ID, "world_revision": updater.WORLD_REVISION,
         "campaign": {"game_min": 440.0, "clock_remainder": 0.125, "day_hours": 1,
                      "speed": 1, "notice": PRIVATE_TEXT},
         "player": {"hp": 91.0, "bleed": False, "stun": 0.0, "kills": 0,
@@ -59,9 +60,12 @@ def failure(code="INSTALL_FAILED_UPDATE_INCOMPATIBLE", package=updater.PACKAGE):
 
 
 class FakeAdb:
-    def __init__(self, payload=None, installs=None):
+    def __init__(self, payload=None, installs=None, legacy=None):
+        self.files = {}
         self.payload = save_bytes() if payload is None else payload
         self.installs = list(installs if installs is not None else [failure(), success()])
+        if legacy is not None:
+            self.files[updater.LEGACY_SAVE_NAME] = legacy
         self.devices = b"List of devices attached\nphone-123\tdevice\n"
         self.calls = []
         self.stopped = False
@@ -71,6 +75,17 @@ class FakeAdb:
         self.uninstall_result = success()
         self.bad_staging = False
         self.bad_readback = False
+
+    @property
+    def payload(self):
+        return self.files.get(updater.SAVE_NAME)
+
+    @payload.setter
+    def payload(self, data):
+        if data is None:
+            self.files.pop(updater.SAVE_NAME, None)
+        else:
+            self.files[updater.SAVE_NAME] = data
 
     def __call__(self, command, *, input, stdout, stderr, timeout, check):
         self.calls.append((command[:], input))
@@ -89,15 +104,19 @@ class FakeAdb:
                 self.on_uninstall()
             result = self.uninstall_result
             if result[0] == 0:
-                self.payload = None
+                self.files.clear()
         elif args == ["shell", "am", "force-stop", updater.PACKAGE]:
             self.stopped = True
             result = success()
+        elif args == ["shell", "run-as", updater.PACKAGE, "ls", "-1", "files"]:
+            if not self.stopped:
+                raise AssertionError("slot listing before force-stop")
+            result = (0, ("\n".join(self.files) + "\n").encode(), b"")
         elif args[:4] == ["exec-out", "run-as", updater.PACKAGE, "cat"]:
             if not self.stopped:
                 raise AssertionError("save read before force-stop")
-            if args[4] == updater.REMOTE_SAVE:
-                content = b"corrupt" if self.bad_readback and self.renamed else self.payload
+            if args[4] in ("files/" + name for name in updater.SAVE_SLOTS):
+                content = b"corrupt" if self.bad_readback and self.renamed else self.files.get(args[4].removeprefix("files/"))
             else:
                 content = b"corrupt staging" if self.bad_staging else self.temporary
             result = (0, content, b"") if content is not None else (1, b"", b"No such file")
@@ -110,9 +129,10 @@ class FakeAdb:
                     raise AssertionError("restore must use stopped app and binary stdin")
                 self.temporary = input
             elif remote[0].startswith("sync && mv -f files/.defendtaipei-zombie-restore-"):
-                if not remote[0].endswith(" " + updater.REMOTE_SAVE + " && sync"):
+                target = shlex.split(remote[0])[5]
+                if target not in ("files/" + name for name in updater.SAVE_SLOTS):
                     raise AssertionError("wrong atomic rename destination")
-                self.payload = self.temporary
+                self.files[target.removeprefix("files/")] = self.temporary
                 self.temporary = None
                 self.renamed = True
             else:
@@ -169,6 +189,165 @@ class AndroidUpdateTests(unittest.TestCase):
                 self.assertIn("-r", fake.calls[1][0])
                 self.assertEqual(fake.payload, old)
                 self.assertFalse(fake.uninstall_calls())
+
+    def test_same_signer_keeps_both_slots_and_preferences_without_touching_them(self):
+        fake = FakeAdb(installs=[success()], legacy=LEGACY_FIXTURE.read_bytes())
+        fake.files["settings.json"] = b'{"language":"en","day_hours":4}'
+        original = dict(fake.files)
+        self.assertEqual(self.invoke(fake, "--apk", str(self.apk)), 0)
+        self.assertEqual(fake.files, original)
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_two_slots_are_verified_before_uninstall_and_restored_to_their_own_names(self):
+        fake = FakeAdb(legacy=LEGACY_FIXTURE.read_bytes())
+        original = dict(fake.files)
+
+        def verify_every_slot():
+            files = list(self.backups.glob("*.json"))
+            self.assertEqual(len(files), 2)
+            restored = {}
+            for path in files:
+                backup, data = updater.load_backup(path)
+                restored[backup.slot_name] = data
+                self.assertEqual(backup.digest, updater.sha256(original[backup.slot_name]))
+            self.assertEqual(restored, original)
+
+        fake.on_uninstall = verify_every_slot
+        self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 0)
+        self.assertEqual(fake.files, original)
+        self.assertEqual(len(fake.uninstall_calls()), 1)
+        self.assertIn("Preferences are not backed up", "\n".join(self.output))
+        self.assert_no_private_output()
+
+    def test_legacy_only_migration_preserves_bytes_without_creating_outbreak_progress(self):
+        original = LEGACY_FIXTURE.read_bytes()
+        fake = FakeAdb(legacy=original)
+        fake.payload = None
+        self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 0)
+        self.assertEqual(fake.files, {updater.LEGACY_SAVE_NAME: original})
+        self.assertIn("Wave 1 progress is retained", "\n".join(self.output))
+        self.assertNotIn("ready for Continue", "\n".join(self.output))
+
+    def test_active_identity_rejection_cannot_fall_back_to_valid_legacy_during_migration(self):
+        invalid = [LEGACY_FIXTURE.read_bytes()]
+        for field, value in (("world_id", "foreign-world"), ("world_revision", 2), ("world_revision", True)):
+            data = saved_game()
+            data[field] = value
+            invalid.append(json.dumps(data).encode())
+        for field in ("world_id", "world_revision"):
+            data = saved_game()
+            del data[field]
+            invalid.append(json.dumps(data).encode())
+        for payload in invalid:
+            with self.subTest(payload_size=len(payload)):
+                fake = FakeAdb(payload=payload, legacy=LEGACY_FIXTURE.read_bytes())
+                before = dict(fake.files)
+                self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 1)
+                self.assertFalse(fake.uninstall_calls())
+                self.assertEqual(fake.files, before)
+
+    def test_corrupt_legacy_or_failed_second_backup_blocks_uninstall_of_both_slots(self):
+        fake = FakeAdb(legacy=b"corrupt legacy bytes")
+        before = dict(fake.files)
+        self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 1)
+        self.assertEqual(fake.files, before)
+        self.assertFalse(fake.uninstall_calls())
+
+        fake = FakeAdb(legacy=LEGACY_FIXTURE.read_bytes())
+        before = dict(fake.files)
+        original = updater.persist_backup
+
+        def fail_second(data, directory, slot_name=updater.SAVE_NAME):
+            if slot_name == updater.LEGACY_SAVE_NAME:
+                raise OSError("disk full on second backup")
+            return original(data, directory, slot_name)
+
+        with mock.patch.object(updater, "persist_backup", side_effect=fail_second):
+            self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 1)
+        self.assertEqual(fake.files, before)
+        self.assertFalse(fake.uninstall_calls())
+
+    def test_legacy_backup_tampering_is_detected_before_uninstall(self):
+        fake = FakeAdb(legacy=LEGACY_FIXTURE.read_bytes())
+        before = dict(fake.files)
+        original = updater.persist_backup
+
+        def change_second(data, directory, slot_name=updater.SAVE_NAME):
+            backup = original(data, directory, slot_name)
+            if slot_name == updater.LEGACY_SAVE_NAME:
+                backup.path.write_bytes(b"{}")
+            return backup
+
+        with mock.patch.object(updater, "persist_backup", side_effect=change_second):
+            self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 1)
+        self.assertFalse(fake.uninstall_calls())
+        self.assertEqual(fake.files, before)
+
+    def test_legacy_recovery_targets_legacy_slot_and_keeps_existing_active_save(self):
+        legacy = LEGACY_FIXTURE.read_bytes()
+        backup = updater.persist_backup(legacy, self.backups, updater.LEGACY_SAVE_NAME)
+        fake = FakeAdb()
+        active = fake.payload
+        self.assertEqual(self.invoke(fake, "restore", "--backup", str(backup.path)), 0)
+        self.assertEqual(fake.payload, active)
+        self.assertEqual(fake.files[updater.LEGACY_SAVE_NAME], legacy)
+        self.assertFalse(fake.uninstall_calls())
+        self.assertNotIn("choose Continue", "\n".join(self.output))
+
+    def test_restore_refuses_wrong_identity_or_unknown_destination_before_adb(self):
+        legacy = LEGACY_FIXTURE.read_bytes()
+        fake = FakeAdb()
+        adb = updater.Adb("adb", "phone-123", fake)
+        for name in (updater.SAVE_NAME, "../outside.json"):
+            backup = updater.Backup(self.root / "backup.json", updater.sha256(legacy), len(legacy), name)
+            with self.assertRaises(updater.UpdateError):
+                updater.restore_bytes(adb, backup, legacy)
+        self.assertFalse(fake.calls)
+
+    def test_second_restore_failure_reports_recovery_for_every_verified_slot(self):
+        fake = FakeAdb(legacy=LEGACY_FIXTURE.read_bytes())
+        original = updater.restore_bytes
+
+        def fail_second(adb, backup, data):
+            if backup.slot_name == updater.LEGACY_SAVE_NAME:
+                raise updater.UpdateError("simulated second restore failure")
+            return original(adb, backup, data)
+
+        with mock.patch.object(updater, "restore_bytes", side_effect=fail_second):
+            self.assertEqual(self.invoke(fake, "--apk", str(self.apk), "--migrate", "--backup-dir", str(self.backups)), 1)
+        self.assertEqual(fake.payload, save_bytes())
+        self.assertNotIn(updater.LEGACY_SAVE_NAME, fake.files)
+        output = "\n".join(self.output)
+        self.assertEqual(output.count(" restore --backup "), 2)
+        self.assertNotIn("Migration completed", output)
+        self.assertEqual(len(list(self.backups.glob("*.json"))), 2)
+
+    def test_emulator_checkpoint_gate_checks_both_real_file_bytes_and_backup_sets(self):
+        script = (SCRIPT.parent / "emulator-update-smoke.sh").read_text()
+        block = script.split("<<'PY_CHECKPOINT'\n", 1)[1].split("\nPY_CHECKPOINT", 1)[0]
+        old = LEGACY_FIXTURE.read_bytes()
+        baseline_dir = self.root / "baseline"
+        migration_dir = self.root / "migration"
+        for directory in (baseline_dir, migration_dir):
+            updater.persist_backup(save_bytes(), directory)
+            updater.persist_backup(old, directory, updater.LEGACY_SAVE_NAME)
+        active, legacy = self.root / "active.json", self.root / "legacy.json"
+        active.write_bytes(save_bytes())
+        legacy.write_bytes(old)
+        evidence = self.root / "evidence.json"
+        evidence.write_text('{"checkpoints":[]}')
+        args = [sys.executable, "-c", block, str(baseline_dir), str(active), str(legacy),
+                str(evidence), "migrate-alternate", str(migration_dir)]
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(evidence.read_text())
+        self.assertEqual(set(record["checkpoints"][0]["slots"]), set(updater.SAVE_SLOTS))
+        self.assertEqual(len(record["checkpoints"][0]["verified_migration_backups"]), 2)
+        # Even semantically identical JSON with changed whitespace must fail.
+        legacy.write_bytes(old + b"\n")
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(json.loads(evidence.read_text())["checkpoints"]), 1)
 
     def test_signer_mismatch_requires_explicit_migrate(self):
         fake = FakeAdb()
@@ -264,7 +443,7 @@ class AndroidUpdateTests(unittest.TestCase):
 
     def test_missing_corrupt_wrong_version_or_incomplete_save_never_uninstalls(self):
         wrong_version = saved_game()
-        wrong_version["version"] = 2
+        wrong_version["version"] = 3
         incomplete = saved_game()
         del incomplete["player"]["position"]
         for data in (b"", b"{}", b"not JSON", json.dumps(wrong_version).encode(), json.dumps(incomplete).encode()):
@@ -292,8 +471,8 @@ class AndroidUpdateTests(unittest.TestCase):
         fake = FakeAdb()
         original = updater.persist_backup
 
-        def corrupt_after_backup(data, directory):
-            backup = original(data, directory)
+        def corrupt_after_backup(data, directory, slot_name=updater.SAVE_NAME):
+            backup = original(data, directory, slot_name)
             backup.path.write_bytes(b"{}")
             return backup
 

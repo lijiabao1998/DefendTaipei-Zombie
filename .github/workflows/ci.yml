@@ -144,7 +144,7 @@ jobs:
           test -n "$VK_ICD_FILENAMES"
           if [ "$DEFEND_TAIPEI_ZOMBIE_QA_SHARD" = encounters ]; then
             mkdir -p "$DEFEND_TAIPEI_ZOMBIE_SAVE_DIR"
-            cp game/tests/fixtures/wave6-android-save.json "$DEFEND_TAIPEI_ZOMBIE_SAVE_DIR/defendtaipei-zombie-v1.json"
+            cp game/tests/fixtures/outbreak-qa-save-v2.json "$DEFEND_TAIPEI_ZOMBIE_SAVE_DIR/defendtaipei-zombie-outbreak-v2.json"
           fi
           timeout 2760s target/debug/defend-taipei-zombie --qa > native-qa.log 2>&1
 
@@ -208,18 +208,64 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  world-visuals:
+    name: World narrative GPU evidence
+    needs: desktop-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install renderer and verification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers python3-pil
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-binary
+          path: target/debug
+      - name: Capture the bilingual outbreak journey
+        env:
+          DEFEND_TAIPEI_ZOMBIE_WORLD_QA: "1"
+          DEFEND_TAIPEI_ZOMBIE_QA_OUT: ${{ github.workspace }}/world-qa
+          DEFEND_TAIPEI_ZOMBIE_SAVE_DIR: ${{ github.workspace }}/world-qa/save
+          DEFEND_TAIPEI_ZOMBIE_SETTINGS_DIR: ${{ github.workspace }}/world-qa/settings
+          DEFEND_TAIPEI_ZOMBIE_PERF: "0"
+          BEVY_ASSET_ROOT: ${{ github.workspace }}/game
+        run: |
+          test ! -e "$DEFEND_TAIPEI_ZOMBIE_QA_OUT"
+          chmod +x target/debug/defend-taipei-zombie
+          export VK_ICD_FILENAMES="$(python3 -c 'from pathlib import Path; paths=sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")); print(paths[0] if paths else "")')"
+          test -n "$VK_ICD_FILENAMES"
+          timeout 960s target/debug/defend-taipei-zombie --qa > world-qa.log 2>&1
+      - name: Verify all 22 screenshots, broadcasts and isolated saves
+        run: |
+          /usr/bin/python3 scripts/verify-world-qa.py \
+            --report world-qa/world-qa-report.json \
+            --expected-build-revision "$GITHUB_SHA"
+      - name: Upload world narrative evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-qa
+          path: |
+            world-qa/
+            world-qa.log
+          if-no-files-found: error
+          retention-days: 30
+
   desktop:
     name: Desktop (fmt, clippy, tests, native QA)
-    needs: [desktop-build, desktop-visuals, model-visuals]
+    needs: [desktop-build, desktop-visuals, model-visuals, world-visuals]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require all three GPU processes and the tested build
+      - name: Require every renderer job and the tested build
         env:
           BUILD_RESULT: ${{ needs.desktop-build.result }}
           GPU_RESULT: ${{ needs.desktop-visuals.result }}
           MODEL_RESULT: ${{ needs.model-visuals.result }}
-        run: test "$BUILD_RESULT" = success && test "$GPU_RESULT" = success && test "$MODEL_RESULT" = success
+          WORLD_RESULT: ${{ needs.world-visuals.result }}
+        run: test "$BUILD_RESULT" = success && test "$GPU_RESULT" = success && test "$MODEL_RESULT" = success && test "$WORLD_RESULT" = success
 
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -243,7 +289,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pil
-          /usr/bin/python3 scripts/join-native-qa.py shard-data native-qa
+          /usr/bin/python3 scripts/join-native-qa.py shard-data native-qa --expected-build-revision "$GITHUB_SHA"
           cat shard-data/campaign/native-qa.log shard-data/scenery/native-qa.log shard-data/encounters/native-qa.log > native-qa.log
           /usr/bin/python3 - <<'PY'
           import json

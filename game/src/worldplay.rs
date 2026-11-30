@@ -762,9 +762,9 @@ fn nearest_container(
 /// Names of the crates left in the street, by the id scheme of their owner.
 fn drop_label(id: &str) -> (&'static str, &'static str) {
     if id.starts_with("remgear") {
-        ("國軍殘部遺留裝備", "ROC remnant gear")
+        ("守望隊遺留裝備", "Watch team gear")
     } else if id.starts_with("jpdrop") {
-        ("日本空投物資箱", "Japanese airdrop crate")
+        ("沿岸救援物資箱", "River Relief supply crate")
     } else if id.starts_with("helidrop") {
         ("墜機空投物資", "Wrecked chopper supplies")
     } else {
@@ -1723,8 +1723,8 @@ fn apply_actions(
                 } else if danger_near(pos, &enemies, night) {
                     notice.text = tr(
                         *lang,
-                        "附近有佔領軍，現在睡太危險。",
-                        "Occupation troops nearby. Too dangerous to sleep.",
+                        "附近有封鎖武裝，現在睡太危險。",
+                        "Cordon Militia nearby. Too dangerous to sleep.",
                     )
                     .into();
                 } else if needs.fatigue < 20.0 {

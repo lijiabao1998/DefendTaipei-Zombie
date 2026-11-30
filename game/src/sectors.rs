@@ -1,8 +1,8 @@
-//! v21 萬華 areas and v24.14 奪回 (Web `src/core/main.ts`: `SECTORS`, `sectorOf`,
+//! Wanhua relief routes, retaining the native area/counting mechanics (`SECTORS`, `sectorOf`,
 //! `checkSectors`, `reclaimParty`, `reclaimDawn`; `src/systems/reclaim.ts`: `reclaimTitle`).
 //!
 //! Every street patrol belongs to the area whose anchor is nearest its starting
-//! point. A core area is taken back when every soldier assigned to it is dead —
+//! point. A core route reopens when every human militia guard assigned to it is down —
 //! night patrols included, exactly as `checkSectors` counts them. The moment an
 //! area falls the neighbours come out: a title, firecrackers and the temple bell,
 //! food pressed into the player's hands, karma and shelter morale. Each later
@@ -142,20 +142,20 @@ pub fn newly_liberated(counts: &[SectorCount; 15], reclaimed: &[String]) -> Vec<
 
 const RECLAIM_LINES: [(&str, &str); 4] = [
     (
-        "鐵捲門一扇一扇拉起來。有人把藏了好幾天的國旗掛上陽台。",
-        "One by one the shutters roll up. Someone hangs out a flag hidden for days.",
+        "鐵捲門一扇一扇拉起來。街坊掛出青綠與橘色的路線旗，重新整理補給交接點。",
+        "Shutters roll up. Neighbours hang teal-and-orange route flags and prepare the supply transfer point.",
     ),
     (
-        "巷口的阿伯點起一串鞭炮，這一次沒有人叫他小聲一點。",
-        "An old man at the corner lights a string of firecrackers. Nobody tells him to keep it down.",
+        "巷口響起一串報平安的鞭炮，街坊趕緊把飲水送往避難所。",
+        "A brief string of firecrackers announces the reopened route. Neighbours hurry water to the shelter.",
     ),
     (
         "街坊端著熱湯走出來，塞給你就走，不肯收錢。",
         "Neighbours come out with hot soup, press it on you and will not take money.",
     ),
     (
-        "廟裡的鐘響了。這條街，是我們自己的了。",
-        "The temple bell rings. This street is ours again.",
+        "廟裡的鐘響了。這條路能再送補給了；感染危機還沒有結束。",
+        "The temple bell rings. Supplies can pass this way again; the infection disaster has not ended.",
     ),
 ];
 
@@ -186,9 +186,9 @@ pub fn reclaim_dawn(shelter: &mut Shelter, reclaimed: usize, lang: Language) -> 
     shelter.stash.add("rice", rice);
     shelter.stash.add("water", water);
     Some(match lang {
-        Language::ZhTw => format!("奪回街區的街坊送來吃的到避難所：米×{rice}、水×{water}"),
+        Language::ZhTw => format!("已接通路線的街坊送來補給到避難所：米×{rice}、水×{water}"),
         Language::En => format!(
-            "Neighbours from the reclaimed districts left food at the shelter: rice ×{rice}, water ×{water}"
+            "Neighbours along the reconnected routes left supplies at the shelter: rice ×{rice}, water ×{water}"
         ),
     })
 }
@@ -322,8 +322,8 @@ fn check_sectors(
         let (zh, en) = RECLAIM_LINES[i % RECLAIM_LINES.len()];
         *title = ReclaimTitle {
             title: match *lang {
-                Language::ZhTw => format!("★ {} 奪回來了", sector.zh),
-                Language::En => format!("★ {} is ours again", sector.en),
+                Language::ZhTw => format!("★ {} 補給路線接通", sector.zh),
+                Language::En => format!("★ {} relief route reconnected", sector.en),
             },
             line: tr(*lang, zh, en).to_owned(),
             age: Some(0.0),

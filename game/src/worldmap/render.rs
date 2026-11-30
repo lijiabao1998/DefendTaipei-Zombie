@@ -619,9 +619,9 @@ fn draw_paper(
         }
         let ours = held & (1 << i) != 0;
         let status = if ours {
-            tr(lang, "已奪回", "Reclaimed")
+            tr(lang, "互助區", "Mutual-aid zone")
         } else {
-            tr(lang, "佔領中", "Occupied")
+            tr(lang, "封鎖中", "Cordon-held")
         };
         let ink = css(if ours { "#467052" } else { "#a74d3d" });
         marker(&mut c, &px, at, ink, ratio, true);

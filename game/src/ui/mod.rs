@@ -15,6 +15,7 @@ pub(crate) mod settings;
 mod shelter;
 mod title;
 
+pub(crate) use layout::prologue_layout;
 pub(crate) use title::{TitleAction, TitleMenu, TitlePage};
 
 pub use shelter::{OpenPanel, PanelKind, UiModal};

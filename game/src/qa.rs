@@ -37,9 +37,13 @@ use crate::roles::SelectedRole;
 use crate::save::{SaveAndMenu, SaveStatus};
 use crate::survival::{Shelter, Stash, TRADE_SPOTS};
 use crate::ui::{OpenPanel, PanelKind, TitleAction, TitleMenu, TitlePage};
+use crate::world_lore::{self, Faction};
 
 const SETTLE_FRAMES: u32 = 60;
 const MAX_STAGE_FRAMES: u32 = 1800;
+const ENCOUNTER_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/outbreak-qa-save-v2.json");
+const ENCOUNTER_PROVENANCE: &str =
+    include_str!("../tests/fixtures/outbreak-qa-save-v2.provenance.json");
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -88,13 +92,13 @@ enum Action {
     Trade,
     SaveMenu,
     Continue,
-    /// v24.3 a ROC remnant position in the street.
+    /// A production Neighbourhood Watch position in the street.
     Remnant,
     /// The squad leader's conversation card.
     RemnantTalk,
     /// v24.14 an area taken back by actual kills.
     Reclaim,
-    /// v24.4 a C-2 airdrop called on the JSDF radio, after it lands.
+    /// A C-2 supply drop called on the River Relief radio, after it lands.
     Airdrop,
     /// v23.4 the second floor of the nearest walk-up, reached by its stairs.
     Upstairs,
@@ -104,7 +108,7 @@ enum Action {
     War,
     /// v22.5 a rooftop sniper locking on in the open.
     Sniper,
-    /// v24.24 PLA Z-10 patrol helicopter over Wanhua.
+    /// The Cordon Militia's inherited Z-10 patrol-helicopter mechanics.
     Heli,
 }
 
@@ -212,7 +216,8 @@ struct Stage {
 }
 
 // Keep the campaign's inventory, transport and save/continue sequence in one process.
-// The nine consecutive encounter fixtures have their own genuine Wave 6 continuation.
+// The nine encounter scenes Continue an explicit current-world QA setup.
+// The pinned Wave 1 checkpoint is only a mechanical reference, never imported.
 fn capture_group(index: usize, stage: &Stage) -> &'static str {
     match stage.action {
         _ if index == 0 => "shared",
@@ -735,7 +740,7 @@ const STAGES: &[Stage] = &[
         flow: ExpectedFlow::Playing,
     },
     Stage {
-        name: "12w04-jsdf-airdrop-landscape",
+        name: "12w04-river-relief-airdrop-landscape",
         size: [1280, 720],
         action: Action::Airdrop,
         flow: ExpectedFlow::Playing,
@@ -1054,7 +1059,26 @@ struct ExteriorFixture {
 }
 
 #[derive(Serialize)]
+struct FactionEvidence {
+    stage: &'static str,
+    actor_component: &'static str,
+    expected_faction: Faction,
+    entities: usize,
+    matching: usize,
+    human: bool,
+}
+
+#[derive(Serialize)]
 struct QaReport {
+    schema_version: u32,
+    source: &'static str,
+    build_revision: &'static str,
+    world_id: &'static str,
+    world_revision: u32,
+    save_version: u32,
+    encounter_fixture: serde_json::Value,
+    encounter_fixture_loaded: bool,
+    faction_checks: Vec<FactionEvidence>,
     success: bool,
     scope: &'static str,
     expected_captures: usize,
@@ -1113,7 +1137,7 @@ struct QaRun {
     waiting_capture: bool,
     captured: bool,
     checkpoint: Option<Checkpoint>,
-    legacy_continue_requested: bool,
+    encounter_continue_requested: bool,
     continuation_checked: bool,
     transport_continuation_checked: bool,
     transport_restore: Option<serde_json::Value>,
@@ -1264,12 +1288,21 @@ impl Plugin for QaPlugin {
                 waiting_capture: false,
                 captured: false,
                 checkpoint: None,
-                legacy_continue_requested: false,
+                encounter_continue_requested: false,
                 continuation_checked: false,
                 transport_continuation_checked: false,
                 transport_restore: None,
                 started: Instant::now(),
                 report: QaReport {
+                    schema_version: 2,
+                    source: "bevy_offscreen_gameplay_qa",
+                    build_revision: option_env!("DTP_BUILD_REVISION").unwrap_or("unknown"),
+                    world_id: world_lore::WORLD_ID,
+                    world_revision: world_lore::WORLD_REVISION,
+                    save_version: world_lore::SAVE_VERSION,
+                    encounter_fixture: encounter_fixture_metadata(),
+                    encounter_fixture_loaded: false,
+                    faction_checks: Vec::new(),
                     success: false,
                     scope,
                     expected_captures,
@@ -1296,6 +1329,11 @@ impl Plugin for QaPlugin {
 }
 
 fn set_target(world: &mut World, run: &mut QaRun, size: [u32; 2]) -> Result<(), String> {
+    run.target = Some(render_target(world, size)?);
+    Ok(())
+}
+
+pub(crate) fn render_target(world: &mut World, size: [u32; 2]) -> Result<Handle<Image>, String> {
     let world_camera = world
         .query_filtered::<Entity, With<GameCamera>>()
         .iter(world)
@@ -1329,8 +1367,7 @@ fn set_target(world: &mut World, run: &mut QaRun, size: [u32; 2]) -> Result<(), 
         IsDefaultUiCamera,
         Msaa::Off,
     ));
-    run.target = Some(handle);
-    Ok(())
+    Ok(handle)
 }
 
 fn flow_matches(world: &World, expected: ExpectedFlow) -> bool {
@@ -1350,18 +1387,86 @@ fn flow_matches(world: &World, expected: ExpectedFlow) -> bool {
     }
 }
 
-fn start_legacy_encounters(world: &mut World, run: &mut QaRun) -> Result<bool, String> {
+fn encounter_fixture_metadata() -> serde_json::Value {
+    let provenance: serde_json::Value = serde_json::from_str(ENCOUNTER_PROVENANCE)
+        .expect("checked-in Outbreak QA provenance must be valid JSON");
+    serde_json::json!({
+        "file": "outbreak-qa-save-v2.json",
+        "sha256": provenance["fixture_sha256"],
+        "provenance_file": "outbreak-qa-save-v2.provenance.json",
+        "reference_sha256": provenance["source_sha256"],
+        "kind": "mechanical_reference_qa_setup",
+        "production_migration": false,
+    })
+}
+
+fn check_actor_faction<C: Component>(
+    world: &mut World,
+    stage: &'static str,
+    actor_component: &'static str,
+    expected: Faction,
+) -> Result<FactionEvidence, String> {
+    // Select by the independent production actor component, including actors
+    // that lack Faction. Counting only With<Faction> would hide missing tags.
+    let actors: Vec<_> = world
+        .query_filtered::<Option<&Faction>, With<C>>()
+        .iter(world)
+        .map(|faction| faction.copied())
+        .collect();
+    let matching = actors
+        .iter()
+        .filter(|faction| **faction == Some(expected))
+        .count();
+    if actors.is_empty() || matching != actors.len() {
+        return Err(format!(
+            "{stage}: {actor_component} faction mismatch: {matching}/{} actual actors have {expected:?}",
+            actors.len()
+        ));
+    }
+    Ok(FactionEvidence {
+        stage,
+        actor_component,
+        expected_faction: expected,
+        entities: actors.len(),
+        matching,
+        human: world_lore::faction_definition(expected).human,
+    })
+}
+
+fn check_production_factions(
+    world: &mut World,
+    stage: &'static str,
+) -> Result<Vec<FactionEvidence>, String> {
+    Ok(vec![
+        check_actor_faction::<Player>(world, stage, "Player", Faction::MutualAid)?,
+        check_actor_faction::<crate::combat::Enemy>(world, stage, "Enemy", Faction::CordonMilitia)?,
+        check_actor_faction::<crate::remnant::RemnantMan>(
+            world,
+            stage,
+            "RemnantMan",
+            Faction::StreetWatch,
+        )?,
+        check_actor_faction::<crate::japan::LiaisonMan>(
+            world,
+            stage,
+            "LiaisonMan",
+            Faction::RiverRelief,
+        )?,
+    ])
+}
+
+fn start_outbreak_encounters(world: &mut World, run: &mut QaRun) -> Result<bool, String> {
     let status = world.resource::<SaveStatus>();
     if status.error.is_some() || run.started.elapsed() > Duration::from_secs(120) {
         return Err(format!(
-            "Could not continue the Wave 6 Android save: {}",
+            "Could not Continue the explicit Outbreak QA setup: {}",
             status.message()
         ));
     }
-    if !run.legacy_continue_requested {
+    if !run.encounter_continue_requested {
         if status.available && flow_matches(world, ExpectedFlow::Title) {
             world.write_message(TitleAction::Continue);
-            run.legacy_continue_requested = true;
+            run.encounter_continue_requested = true;
         }
         return Ok(false);
     }
@@ -1371,17 +1476,34 @@ fn start_legacy_encounters(world: &mut World, run: &mut QaRun) -> Result<bool, S
             .is_empty()
     {
         let fixture: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../tests/fixtures/wave6-android-save.json"))
-                .map_err(|e| e.to_string())?;
+            serde_json::from_slice(ENCOUNTER_FIXTURE).map_err(|e| e.to_string())?;
+        if fixture["version"].as_u64() != Some(u64::from(world_lore::SAVE_VERSION))
+            || fixture["world_id"].as_str() != Some(world_lore::WORLD_ID)
+            || fixture["world_revision"].as_u64() != Some(u64::from(world_lore::WORLD_REVISION))
+        {
+            return Err("Encounter fixture is not the current Outbreak world".into());
+        }
         let home: Option<[f32; 2]> = serde_json::from_value(fixture["shelter"]["home"].clone())
             .map_err(|e| e.to_string())?;
+        let expected_campaign: Campaign =
+            serde_json::from_value(fixture["campaign"].clone()).map_err(|e| e.to_string())?;
+        let expected_inventory: Inventory =
+            serde_json::from_value(fixture["inventory"].clone()).map_err(|e| e.to_string())?;
+        let campaign = world.resource::<Campaign>();
         if world.resource::<Shelter>().home != home
             || Some(world.resource::<SelectedRole>().id) != fixture["role_id"].as_str()
+            || Some(world.resource::<SelectedRole>().gender == crate::roles::Gender::Female)
+                != fixture["female"].as_bool()
+            || campaign.game_min != expected_campaign.game_min
+            || campaign.fired != expected_campaign.fired
+            || campaign.notice != expected_campaign.notice
+            || *world.resource::<Inventory>() != expected_inventory
         {
-            return Err("The continued shelter and role differ from the Wave 6 fixture".into());
+            return Err("Continued shelter, survivor, clock, story flags or inventory differ from the explicit Outbreak QA fixture".into());
         }
         run.continuation_checked = true;
-        run.report.assertions.push("Title Continue loaded the Wave 6 Android shelter and survivor before the nine encounter scenes".into());
+        run.report.encounter_fixture_loaded = true;
+        run.report.assertions.push("Title Continue loaded the explicit schema-2 Outbreak QA setup; shelter, survivor, clock, story flags and inventory match its mechanical-reference fixture. This is not a Wave 1 player-save migration.".into());
     }
     Ok(run.continuation_checked && flow_matches(world, ExpectedFlow::Playing))
 }
@@ -2017,7 +2139,7 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             let site = *crate::map::world()
                 .remnants
                 .first()
-                .ok_or("No ROC remnant position")?;
+                .ok_or("No Neighbourhood Watch position")?;
             move_view(world, site.p - Vec2::from_angle(site.ang) * 0.9, 1.6)?;
         }
         Action::RemnantTalk => {
@@ -5169,6 +5291,7 @@ fn finish(world: &mut World, run: &mut QaRun) {
     run.finished = true;
     run.report.success = run.report.error.is_none()
         && run.report.captures.len() == run.stages.len()
+        && run.report.faction_checks.len() == 4
         && (matches!(
             run.report.scope,
             "exterior_subset"
@@ -5259,7 +5382,7 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
     if run.report.scope == "encounters"
         && run.stage == 0
         && !run.entered
-        && !start_legacy_encounters(world, run)?
+        && !start_outbreak_encounters(world, run)?
     {
         return Ok(());
     }
@@ -5509,6 +5632,10 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
             return Ok(());
         }
     }
+    if matches!(stage.flow, ExpectedFlow::Playing) && run.report.faction_checks.is_empty() {
+        run.report.faction_checks = check_production_factions(world, stage.name)?;
+        run.report.assertions.push("Actual Player, Enemy, RemnantMan and LiaisonMan entities have their respective Mutual Aid, Cordon Militia, Neighbourhood Watch and River Relief faction components; all four factions are human in Wave 2.".into());
+    }
     if matches!(stage.action, Action::DoorOpen | Action::DoorClose) {
         let id = run.door_test_id.ok_or("Missing door interaction test")?;
         let open = matches!(stage.action, Action::DoorOpen);
@@ -5555,7 +5682,7 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
             .detail
             .clone();
         run.report.assertions.push(format!(
-            "ROC remnant position 0: four rigged soldiers visible, sandbags in dynamic cover, Interact reaches the leader ({hint})"
+            "Neighbourhood Watch position 0: four rigged human defenders visible, sandbags in dynamic cover, Interact reaches the leader ({hint})"
         ));
     }
     if matches!(stage.action, Action::RemnantTalk) {
@@ -5728,7 +5855,7 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
         }
         let p = player_position(world)?.xz();
         run.report.assertions.push(format!(
-            "JSDF radio: the C-2 crate landed {:.0} m from the player with {:?}; the call spent a battery and started the 6-minute cooldown",
+            "River Relief radio: the C-2 crate landed {:.0} m from the player with {:?}; the call spent a battery and started the 6-minute cooldown",
             Vec2::from_array(at).distance(p),
             stock.stacks()
         ));
@@ -5748,7 +5875,7 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
             return Ok(());
         }
         run.report.assertions.push(format!(
-            "PLA Heli v24.24: spawned Z-10 gunship overhead ({} spawned, {spotlights} city spotlights)",
+            "Cordon Militia helicopter: spawned the inherited Z-10 model overhead ({} spawned, {spotlights} city spotlights); this is a human faction encounter",
             stats.spawned
         ));
     }
@@ -6422,6 +6549,45 @@ fn capture_finished(
 #[cfg(test)]
 mod exterior_tests {
     use super::*;
+
+    #[test]
+    fn production_actor_faction_check_rejects_missing_wrong_and_partial_tags() {
+        use crate::combat::{Enemy, EnemyKind, Soldier};
+        let mut world = World::new();
+        let check = |world: &mut World| {
+            check_actor_faction::<Enemy>(world, "test", "Enemy", Faction::CordonMilitia)
+        };
+        assert!(
+            check(&mut world).is_err(),
+            "an empty query cannot prove actor identity"
+        );
+        let first = world
+            .spawn(Enemy(Soldier::new(
+                1,
+                EnemyKind::Patrol,
+                Vec2::ZERO,
+                vec![],
+            )))
+            .id();
+        assert!(
+            check(&mut world).is_err(),
+            "actual actors without Faction must be counted"
+        );
+        world.entity_mut(first).insert(Faction::StreetWatch);
+        assert!(
+            check(&mut world).is_err(),
+            "friendly tags cannot identify a hostile actor"
+        );
+        world.entity_mut(first).insert(Faction::CordonMilitia);
+        let evidence = check(&mut world).unwrap();
+        assert_eq!((evidence.entities, evidence.matching), (1, 1));
+        assert!(evidence.human);
+        world.spawn(Enemy(Soldier::new(2, EnemyKind::Patrol, Vec2::ONE, vec![])));
+        assert!(
+            check(&mut world).is_err(),
+            "one valid tag cannot hide another missing tag"
+        );
+    }
 
     #[test]
     fn lighting_sequence_reuses_reachable_original_fixture_and_three_real_source_families() {

@@ -1,22 +1,7 @@
-//! v24.4 日本支援 — a JSDF liaison officer and his field radio (Web
-//! `src/systems/japan.ts` and the liaison wiring in `src/core/main.ts`).
-//!
-//! Captain Takahashi hides just inside the door of a building 140–280 m from
-//! the start. The ROC remnants' intelligence (or the Japanese survivor's own
-//! knowledge) marks him on the map. Finding him gives the JSDF field radio and
-//! two batteries; afterwards he hands out one battery a day when the player has
-//! none. Each radio call takes one battery, is heard by nearby patrols and has a
-//! cooldown:
-//! - C-2 airdrop (6 min): a transport passes, a crate comes down on a parachute
-//!   near the player and puts out red smoke — Japanese rifles, 5.56 NATO,
-//!   field rations, medicine, water and a battery.
-//! - F-2 strike (5 min): a pair of fighters bombs the densest group of 解放軍
-//!   soldiers 18–150 m from the player (three bombs along the track).
-//! - AH-64DJ cover (4 min): a gunship circles the player for 45 s, firing its
-//!   30 mm gun at soldiers within 55 m.
-//!
-//! Aircraft are low-poly props with 日の丸 roundels. Callsigns, units and people
-//! are fictional, as in the Web build.
+//! River Relief: mixed human rescue and aviation crews coordinating supplies,
+//! protective air support and limited extraction. Stable legacy `japan`/`jp*`
+//! identifiers, aircraft geometry, radio costs and cooldowns remain unchanged;
+//! neither the crews nor their insignia represent a real national military.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -40,6 +25,7 @@ use crate::player::Player;
 use crate::roles::SelectedRole;
 use crate::survival::{Shelter, Stash};
 use crate::ui::PauseOpen;
+use crate::world_lore::{Faction, faction_name};
 use crate::worldmap::{MapProgress, NoteKind};
 use crate::worldplay::{ScavengeState, WorldNotice, WorldSet};
 
@@ -71,14 +57,18 @@ impl JpKind {
         match self {
             JpKind::Drop => tr(
                 lang,
-                "請求空投（C-2 運輸機）",
-                "Request an airdrop (C-2 transport)",
+                "請求空投（沿岸救援運輸機）",
+                "Request a River Relief supply drop",
             ),
-            JpKind::Strike => tr(lang, "呼叫戰機轟炸（F-2）", "Call an F-2 air strike"),
+            JpKind::Strike => tr(
+                lang,
+                "呼叫空中壓制（封鎖武裝）",
+                "Call air support against Cordon Militia",
+            ),
             JpKind::Heli => tr(
                 lang,
-                "呼叫直升機掩護（AH-64DJ）",
-                "Call AH-64DJ gunship cover",
+                "呼叫救援直升機掩護",
+                "Call River Relief helicopter cover",
             ),
         }
     }
@@ -100,7 +90,7 @@ impl JpKind {
     }
 }
 
-/// Saved state of the JSDF support (`surv.jp*` and the cooldowns).
+/// Saved River Relief support, retaining the legacy `jp*` identifiers.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct JapanState {
@@ -168,7 +158,7 @@ pub fn liaison_spot(w: &std::sync::Arc<crate::map::WorldData>, c: Vec2) -> Optio
 }
 
 #[derive(Component)]
-struct LiaisonMan;
+pub(crate) struct LiaisonMan;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CraftKind {
@@ -244,7 +234,7 @@ pub struct JapanStats {
     pub heli_hits: u32,
 }
 
-/// Ask the JSDF for a sortie (the radio card writes this).
+/// Ask River Relief for a sortie (the radio card writes this).
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CallSupport(pub JpKind);
 
@@ -291,19 +281,20 @@ fn clear_sky(
     }
 }
 
-/// 日の丸: a red disc inside a thin white ring, on a transparent square.
+/// Fictional River Relief roundel: an orange path through a teal square.
 fn roundel_image() -> Image {
     const N: usize = 64;
     let mut px = vec![0u8; N * N * 4];
     for y in 0..N {
         for x in 0..N {
-            let d = Vec2::new(x as f32 + 0.5 - 32.0, y as f32 + 0.5 - 32.0).length();
-            let c: [u8; 4] = if d < 25.0 {
-                [0xc8, 0x10, 0x2e, 255]
-            } else if d < 30.0 {
-                [255, 255, 255, 255]
-            } else {
+            let c: [u8; 4] = if !(7..57).contains(&x) || !(7..57).contains(&y) {
                 [0, 0, 0, 0]
+            } else if (28..36).contains(&x) || (y >= 39 && (20..44).contains(&x)) {
+                [0xe3, 0x8b, 0x42, 255]
+            } else if !(10..54).contains(&x) || !(10..54).contains(&y) {
+                [0xf1, 0xee, 0xe2, 255]
+            } else {
+                [0x21, 0x70, 0x70, 255]
             };
             px[(y * N + x) * 4..(y * N + x) * 4 + 4].copy_from_slice(&c);
         }
@@ -469,9 +460,10 @@ fn spawn_liaison(mut commands: Commands) {
     let spot = liaison_spot(w, w.spawn);
     commands.insert_resource(LiaisonSpot(spot));
     let Some(p) = spot else { return };
-    // JGSDF type III camouflage greens and browns
+    // Existing protective gear and geometry, now worn by a civilian relief crew.
     commands.spawn((
         LiaisonMan,
+        Faction::RiverRelief,
         Humanoid {
             opts: RigOpts {
                 female: false,
@@ -491,7 +483,7 @@ fn spawn_liaison(mut commands: Commands) {
     ));
 }
 
-/// The Japanese survivor knows where the liaison is from the start.
+/// The engineer has a prior River Relief contact (stable role id `jp`).
 fn know_from_role(
     selected: Res<SelectedRole>,
     spot: Res<LiaisonSpot>,
@@ -546,8 +538,8 @@ fn publish_spot(
             label: tr(*lang, "交談", "Talk").into(),
             detail: tr(
                 *lang,
-                "自衛隊連絡官 高橋一尉",
-                "JSDF liaison, Captain Takahashi",
+                "沿岸救援隊聯絡員 許安",
+                "River Relief coordinator, Hsu An",
             )
             .into(),
             through: false,
@@ -557,20 +549,20 @@ fn publish_spot(
 
 const LINES: [(&str, &str); 4] = [
     (
-        "「大丈夫、必ず助けが来ます。」——別擔心，救援一定會來。",
-        "“Daijōbu. Help will come — I promise you that.”",
+        "「我們能確認的才會通報。感染起因還不知道，但眼前的求助不能等。」",
+        "“We report only what we can confirm. We do not know what caused the infection, but people need help now.”",
     ),
     (
-        "「你們守住的每一條巷子，我們都看得到。」",
-        "“Every alley you hold, we can see it from up there.”",
+        "「我們是船務、救護和航空人員湊成的隊伍。有人守住交接點，物資才送得進來。」",
+        "“Our crew brings together river workers, medics and aviators. Supplies get through when someone can hold the transfer points.”",
     ),
     (
         "「空投箱落地會冒紅煙。拿了就走，別在那裡待太久。」",
         "“The drop crate puts out red smoke when it lands. Grab it and go — do not linger.”",
     ),
     (
-        "「F-2 只打離你 18 公尺以外的目標。再近，連你也會一起炸到。」",
-        "“The F-2s only hit targets 18 m or more from you. Any closer and you would be under the bombs too.”",
+        "「空中壓制只針對十八公尺外的封鎖武裝。太近會波及你，別把呼叫當成護身符。」",
+        "“Air support targets Cordon Militia at least 18 metres from you. Closer strikes would hit you too. A radio call does not make you invulnerable.”",
     ),
 ];
 
@@ -598,11 +590,11 @@ fn talk(
                     inventory.add("battery", 2);
                     sfx.write(crate::audio::SfxEvent::Pickup);
                     dialogue.0 = Some(DialogueCard {
-                        title: tr(lang, "高橋一尉（陸上自衛隊 連絡幹部）", "Captain Takahashi (JGSDF liaison officer)").into(),
+                        title: tr(lang, "許安（沿岸救援隊聯絡員）", "Hsu An (River Relief coordinator)").into(),
                         body: tr(
                             lang,
-                            "「陸上自衛隊、連絡幹部の高橋一尉です。」——「我是自衛隊的連絡官高橋。日本不會袖手旁觀。這台無線電給你：需要的時候，天空會有人回應。電池省著用，無線電一響，附近的巡邏也會聽到。」（獲得：自衛隊野戰無線電、電池 ×2）",
-                            "“I am Captain Takahashi, JGSDF liaison officer. Japan will not stand by and watch. Take this radio: when you need it, someone in the sky will answer. Go easy on the batteries — every call is heard by the patrols nearby.” (Received: JSDF field radio, 2 batteries)",
+                            "「我叫許安，沿岸救援隊的聯絡員。我們是各地救援與航空人員組成的臨時隊伍。這台無線電給你，可以協調空投和掩護；每次呼叫都用電池，封鎖武裝也會聽到。感染起因還不清楚，別相信任何包治的承諾。」（獲得：沿岸救援無線電、電池 ×2）",
+                            "“I am Hsu An, River Relief coordinator. Rescue and aviation crews from different places formed this temporary team. Take this radio to request supplies and cover. Each call costs a battery and Cordon Militia can hear it. We still do not know what caused the infection; do not trust promises of a cure.” (Received: River Relief radio, 2 batteries)",
                         )
                         .into(),
                         options: Vec::new(),
@@ -631,7 +623,7 @@ fn talk(
                     });
                 }
                 dialogue.0 = Some(DialogueCard {
-                    title: tr(lang, "高橋一尉", "Captain Takahashi").into(),
+                    title: tr(lang, "許安", "Coordinator Hsu An").into(),
                     body: tr(lang, zh, en).into(),
                     options,
                 });
@@ -661,7 +653,11 @@ fn talk(
                     })
                     .collect();
                 dialogue.0 = Some(DialogueCard {
-                    title: tr(lang, "自衛隊野戰無線電", "JSDF field radio").into(),
+                    title: format!(
+                        "{} · {}",
+                        faction_name(Faction::RiverRelief, lang),
+                        tr(lang, "無線電", "Radio")
+                    ),
                     body: match lang {
                         Language::ZhTw => {
                             format!("電池：{batteries} 顆。每次呼叫用一顆，附近的巡邏會聽到。")
@@ -703,8 +699,8 @@ fn choose(
                 inventory.add("battery", 1);
                 notice.text = tr(
                     *lang,
-                    "高橋一尉從背包裡掏出一顆電池給你。",
-                    "Captain Takahashi digs a battery out of his pack for you.",
+                    "許安從背包裡掏出一顆電池給你。",
+                    "Coordinator Hsu An digs a battery out of his pack for you.",
                 )
                 .into();
             }
@@ -722,7 +718,7 @@ fn choose(
     }
 }
 
-/// The densest 解放軍 group 18–150 m from `p` (most soldiers within 12 m of one).
+/// The densest human Cordon Militia group 18–150 m from `p`.
 pub fn strike_target(p: Vec2, foes: &[Vec2]) -> Option<Vec2> {
     let live: Vec<Vec2> = foes
         .iter()
@@ -768,8 +764,8 @@ fn call_support(
         if inventory.count("battery") < 1 {
             notice.text = tr(
                 lang,
-                "無線電沒電了——找電池（住家、五金行），或回去找高橋一尉",
-                "The radio is dead — find batteries (homes, hardware stores), or go back to Captain Takahashi",
+                "無線電沒電了——找電池（住家、五金行），或回去找許安",
+                "The radio is dead — find batteries (homes, hardware stores), or go back to Coordinator Hsu An",
             )
             .into();
             continue;
@@ -795,8 +791,8 @@ fn call_support(
                 let Some(tg) = strike_target(pp, &foes) else {
                     notice.text = tr(
                         lang,
-                        "「目標未確認——附近 18～150 公尺內沒有發現解放軍。」",
-                        "“No target confirmed — no PLA soldiers 18–150 m from you.”",
+                        "「目標未確認——附近十八到一百五十公尺內沒有發現封鎖武裝人員。」",
+                        "“No target confirmed — no human Cordon Militia personnel 18–150 metres from you.”",
                     )
                     .into();
                     continue;
@@ -826,8 +822,8 @@ fn call_support(
                 stats.strikes += 1;
                 tr(
                     lang,
-                    "「こちらスピア・ワン、目標確認。投下まで六秒。」（槍隊一號：目標確認，六秒後投彈——離開那裡！）",
-                    "“Spear One, target confirmed. Release in six seconds.” — get clear!",
+                    "「沿岸空中一號，已確認封鎖武裝。六秒後壓制，立刻離開落點！」",
+                    "“River Air One, militia target confirmed. Strike in six seconds. Clear the impact area!”",
                 )
             }
             JpKind::Heli => {
@@ -844,8 +840,8 @@ fn call_support(
                 );
                 tr(
                     lang,
-                    "「アパッチ、現着まで七秒。頭を下げて。」（阿帕契七秒後到場，壓低身子！）",
-                    "“Apache on station in seven seconds. Keep your head down.”",
+                    "「沿岸掩護一號，七秒後到場。保持掩護，別站到火線上。」",
+                    "“River Cover One, on station in seven seconds. Stay under cover and out of the line of fire.”",
                 )
             }
             JpKind::Drop => {
@@ -864,8 +860,8 @@ fn call_support(
                 stats.drops += 1;
                 tr(
                     lang,
-                    "「C-2、投下準備よし。」（C-2 運輸機十秒後通過，空投箱帶紅色煙霧落地。）",
-                    "“C-2, ready to drop.” The transport passes over in about ten seconds; the crate comes down on a parachute.",
+                    "「沿岸運輸一號，投放準備完成。約十秒後通過，紅色煙霧標示補給箱落點。」",
+                    "“River Cargo One, ready to drop. Passing overhead in about ten seconds; red smoke marks the supply crate.”",
                 )
             }
         };
@@ -926,6 +922,7 @@ fn spawn_craft(
     let tf = facing.with_rotation(facing.rotation * Quat::from_rotation_y(std::f32::consts::PI));
     commands
         .spawn((
+            Faction::RiverRelief,
             Craft {
                 kind,
                 t: 0.0,
@@ -1108,7 +1105,12 @@ fn fly(
                         delay: 0.25 + i as f32 * 0.22,
                     });
                 }
-                notice.text = tr(*lang, "F-2 投彈命中！", "F-2 bombs on target!").into();
+                notice.text = tr(
+                    *lang,
+                    "沿岸救援隊空中壓制命中！",
+                    "River Relief air support on target!",
+                )
+                .into();
             }
         }
         if c.kind == CraftKind::Drop
@@ -1274,8 +1276,8 @@ fn chutes(
         map.add_note(chute.land, NoteKind::Supplies);
         notice.text = tr(
             *lang,
-            "日本空投箱落地了（紅色煙霧處）：自衛隊的武器、彈藥和戰鬥糧食。",
-            "The Japanese supply crate is down (red smoke): JSDF weapons, ammunition and field rations.",
+            "沿岸救援隊的補給箱落地了（紅色煙霧處）：備用裝備、彈藥與口糧。",
+            "The River Relief crate is down (red smoke): spare equipment, ammunition and rations.",
         )
         .into();
         for i in 0..10 {

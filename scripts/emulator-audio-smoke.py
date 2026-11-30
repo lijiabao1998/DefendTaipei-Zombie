@@ -21,8 +21,18 @@ from audio_capture import AudioCapture
 
 PKG = 'tw.lijiabao.defendtaipei.zombie'
 ACTIVITY = PKG + '/.MainActivity'
-SAVE = 'defendtaipei-zombie-v1.json'
+SAVE = 'defendtaipei-zombie-outbreak-v2.json'
+LEGACY_SAVE = 'defendtaipei-zombie-v1.json'
+SAVE_VERSION = 2
+WORLD_ID = 'wanhua-outbreak-v1'
+WORLD_REVISION = 1
 PREFS = 'settings.json'
+
+
+def assert_save_identity(value: dict) -> None:
+    assert type(value.get('version')) is int and value['version'] == SAVE_VERSION, 'Expected an Outbreak schema-2 save'
+    assert value.get('world_id') == WORLD_ID, 'Wrong saved world'
+    assert type(value.get('world_revision')) is int and value['world_revision'] == WORLD_REVISION, 'Wrong saved world revision'
 
 
 def adb(*args: str, binary: bool = False):
@@ -234,6 +244,7 @@ def main() -> None:
     adb('shell', 'am', 'force-stop', PKG)
     baseline = raw_private(SAVE)
     baseline_save = json.loads(baseline)
+    assert_save_identity(baseline_save)
     report = {'success': False, 'audio': [], 'source': 'Actual Android emulator audio output after real UI touches',
               'baseline_game_sha256': hashlib.sha256(baseline).hexdigest(),
               'baseline_day_hours': baseline_save['campaign']['day_hours'],

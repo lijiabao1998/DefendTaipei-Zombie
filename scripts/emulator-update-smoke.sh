@@ -14,7 +14,8 @@ SIGNER_PARSER="$SCRIPT_DIR/../android/test-signing/apksigner_output.py"
 APK=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$1")
 OUT_DIR=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "${UPDATE_SMOKE_OUT:-emulator-update-smoke}")
 PACKAGE=tw.lijiabao.defendtaipei.zombie
-SAVE_NAME=defendtaipei-zombie-v1.json
+SAVE_NAME=defendtaipei-zombie-outbreak-v2.json
+LEGACY_SAVE_NAME=defendtaipei-zombie-v1.json
 
 # Discovery is the only unselected adb command. Every subsequent operation,
 # including helper invocations, is pinned to this exact authorized serial.
@@ -106,8 +107,8 @@ output.write_text(json.dumps({
     "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
     "fixed_signer_sha256": expected,
     "checkpoints": [],
-    "scope": ["same-signer update", "different-signer migration", "return to fixed signer", "private save bytes and backup checksums"],
-    "not_tested": ["physical-device USB reliability", "playing or pressing Continue after migration"],
+    "scope": ["same-signer update", "different-signer migration", "return to fixed signer", "both Outbreak and retained Wave 1 progress bytes and backup checksums"],
+    "not_tested": ["physical-device USB reliability", "playing or pressing Continue after migration", "cross-signer preference preservation (preferences reset)"],
     "temporary_key": "Generated outside the artifact directory and deleted on script exit",
 }, indent=2) + "\n")
 PY_BASE
@@ -118,48 +119,112 @@ run_helper() {
   python3 "$HELPER" "$@" --serial "$DEVICE_SERIAL" 2>&1 | tee "$RUN_DIR/$stage.log"
 }
 
-# Force-stop + exact private-file read are performed by the same CLI users run.
-run_helper baseline-backup backup --backup-dir "$RUN_DIR/baseline-backups"
-BASELINE=$(python3 - "$RUN_DIR/baseline-backups" <<'PY_BACKUP'
+# Seed a pinned Wave 1 preservation fixture only if its slot is absent. This
+# runs on the disposable emulator and never feeds that fixture to game Continue.
+python3 - "$SCRIPT_DIR" "$DEVICE_SERIAL" "$RUN_DIR" <<'PY_LEGACY'
+import hashlib
+import importlib.util
+import json
 from pathlib import Path
+import shlex
+import subprocess
 import sys
-files = list(Path(sys.argv[1]).glob("*.json"))
-assert len(files) == 1, "Expected exactly one new baseline backup"
-print(files[0])
-PY_BACKUP
-)
+scripts, serial, output = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+spec = importlib.util.spec_from_file_location("update_smoke_helper", scripts / "update-android-test-build.py")
+helper = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = helper
+spec.loader.exec_module(helper)
+adb = ["adb", "-s", serial]
+subprocess.run(adb + ["shell", "am", "force-stop", helper.PACKAGE], check=True)
+files = subprocess.check_output(adb + ["shell", "run-as", helper.PACKAGE, "ls", "-1", "files"]).decode().splitlines()
+seeded = helper.LEGACY_SAVE_NAME not in files
+if seeded:
+    raw = (scripts.parent / "game/tests/fixtures/wave6-android-save.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "e0efe0a077b02a5976dc1e8fed976fffcdaba6b81db8312365941862e52c1357"
+    helper.validate_save(raw, helper.LEGACY_SAVE_NAME)
+    destination = "files/" + helper.LEGACY_SAVE_NAME
+    command = "umask 077 && cat > " + destination + ".fixture && sync && mv " + destination + ".fixture " + destination + " && sync"
+    subprocess.run(adb + ["shell", "-T", "run-as", helper.PACKAGE, "sh", "-c", shlex.quote(command)], input=raw, check=True)
+actual = subprocess.check_output(adb + ["exec-out", "run-as", helper.PACKAGE, "cat", "files/" + helper.LEGACY_SAVE_NAME])
+helper.validate_save(actual, helper.LEGACY_SAVE_NAME)
+if seeded:
+    assert actual == raw
+(output / "legacy-preservation-input.json").write_bytes(actual)
+evidence = output / "evidence.json"
+record = json.loads(evidence.read_text())
+record["legacy_preservation_input"] = {
+    "slot": helper.LEGACY_SAVE_NAME,
+    "sha256": hashlib.sha256(actual).hexdigest(),
+    "origin": "Pinned Wave 1 fixture installed only into its retained slot" if seeded else "Existing retained Wave 1 slot, left untouched",
+    "used_for_gameplay_continue": False,
+}
+evidence.write_text(json.dumps(record, indent=2) + "\n")
+PY_LEGACY
+
+# The same CLI users run force-stops, reads and durably verifies both slots.
+run_helper baseline-backup backup --backup-dir "$RUN_DIR/baseline-backups"
 
 checkpoint() {
   local stage=$1 backup_dir=${2:-}
   "${ADB[@]}" exec-out run-as "$PACKAGE" cat "files/$SAVE_NAME" >"$RUN_DIR/$stage-save.json"
-  python3 - "$BASELINE" "$RUN_DIR/$stage-save.json" "$RUN_DIR/evidence.json" "$stage" "$backup_dir" <<'PY_CHECKPOINT'
+  "${ADB[@]}" exec-out run-as "$PACKAGE" cat "files/$LEGACY_SAVE_NAME" >"$RUN_DIR/$stage-legacy-save.json"
+  python3 - "$RUN_DIR/baseline-backups" "$RUN_DIR/$stage-save.json" "$RUN_DIR/$stage-legacy-save.json" "$RUN_DIR/evidence.json" "$stage" "$backup_dir" <<'PY_CHECKPOINT'
 import hashlib
 import json
 from pathlib import Path
 import sys
-baseline, current, evidence = map(Path, sys.argv[1:4])
-expected, actual = baseline.read_bytes(), current.read_bytes()
-digest = hashlib.sha256(expected).hexdigest()
-assert baseline.with_name(baseline.name + ".sha256").read_text().strip() == digest, "Baseline checksum mismatch"
-assert actual == expected, "Private save changed during APK update/migration"
-assert json.loads(actual)["version"] == 1, "Expected a real native version-1 checkpoint"
-backups = []
-if sys.argv[5]:
-    directory = Path(sys.argv[5])
+baseline_dir, active, legacy, evidence = map(Path, sys.argv[1:5])
+active_name = "defendtaipei-zombie-outbreak-v2.json"
+legacy_name = "defendtaipei-zombie-v1.json"
+
+def slot(data):
+    value = json.loads(data)
+    if value["version"] == 1:
+        assert "world_id" not in value and "world_revision" not in value
+        return legacy_name
+    assert value["version"] == 2 and value["world_id"] == "wanhua-outbreak-v1" and value["world_revision"] == 1
+    return active_name
+
+def verified(directory):
     files = list(directory.glob("*.json"))
-    assert len(files) == 1, "A signature migration must produce exactly one verified backup"
+    assert len(files) == 2, "Every backup must contain both progress slots"
+    result = {}
     for path in files:
-        assert path.read_bytes() == expected, "Migration backup differs from baseline"
-        assert path.with_name(path.name + ".sha256").read_text().strip() == digest, "Migration backup checksum mismatch"
-        backups.append(str(path.relative_to(evidence.parent)))
+        data = path.read_bytes()
+        name = slot(data)
+        assert name not in result, "Duplicate backup slot"
+        digest = hashlib.sha256(data).hexdigest()
+        assert path.with_name(path.name + ".sha256").read_text().strip() == digest, "Backup checksum mismatch"
+        result[name] = (path, data, digest)
+    assert set(result) == {active_name, legacy_name}
+    return result
+
+baseline = verified(baseline_dir)
+migrated = verified(Path(sys.argv[6])) if sys.argv[6] else {}
+slots = {}
+all_backups = []
+for name, current in ((active_name, active), (legacy_name, legacy)):
+    _, expected, digest = baseline[name]
+    actual = current.read_bytes()
+    assert slot(actual) == name and actual == expected, "A private progress slot changed during APK replacement"
+    backups = []
+    if migrated:
+        backup_path, backup_bytes, backup_digest = migrated[name]
+        assert backup_bytes == expected and backup_digest == digest
+        backups.append(str(backup_path.relative_to(evidence.parent)))
+        all_backups.extend(backups)
+    slots[name] = {"save_file": current.name, "save_sha256": digest,
+                   "bytes": len(actual), "verified_migration_backups": backups}
 record = json.loads(evidence.read_text())
-record["baseline_save_sha256"] = digest
-record["checkpoints"].append({"stage": sys.argv[4], "save_file": current.name, "save_sha256": digest,
-                              "bytes": len(actual), "verified_migration_backups": backups})
+record["baseline_save_sha256"] = baseline[active_name][2]
+record["baseline_legacy_sha256"] = baseline[legacy_name][2]
+record["checkpoints"].append({"stage": sys.argv[5], "slots": slots,
+    "save_file": active.name, "save_sha256": baseline[active_name][2],
+    "bytes": len(active.read_bytes()), "verified_migration_backups": all_backups})
 temporary = evidence.with_suffix(".tmp")
 temporary.write_text(json.dumps(record, indent=2) + "\n")
 temporary.replace(evidence)
-print(sys.argv[4] + ": exact private save and backup checksums verified")
+print(sys.argv[5] + ": both exact private progress slots and backup checksums verified")
 PY_CHECKPOINT
 }
 
@@ -211,8 +276,10 @@ apk, evidence = map(Path, sys.argv[1:])
 record = json.loads(evidence.read_text())
 assert hashlib.sha256(apk.read_bytes()).hexdigest() == record["apk_sha256"], "Original APK was modified"
 assert [step["stage"] for step in record["checkpoints"]] == ["same-signer-update", "migrate-alternate", "migrate-fixed"]
+assert all(set(step["slots"]) == {"defendtaipei-zombie-outbreak-v2.json", "defendtaipei-zombie-v1.json"} for step in record["checkpoints"])
+assert all(step["slots"]["defendtaipei-zombie-v1.json"]["save_sha256"] == record["legacy_preservation_input"]["sha256"] for step in record["checkpoints"])
 record["result"] = "passed"
 evidence.write_text(json.dumps(record, indent=2) + "\n")
-print("Android update smoke passed: same signer and both migration directions preserved exact private save bytes.")
+print("Android update smoke passed: same signer and both migration directions preserved both exact private progress slots.")
 print("Evidence:", evidence)
 PY_FINISH

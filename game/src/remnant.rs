@@ -1,17 +1,6 @@
-//! v24.3 國軍殘部 — the ROC Army squads that did not withdraw (Web
-//! `src/npc/remnant.ts` and its wiring in `src/core/main.ts`).
-//!
-//! Four sandbagged street corners 110–420 m from the start ([`crate::map::fortify`]),
-//! each with a flag and four soldiers. They fire on 解放軍 soldiers that come into
-//! their sights (42 m, over their own sandbags, walls block) and take fire back.
-//! Men fall one by one; the rest do not withdraw. When the last one is down the
-//! radio carries their last words and the position leaves its gear in a crate.
-//!
-//! The player can talk to the squad leader: once a day the squad shares
-//! ammunition, a ration and a bandage; with a bandage or first-aid kit the
-//! player can treat a wounded man; and the squad marks the 解放軍 checkpoints on
-//! the survivor map. Each morning a squad still holding reports on the radio.
-//! Every unit designation and name is fictional, as in the Web build.
+//! Neighbourhood Watch: four human volunteer/response crews holding relief routes.
+//! Stable remnant IDs, placements, weapons and supply rules are retained from
+//! the native foundation; the crews have no real-national allegiance.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -34,6 +23,7 @@ use crate::map::fortify::{BAG, RemnantSite};
 use crate::player::Player;
 use crate::survival::Shelter;
 use crate::ui::PauseOpen;
+use crate::world_lore::{Faction, faction_name};
 use crate::worldmap::{MapProgress, NoteKind};
 use crate::worldplay::{ScavengeState, WorldNotice, WorldSet};
 
@@ -109,102 +99,102 @@ struct Unit {
 const ROSTER: [Unit; 4] = [
     Unit {
         unit: (
-            "陸軍守備第 307 營・二連殘部",
-            "2nd Company remnant, 307th Garrison Battalion",
+            "街區守望隊・第一交接點",
+            "Neighbourhood Watch · Transfer Point One",
         ),
-        leader: ("張上士", "Sergeant First Class Chang"),
+        leader: ("張協調員", "Coordinator Chang"),
         lines: [
             (
-                "「三天了，增援沒有來，我們也沒有走。只要這面國旗還插在這裡，這條街就還是中華民國的。」",
-                "“Three days. No reinforcements came, and we did not leave. As long as this flag stands here, this street is still the Republic of China.”",
+                "「感染從哪裡開始，我們也不知道。先別相信傳言，把缺水和需要照顧的人記下來。」",
+                "“We do not know where the infection began. Set rumours aside and list the people who need water or care.”",
             ),
             (
-                "「子彈省著用，一發一個。我們不是來拚命的，是來守住的——守住了，大家才回得了家。」",
-                "“Make every round count. We are not here to throw our lives away; we are here to hold. Hold, and everyone gets to go home.”",
+                "「子彈省著用。我們守住這個路口，互助網才有路送水送糧。」",
+                "“Conserve ammunition. Keeping this junction open gives Mutual Aid a route for water and food.”",
             ),
             (
-                "「你看到那些老百姓沒有？他們還在。我們就不能先倒。」",
-                "“See those people still in their homes? They are still here. So we cannot be the first to fall.”",
+                "「對面持槍的是封鎖武裝，是人類。他們扣住物資，我們得保護經過的街坊。」",
+                "“The armed people opposite us are Cordon Militia, humans. They are holding supplies; we protect the neighbours trying to pass.”",
             ),
         ],
         fallen: (
-            "（雜訊）……這裡是二連……敵人上來了，我們守住巷口……弟兄們，跟我上——（無線電沒有了聲音）",
-            "(static) …This is Second Company… they are coming up, we are holding the alley mouth… On me, brothers— (the radio goes silent)",
+            "（雜訊）……第一交接點失守……告訴互助網改走別條路，別再送人過來——（訊號中斷）",
+            "(static) …Transfer Point One is falling… tell Mutual Aid to reroute, do not send anyone else here— (signal lost)",
         ),
     },
     Unit {
         unit: (
-            "後備動員第 8813 大隊・第一排",
-            "1st Platoon, 8813th Reserve Mobilization Group",
+            "街區守望隊・第二交接點",
+            "Neighbourhood Watch · Transfer Point Two",
         ),
-        leader: ("林中尉", "Lieutenant Lin"),
+        leader: ("林守望員", "Watchkeeper Lin"),
         lines: [
             (
-                "「我們是後備的，上個月還在上班。現在剩七個人，子彈不夠，骨氣夠。」",
-                "“We are reservists. Last month we were at our desks. Seven of us left — not enough ammunition, more than enough spine.”",
+                "「我們原本是店員、司機、照護員。有人受過訓練，就留下來教大家守路。」",
+                "“We were shop staff, drivers and carers. Those with training stayed to help the rest hold the route.”",
             ),
             (
-                "「老百姓先走，我們最後走。這不是命令，是我們自己決定的。」",
-                "“Civilians go first, we go last. That is not an order; we decided it ourselves.”",
+                "「要送走的傷者先過。我們自己決定留下，不是誰命令我們犧牲。」",
+                "“The wounded go through first. We chose to stay; nobody ordered us to sacrifice ourselves.”",
             ),
             (
-                "「我女兒在新店。我守在這裡，就是在守她回家的那條路。」",
-                "“My daughter is in Xindian. Holding here is holding the road she will come home on.”",
+                "「我女兒還在另一處避難所。只要補給路線接得上，就還能互相照顧。」",
+                "“My daughter is in another shelter. As long as the supply routes connect, we can still look after each other.”",
             ),
         ],
         fallen: (
-            "（雜訊）……一排報告，彈藥用完了，上刺刀……告訴我女兒，爸爸沒有退——（訊號中斷）",
-            "(static) …First Platoon, out of ammunition, fixing bayonets… Tell my daughter her father did not fall back— (signal lost)",
+            "（雜訊）……第二交接點，彈藥用盡……補給清單留在箱裡，讓需要的人帶走——（無線電沉默）",
+            "(static) …Transfer Point Two, out of ammunition… the supply list is in the crate; let whoever needs it take it— (silence)",
         ),
     },
     Unit {
         unit: (
-            "憲兵第 4207 連・殘部",
-            "Remnant of the 4207th Military Police Company",
+            "街區守望隊・第三交接點",
+            "Neighbourhood Watch · Transfer Point Three",
         ),
-        leader: ("陳士官長", "Sergeant Major Chen"),
+        leader: ("陳班長", "Team Lead Chen"),
         lines: [
             (
-                "「我當兵二十六年，沒想過會在自己長大的巷子裡打仗。也好，這裡每一條巷子我都熟。」",
-                "“Twenty-six years in uniform. Never thought I would fight in the alleys I grew up in. Good — I know every one of them.”",
+                "「這裡每條巷子我都認得。封鎖武裝守大路，我們就替街坊留住小路。」",
+                "“I know these alleys. The militia holds the main roads; we keep smaller routes open for the neighbours.”",
             ),
             (
-                "「怕？當然怕。可是怕跟退是兩回事。」",
-                "“Afraid? Of course. But being afraid and falling back are two different things.”",
+                "「怕是正常的。先找掩護，再確認同伴在哪裡，別一個人衝出去。」",
+                "“It is normal to be afraid. Find cover and check on your crew before you move. Do not rush out alone.”",
             ),
             (
-                "「他們有坦克、有無人機，我們有這條街。街是我們的。」",
-                "“They have tanks and drones. We have this street. The street is ours.”",
+                "「封鎖武裝有車、有無人機。看到它們就先避開，補給送得到比逞強重要。」",
+                "“Cordon Militia has vehicles and drones. Avoid them when you can; delivering supplies matters more than bravado.”",
             ),
         ],
         fallen: (
-            "（雜訊）……士官長在此，最後一個……他們不會那麼容易過去的——（槍聲，然後安靜）",
-            "(static) …Sergeant Major here, the last one… they will not get through easily— (gunfire, then silence)",
+            "（雜訊）……第三交接點，只剩我……通道守不住了，互助網請封閉這條路——（訊號消失）",
+            "(static) …Transfer Point Three, only me left… we cannot hold the passage; Mutual Aid, close this route— (signal lost)",
         ),
     },
     Unit {
         unit: (
-            "陸軍特戰「艋舺」分隊・殘部",
-            "Remnant of Army Special Forces Team “Monga”",
+            "街區守望隊・第四交接點",
+            "Neighbourhood Watch · Transfer Point Four",
         ),
-        leader: ("吳下士", "Corporal Wu"),
+        leader: ("吳帶隊員", "Team Lead Wu"),
         lines: [
             (
-                "「隊長倒在第一天。現在我帶隊。我二十三歲，可是我知道該怎麼做。」",
-                "“The team leader fell on day one. I lead now. I am twenty-three, and I know what to do.”",
+                "「前任聯絡員失聯後，換我接這台無線電。把聽到的事查清楚，再告訴大家。」",
+                "“I took over this radio when the last coordinator went missing. Check what you hear before passing it on.”",
             ),
             (
-                "「我們晚上出去，把他們的哨點一個一個標起來。你拿去，比放在我們身上有用。」",
-                "“We go out at night and mark their checkpoints one by one. Take it — it is more use to you than to us.”",
+                "「我們把封鎖哨點一個一個標起來。拿這張圖，比你自己摸過去安全些。」",
+                "“We mark the militia checkpoints one by one. This map is safer than finding them by accident.”",
             ),
             (
-                "「如果明天你沒看到我們，別難過。看看那面旗，它還在就好。」",
-                "“If you do not see us tomorrow, do not grieve. Look at the flag. As long as it is still there, that is enough.”",
+                "「看到青綠和橘色的路線旗，也要先確認有人值守。標記不是永遠安全的保證。」",
+                "“Even at a teal-and-orange route flag, check that a crew is still there. A marker is not a promise of permanent safety.”",
             ),
         ],
         fallen: (
-            "（雜訊）……艋舺分隊……旗還在……旗還在——（無線電只剩雜訊）",
-            "(static) …Team Monga… the flag is still up… the flag is still up— (only static remains)",
+            "（雜訊）……第四交接點……旗還在，但已沒有人守路了……請轉告後面的人——（只剩雜訊）",
+            "(static) …Transfer Point Four… the flag is still up, but nobody can hold the route… warn anyone behind us— (static)",
         ),
     },
 ];
@@ -291,36 +281,24 @@ fn reset_run(mut state: ResMut<RemnantState>, mut clock: ResMut<RemnantClock>) {
     *clock = RemnantClock::default();
 }
 
-/// The ROC flag (`roc.ts` `flagTex`): red field, blue canton, twelve-rayed white sun.
+/// Fictional route flag: a pale open passage on teal, with an orange edge.
+/// Shared by Watch positions and reconnected streets, without national insignia.
 pub fn flag_image() -> Image {
     const W: usize = 96;
     const H: usize = 64;
     let mut px = vec![0u8; W * H * 4];
-    let red = [0xfe, 0x00, 0x00];
-    let blue = [0x00, 0x00, 0x95];
-    let white = [0xff, 0xff, 0xff];
-    let sun = Vec2::new(24.0, 16.0);
     for y in 0..H {
         for x in 0..W {
-            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let mut c = if x < 48 && y < 32 { blue } else { red };
-            if x < 48 && y < 32 {
-                let d = p - sun;
-                let r = d.length();
-                // twelve triangular rays from radius 6 to 13
-                // rays centred every 30° from the +x axis (the canvas rotates by π/6)
-                let a = (d.y.atan2(d.x) + std::f32::consts::TAU / 24.0)
-                    .rem_euclid(std::f32::consts::TAU / 12.0)
-                    - std::f32::consts::TAU / 24.0;
-                let half = 3.0 * (13.0 - r) / 7.0;
-                let ray = (6.0..13.0).contains(&r) && (a.sin() * r).abs() < half;
-                if ray || r < 6.5 {
-                    c = white;
-                }
-                if (4.6..5.5).contains(&r) {
-                    c = blue;
-                }
-            }
+            let passage = (24..31).contains(&x) && (16..49).contains(&y)
+                || (24..67).contains(&x) && (16..23).contains(&y)
+                || (60..67).contains(&x) && (16..49).contains(&y);
+            let c = if x >= 82 {
+                [0xe3, 0x8b, 0x42]
+            } else if passage {
+                [0xf1, 0xee, 0xe2]
+            } else {
+                [0x21, 0x70, 0x70]
+            };
             let i = (y * W + x) * 4;
             px[i..i + 3].copy_from_slice(&c);
             px[i + 3] = 255;
@@ -428,6 +406,7 @@ fn spawn_positions(
         for k in 0..4 {
             let p = site.man(k);
             commands.spawn((
+                Faction::StreetWatch,
                 RemnantMan {
                     squad: i,
                     k,
@@ -664,10 +643,10 @@ fn fight(
                 sv.hp[k] = 0.0;
                 notice.text = match *lang {
                     Language::ZhTw => {
-                        format!("{}又倒下一名弟兄。其餘的人沒有退。", unit_name(i, *lang))
+                        format!("{}又倒下一名隊員。其餘的人沒有退。", unit_name(i, *lang))
                     }
                     Language::En => format!(
-                        "Another soldier of the {} has fallen. The rest do not fall back.",
+                        "Another member of {} has fallen. The rest do not fall back.",
                         unit_name(i, *lang)
                     ),
                 };
@@ -681,7 +660,7 @@ fn fight(
             out.2.write(crate::audio::SfxEvent::Radio { dist: 0.0 });
             notice.text = match *lang {
                 Language::ZhTw => format!(
-                    "{}全員戰至最後一刻。旗子還插著；他們的裝備留在陣地。",
+                    "{}全員戰至最後一刻。路線旗仍在；他們的裝備留在陣地。",
                     unit_name(i, *lang)
                 ),
                 Language::En => format!(
@@ -720,9 +699,11 @@ fn publish_spots(state: Res<RemnantState>, lang: Res<Language>, mut spots: ResMu
                 (
                     tr(*lang, "陣地", "Position").to_owned(),
                     match *lang {
-                        Language::ZhTw => format!("國軍殘部最後的陣地（{}）", unit_name(i, *lang)),
+                        Language::ZhTw => {
+                            format!("街區守望隊失守的據點（{}）", unit_name(i, *lang))
+                        }
                         Language::En => {
-                            format!("Last position of the ROC remnant ({})", unit_name(i, *lang))
+                            format!("Fallen Neighbourhood Watch post ({})", unit_name(i, *lang))
                         }
                     },
                 )
@@ -774,13 +755,13 @@ fn talk(
             dialogue.0 = Some(DialogueCard {
                 title: tr(
                     lang,
-                    "國軍殘部最後的陣地",
-                    "Last position of the ROC remnant",
+                    "街區守望隊失守的據點",
+                    "Fallen Neighbourhood Watch post",
                 )
                 .into(),
                 body: match lang {
                     Language::ZhTw => format!(
-                        "{unit}在這個路口戰至最後一人。旗子還插著。他們剩下的裝備留在沙包旁的箱子裡。"
+                        "{unit}在這個路口戰至最後一人。路線旗仍在。他們剩下的裝備留在沙包旁的箱子裡。"
                     ),
                     Language::En => format!(
                         "{unit} held this corner to the last man. The flag is still up. Their remaining gear was left in the crate beside the sandbags."
@@ -819,13 +800,13 @@ fn talk(
                 detail: if kit {
                     tr(
                         lang,
-                        "幫傷兵包紮（用掉一份繃帶或急救包）。",
+                        "幫受傷隊員包紮（用掉一份繃帶或急救包）。",
                         "Bandage the wounded (uses a bandage or first-aid kit).",
                     )
                 } else {
                     tr(
                         lang,
-                        "有傷兵，但你身上沒有繃帶或急救包。",
+                        "有隊員受傷，但你身上沒有繃帶或急救包。",
                         "There are wounded, but you have no bandage or first-aid kit.",
                     )
                 }
@@ -835,11 +816,11 @@ fn talk(
             });
         }
         options.push(DialogueOption {
-            label: tr(lang, "問敵情", "Intel").into(),
+            label: tr(lang, "查封鎖", "Checkpoints").into(),
             detail: tr(
                 lang,
-                "問敵情：他們把解放軍哨點標上你的地圖。",
-                "Ask about the enemy: they mark the PLA checkpoints on your map.",
+                "確認封鎖：他們把封鎖武裝哨點標上你的地圖。",
+                "Check the cordon: they mark Cordon Militia checkpoints on your map.",
             )
             .into(),
             key: DialogueKey::RemnantIntel(i as u8),
@@ -848,17 +829,21 @@ fn talk(
         let intro = if first {
             match lang {
                 Language::ZhTw => {
-                    format!("{unit}。沙包後面還有 {alive} 名弟兄，背後插著一面國旗。\n")
+                    format!("{unit}。沙包後面還有 {alive} 名隊員，背後插著青綠與橘色的路線旗。\n")
                 }
                 Language::En => format!(
-                    "{unit}. {alive} soldiers behind the sandbags, a flag at their backs.\n"
+                    "{unit}. {alive} crew members behind the sandbags, a flag at their backs.\n"
                 ),
             }
         } else {
             String::new()
         };
         dialogue.0 = Some(DialogueCard {
-            title: leader(i, lang).into(),
+            title: format!(
+                "{} · {}",
+                faction_name(Faction::StreetWatch, lang),
+                leader(i, lang)
+            ),
             body: format!("{intro}{}", tr(lang, zh, en)),
             options,
         });
@@ -947,12 +932,12 @@ fn choose(
                         leader(i as usize, lang)
                     ),
                 };
-                // v24.4 they also know where the Japanese liaison is hiding
+                // The Watch can introduce the River Relief coordinator.
                 if crate::japan::reveal(&mut japan, &mut map, &liaison) {
                     notice.text.push_str(tr(
                         lang,
-                        "「日本的連絡官躲在附近一棟樓裡，他有一台能叫飛機的無線電。」",
-                        " “There is a Japanese liaison officer hiding in a building nearby. He has a radio that can call aircraft.”",
+                        "「沿岸救援隊的聯絡員在附近一棟樓裡，他能協調空投與掩護。」",
+                        " “A River Relief coordinator is in a nearby building. He can arrange supply drops and protective air support.”",
                     ));
                 }
             }
@@ -987,11 +972,11 @@ fn dawn_report(
     let i = holding[day as usize % holding.len()];
     campaign.notice = match *lang {
         Language::ZhTw => format!(
-            "國軍殘部無線電：「這裡是{}，我們還在萬華，我們沒有撤退。大家撐住。」",
+            "街區守望隊無線電：「這裡是{}，交接點仍有人值守。請向互助網回報補給與求助消息。」",
             unit_name(i, *lang)
         ),
         Language::En => format!(
-            "ROC remnant radio: “This is {}. We are still in Wanhua. We have not withdrawn. Hold on, everyone.”",
+            "Neighbourhood Watch radio: “This is {}. The transfer point is still staffed. Send supply needs and calls for help to Mutual Aid.”",
             unit_name(i, *lang)
         ),
     };
@@ -1039,15 +1024,16 @@ mod tests {
     }
 
     #[test]
-    fn flag_has_a_blue_canton_and_a_white_sun() {
+    fn route_flag_has_teal_field_orange_edge_and_open_passage() {
         let img = flag_image();
         let data = img.data.as_ref().unwrap();
         let at = |x: usize, y: usize| {
             let i = (y * 96 + x) * 4;
             [data[i], data[i + 1], data[i + 2]]
         };
-        assert_eq!(at(24, 16), [0xff, 0xff, 0xff], "sun centre");
-        assert_eq!(at(2, 2), [0x00, 0x00, 0x95], "canton");
-        assert_eq!(at(80, 50), [0xfe, 0x00, 0x00], "field");
+        assert_eq!(at(24, 16), [0xf1, 0xee, 0xe2], "passage");
+        assert_eq!(at(2, 2), [0x21, 0x70, 0x70], "teal field");
+        assert_eq!(at(90, 50), [0xe3, 0x8b, 0x42], "orange edge");
+        assert_eq!(at(48, 48), [0x21, 0x70, 0x70], "open passage");
     }
 }

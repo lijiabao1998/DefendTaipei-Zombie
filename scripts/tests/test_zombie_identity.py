@@ -7,6 +7,8 @@ time compiling Bevy, and guard the storage boundary with the original app.
 
 from pathlib import Path
 import re
+import hashlib
+import json
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -70,9 +72,13 @@ class ZombieIdentityTests(unittest.TestCase):
 
     def test_storage_never_selects_the_original_game_names_or_overrides(self):
         save = read("game/src/save.rs")
+        lore = read("game/src/world_lore.rs")
         settings = read("game/src/settings.rs")
-        self.assertEqual(re.findall(r'const SAVE_NAME: &str = "([^"]+)";', save),
+        self.assertEqual(re.findall(r'const SAVE_NAME: &str = "([^"]+)";', lore),
+                         ["defendtaipei-zombie-outbreak-v2.json"])
+        self.assertEqual(re.findall(r'const LEGACY_SAVE_NAME: &str = "([^"]+)";', lore),
                          ["defendtaipei-zombie-v1.json"])
+        self.assertIn("use crate::world_lore::", save)
         self.assertIn('directory.join("DefendTaipeiZombie").join(SAVE_NAME)', save)
         self.assertIn('path.join("DefendTaipeiZombie/settings.json")', settings)
         app_overrides = {name for code in (save, settings)
@@ -86,6 +92,32 @@ class ZombieIdentityTests(unittest.TestCase):
         for code in (save, settings):
             self.assertIn("app.internal_data_path()", code)
         self.assertIn("crate::settings::settings_path()", read("game/src/performance/report.rs"))
+
+    def test_outbreak_qa_fixture_preserves_the_pinned_source_and_declares_deliberate_setup(self):
+        root = ROOT / "game/tests/fixtures"
+        source = (root / "wave6-android-save.json").read_bytes()
+        fixture = (root / "outbreak-qa-save-v2.json").read_bytes()
+        provenance = json.loads((root / "outbreak-qa-save-v2.provenance.json").read_bytes())
+        self.assertEqual(hashlib.sha256(source).hexdigest(),
+                         "e0efe0a077b02a5976dc1e8fed976fffcdaba6b81db8312365941862e52c1357")
+        self.assertEqual(provenance["source_sha256"], hashlib.sha256(source).hexdigest())
+        self.assertEqual(provenance["fixture_sha256"], hashlib.sha256(fixture).hexdigest())
+        old, new = json.loads(source), json.loads(fixture)
+        self.assertEqual(old["version"], 1)
+        self.assertNotIn("world_id", old)
+        self.assertEqual((new["version"], new["world_id"], new["world_revision"]),
+                         (2, "wanhua-outbreak-v1", 1))
+        self.assertIn("not a production save migration", provenance["purpose"])
+        self.assertEqual(new["campaign"]["notice"], "")
+        self.assertEqual(new["campaign"]["fired"], [])
+        self.assertEqual(new["shelter"]["event"], "")
+        self.assertEqual(new["shelter"]["log"], [])
+        for key in old.keys() - {"version", "campaign", "shelter"}:
+            self.assertEqual(new[key], old[key], key)
+        for key in ("game_min", "clock_remainder", "day_hours"):
+            self.assertEqual(new["campaign"][key], old["campaign"][key], key)
+        for key in old["shelter"].keys() - {"event", "log"}:
+            self.assertEqual(new["shelter"][key], old["shelter"][key], key)
 
     def test_share_provider_exposes_only_this_apps_report_cache(self):
         manifest = ET.fromstring(read("android/app/src/main/AndroidManifest.xml"))

@@ -1,4 +1,4 @@
-//! v24.24 PLA helicopters over Wanhua (port of `src/systems/heli.ts`).
+//! Human Cordon Militia helicopters, preserving the native flight/combat model.
 //!
 //! Z-20 utility and Z-10 attack helicopters fly wide Wanhua corridors above the
 //! rooftops. They hunt exposed survivors (door gun bursts, plus rocket salvos
@@ -27,6 +27,7 @@ use crate::survival::Stash;
 use crate::ui::PauseOpen;
 use crate::vehicles::{VehicleFleet, VehicleKind};
 use crate::war::{WAR_START, WarCall, WarWeapon, hidden_from_sky, war_level};
+use crate::world_lore::Faction;
 use crate::worldplay::{ScavengeState, WorldNotice, WorldSet};
 
 const SPEED: f32 = 20.0;
@@ -56,8 +57,16 @@ pub enum HeliKind {
 impl HeliKind {
     pub fn name(self, lang: Language) -> &'static str {
         match self {
-            Self::Z20 => tr(lang, "直-20 通用直升機", "Z-20 utility helicopter"),
-            Self::Z10 => tr(lang, "直-10 攻擊直升機", "Z-10 attack helicopter"),
+            Self::Z20 => tr(
+                lang,
+                "封鎖武裝運輸直升機",
+                "Cordon Militia utility helicopter",
+            ),
+            Self::Z10 => tr(
+                lang,
+                "封鎖武裝攻擊直升機",
+                "Cordon Militia attack helicopter",
+            ),
         }
     }
 
@@ -418,6 +427,7 @@ fn spawn_heli_entity(
         .id();
     let heli = commands
         .spawn((
+            Faction::CordonMilitia,
             PlaHeli {
                 kind,
                 hp: kind.base_hp(),
@@ -508,6 +518,7 @@ pub fn spawn_qa_heli(world: &mut World, kind: HeliKind, at: Vec2) {
         .id();
     let heli = world
         .spawn((
+            Faction::CordonMilitia,
             PlaHeli {
                 kind,
                 hp: kind.base_hp(),

@@ -1,9 +1,9 @@
-//! v24.14 奪回 on the street (Web `src/systems/reclaim.ts`).
+//! Wave 2 cordon notices and the street response to reconnected relief routes.
 //!
 //! While a core area is occupied its walls carry the occupier's vertical red
 //! order banners and its wide roads are crossed by curfew notices (all invented,
 //! baked into `assets/textures/orders.png`). When it is reclaimed they come down,
-//! ROC flags hang from the windows and fly on the taller roofs, and neighbours
+//! Fictional teal-and-orange route flags hang from windows and roofs; neighbours
 //! stand along the streets among red firecracker paper, some waving small flags.
 //! The moment an area falls a crowd also comes out around the player.
 //!
@@ -318,12 +318,12 @@ fn person(out: &mut MeshBuf, p: Vec2, r: &mut Lcg) {
         out.add(
             &quad(0.42, 0.28, Vec3::new(0.47, 1.9, 0.0), FULL),
             base,
-            hex(0xc8141a),
+            hex(0x217070),
         );
         out.add(
             &quad(0.19, 0.13, Vec3::new(0.36, 1.97, 0.002), FULL),
             base,
-            hex(0x1a2f7a),
+            hex(0xe38b42),
         );
         out.add(&cuboid(0.02, 0.9, 0.02), at(0.25, 1.6, 0.0), hex(0xd8d2c0));
     }

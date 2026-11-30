@@ -284,7 +284,7 @@ fn item_color(kind: ItemKind) -> Color {
     }
 }
 
-/// Fired timeline IDs already belong to the atomic save. Derive the original
+/// Fired timeline IDs already belong to the atomic save. Derive the localized
 /// report text from those IDs, never reveal later broadcasts or fabricate a
 /// reception timestamp; the displayed time is the report's scheduled time.
 fn journal_rows(campaign: &Campaign, shelter: &Shelter, lang: Language) -> Vec<Row> {
@@ -306,8 +306,8 @@ fn journal_rows(campaign: &Campaign, shelter: &Shelter, lang: Language) -> Vec<R
             line.minute / 1440 + 1,
             line.minute / 60 % 24,
             line.minute % 60,
-            line.who,
-            line.text
+            line.speaker(lang),
+            line.body(lang)
         )));
     }
     if !received {
@@ -1822,10 +1822,12 @@ mod tests {
             .map(|row| row.text)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(copy.contains(received.text));
+        assert!(copy.contains(received.body(Language::En)));
+        assert!(copy.contains(received.speaker(Language::En)));
+        assert!(!copy.contains(received.body(Language::ZhTw)));
         assert!(copy.contains("08:05"));
         assert!(copy.contains("Daily shelter entry"));
-        assert!(!copy.contains(future.text));
+        assert!(!copy.contains(future.body(Language::En)));
         let restored: Campaign =
             serde_json::from_slice(&serde_json::to_vec(&campaign).unwrap()).unwrap();
         let restored_copy = journal_rows(&restored, &shelter, Language::En)

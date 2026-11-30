@@ -1,11 +1,11 @@
-//! Evacuation sites, placed as in the original:
+//! River Relief evacuation sites, with original geometry and positions retained:
 //! - helipad: `buildEvacZone` at the westernmost road point within ±250 m (z) of the start
 //!   with no building at it or 6 m either side (main.ts, after `setupInformant`);
 //! - boat: the informant's three rendezvous spots `RV` (淡水河岸 / 碼頭 / 萬華河堤缺口), each the
 //!   westernmost free road point in a z band relative to the start, nudged by `freeNear`.
 //!
 //! Other systems read [`EvacSites`] for positions, flip `heli_open` to light the pad, and set
-//! `boat_spot` / `boat_visible` once the contact has named a spot and it has been scouted.
+//! boat data remains reserved. No boat route is currently playable or advertised.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -117,7 +117,7 @@ impl WorldData {
                 band("萬華河堤缺口", "Gap in the Wanhua levee", 70.0, 220.0),
             ],
             boat_spot: 0,
-            boat_visible: true,
+            boat_visible: false,
             heli_open: false,
         }
     }
@@ -354,6 +354,7 @@ mod tests {
         }
         assert!(w.bld_at(s.heli).is_none());
         assert!(s.heli.x < w.spawn.x);
+        assert!(!s.boat_visible, "unfinished boat route must start hidden");
         for b in &s.boat_spots {
             assert!(w.bld_at(b.pos).is_none());
         }
