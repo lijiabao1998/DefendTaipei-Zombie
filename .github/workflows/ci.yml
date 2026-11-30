@@ -664,9 +664,16 @@ jobs:
           shared-key: android
 
       - name: Install cargo-ndk
+        id: cargo-ndk
+        continue-on-error: true
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
+
+      # install-action has failed on new runner images; build it from crates.io instead.
+      - name: Install cargo-ndk (fallback)
+        if: steps.cargo-ndk.outcome == 'failure'
+        run: cargo install cargo-ndk --locked
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -732,9 +739,16 @@ jobs:
           shared-key: android-x86_64
 
       - name: Install cargo-ndk
+        id: cargo-ndk
+        continue-on-error: true
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
+
+      # install-action has failed on new runner images; build it from crates.io instead.
+      - name: Install cargo-ndk (fallback)
+        if: steps.cargo-ndk.outcome == 'failure'
+        run: cargo install cargo-ndk --locked
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -879,3 +893,81 @@ jobs:
             emulator-wave7-qa/
           if-no-files-found: warn
           retention-days: 14
+
+  # Every push to main that passes all checks becomes a GitHub Release with
+  # the tested APKs attached as plain files (no zip). The newest is always at
+  # releases/latest/download/DefendTaipeiZombie-arm64.apk.
+  release:
+    name: Publish APK release
+    needs: [desktop, android, emulator]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: apk-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DefendTaipeiZombie-arm64-debug-apk
+          path: arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: DefendTaipeiZombie-x86_64-debug-apk
+          path: x86_64
+
+      - name: Check the APKs are the ones CI verified for this commit
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          sha = os.environ["GITHUB_SHA"]
+          for abi in ("arm64", "x86_64"):
+              identity = json.loads(Path(f"{abi}/apk-identity-{abi}.json").read_text())
+              apk = Path(f"{abi}/DefendTaipeiZombie-{abi}-debug.apk")
+              assert identity["success"] is True, identity
+              assert identity["source_revision"] == sha, (identity["source_revision"], sha)
+              assert identity["sha256"] == hashlib.sha256(apk.read_bytes()).hexdigest(), abi
+              print(abi, identity["package"], identity["abi"], identity["sha256"])
+          PY
+
+      - name: Publish the release and keep the 15 newest builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::7}"
+          tag="build-${GITHUB_RUN_NUMBER}-${short}"
+          mkdir dist
+          cp arm64/DefendTaipeiZombie-arm64-debug.apk dist/DefendTaipeiZombie-arm64.apk
+          cp x86_64/DefendTaipeiZombie-x86_64-debug.apk dist/DefendTaipeiZombie-x86_64-emulator.apk
+          cp arm64/apk-identity-arm64.json arm64/apk-test-signature-arm64.txt dist/
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          subject="$(printf '%s\n' "$HEAD_MESSAGE" | head -n 1)"
+          arm_sha="$(grep DefendTaipeiZombie-arm64.apk dist/SHA256SUMS.txt | cut -d' ' -f1)"
+          cat > notes.md <<EOF
+          保衛台北：屍城 測試版 · main ${short}
+
+          **手機直接下載安裝：DefendTaipeiZombie-arm64.apk**（不需解壓）
+          需求：Android 12 以上、arm64-v8a、Vulkan。以公開 AOSP 測試金鑰簽署的開發版，可與原版保衛台北共存；安裝時需允許「安裝未知來源應用程式」。
+          \`DefendTaipeiZombie-x86_64-emulator.apk\` 只供模擬器使用。
+
+          - Commit：${subject} (${GITHUB_SHA})
+          - CI：${RUN_URL}（所有檢查通過後才發布）
+          - arm64 SHA-256：\`${arm_sha}\`
+
+          Development test build for Android 12+ (arm64, Vulkan). Not a store release.
+          EOF
+          gh release create "$tag" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "屍城測試版 ${short}（build ${GITHUB_RUN_NUMBER}）" \
+            --notes-file notes.md \
+            --latest
+          gh release list --limit 100 --json tagName --jq '.[].tagName' \
+            | grep '^build-' | tail -n +16 \
+            | xargs -r -n1 gh release delete --yes --cleanup-tag

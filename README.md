@@ -54,7 +54,9 @@ Model geometry alignment does not imply identical Web pixels. Textures, renderer
 
 ## Install the Android test build
 
-Open a successful [CI run](https://github.com/lijiabao1998/DefendTaipei-Zombie/actions/workflows/ci.yml) for the revision you want to install. Download **DefendTaipeiZombie-arm64-debug-apk**, unzip it and install `DefendTaipeiZombie-arm64-debug.apk`.
+**Latest build, direct APK (no zip):** [DefendTaipeiZombie-arm64.apk](https://github.com/lijiabao1998/DefendTaipei-Zombie/releases/latest/download/DefendTaipeiZombie-arm64.apk)
+
+Every push to `main` that passes all CI checks is published as a [GitHub Release](https://github.com/lijiabao1998/DefendTaipei-Zombie/releases) named after its commit, with the tested APKs attached as plain files, their SHA-256 sums and the identity/signature reports. The 15 newest builds are kept. Older revisions remain available from a successful [CI run](https://github.com/lijiabao1998/DefendTaipei-Zombie/actions/workflows/ci.yml): download **DefendTaipeiZombie-arm64-debug-apk** and unzip it.
 
 Requirements: **Android 12/API 31 or newer**, **arm64-v8a**, and **Vulkan**. This is a development APK signed with the inherited, explicitly public AOSP testing key. Production signing and store publication are separate milestones. The x86_64 APK is for emulator verification.
 
