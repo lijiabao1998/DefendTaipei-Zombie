@@ -3,7 +3,8 @@
 //! - A **director** keeps a living population of infected around the player.
 //!   It grows every day, rises at night, thins out in reclaimed mutual-aid
 //!   zones and never appears in sight or beside the shelter.
-//! - The infected ([`ai`]) wander, follow sound, chase, claw and bite. They are
+//! - The infected ([`ai`]) wander, follow sound, chase, claw and bite, and turn
+//!   along walls that block them (no path planning). They are
 //!   ordinary [`Enemy`] entities, so every weapon, ally, explosion and vehicle
 //!   already in the game can hurt them; they never join militia squads, answer
 //!   its radio or count towards the militia roster.
@@ -705,7 +706,7 @@ fn infected_think(
         let previous = s.pos;
         let result = ai::tick(s, &c, &mut rng);
         if let Some(obstacles) = w.obstacles.as_deref() {
-            s.pos = obstacles.move_circle(previous, s.pos, INFECTED_RADIUS);
+            s.pos = steer_around(obstacles, previous, s.pos, &mut s.slot, &mut s.dir);
         }
         tf.translation.x = s.pos.x;
         tf.translation.z = s.pos.y;
@@ -968,6 +969,41 @@ fn militia_defend(
         );
         director.rng = rng;
     }
+}
+
+/// Moves with collision, and when a wall or car stops most of the step, tries
+/// turning away from it (keeping a preferred side so the infected follows a
+/// wall instead of jittering). There is no path planning: a dead-end courtyard
+/// can still hold them, which reads as an infected that lost the way.
+fn steer_around(
+    obstacles: &Obstacles,
+    from: Vec2,
+    to: Vec2,
+    side: &mut usize,
+    dir: &mut f32,
+) -> Vec2 {
+    let moved = obstacles.move_circle(from, to, INFECTED_RADIUS);
+    let want = to - from;
+    let len = want.length();
+    if len < 1e-4 || moved.distance(from) >= len * 0.45 {
+        return moved;
+    }
+    let ahead = want / len;
+    let prefer = if side.is_multiple_of(2) { 1.0 } else { -1.0 };
+    for angle in [0.55_f32, 1.1, 1.65, 2.2] {
+        for sign in [prefer, -prefer] {
+            let turned = Vec2::from_angle(angle * sign).rotate(ahead);
+            let probe = obstacles.move_circle(from, from + turned * len, INFECTED_RADIUS);
+            if probe.distance(from) >= len * 0.6 {
+                if sign != prefer {
+                    *side += 1;
+                }
+                *dir = turned.y.atan2(turned.x);
+                return probe;
+            }
+        }
+    }
+    moved
 }
 
 /// Keeps a crowd from collapsing onto one point.

@@ -160,3 +160,53 @@ fn a_silent_strike_from_behind_drops_a_walker_with_any_melee_weapon() {
     let rifle = crate::inventory::item("rifle").unwrap();
     assert!(rifle.damage * 0.8 * 2.0 >= ai::WALKER.hp);
 }
+
+#[test]
+fn a_blocked_infected_turns_along_the_wall_instead_of_stopping() {
+    let world = crate::map::world();
+    let obstacles = crate::map::Obstacles::new(world.clone());
+    // Find a building wall: walk east from open ground until blocked.
+    let mut checked = 0;
+    for b in world.blds.iter().take(400) {
+        let centre = b.c;
+        for start_offset in [Vec2::new(-14.0, 0.0), Vec2::new(0.0, -14.0)] {
+            let from = centre + start_offset;
+            if obstacles.blocked(from, 0.6) {
+                continue;
+            }
+            let ahead = (centre - from).normalize();
+            let to = from + ahead * 0.06;
+            let mut probe = from;
+            // advance until the wall is within a step
+            for _ in 0..400 {
+                let next = obstacles.move_circle(probe, probe + ahead * 0.06, INFECTED_RADIUS);
+                if next.distance(probe) < 0.01 {
+                    break;
+                }
+                probe = next;
+            }
+            let straight = obstacles.move_circle(probe, probe + ahead * 0.06, INFECTED_RADIUS);
+            if straight.distance(probe) > 0.02 {
+                continue;
+            }
+            let (mut side, mut dir) = (0usize, 0.0f32);
+            let steered =
+                steer_around(&obstacles, probe, probe + ahead * 0.06, &mut side, &mut dir);
+            let _ = to;
+            // Straight on made no progress; the turned step (itself a collision-
+            // resolved move) covers most of the intended distance.
+            assert!(
+                steered.distance(probe) >= 0.06 * 0.6 - 1e-4,
+                "stuck at {probe:?} heading {ahead:?}"
+            );
+            checked += 1;
+        }
+        if checked >= 5 {
+            break;
+        }
+    }
+    assert!(
+        checked >= 5,
+        "found {checked} wall cases that steering resolved"
+    );
+}
