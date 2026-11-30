@@ -319,7 +319,7 @@ fn ending_line(
                     faction_name(Faction::CordonMilitia, lang)
                 ),
                 Language::En => format!(
-                    "You survived {day} days in Wanhua, defeated {kills} {} members and reconnected {reclaimed} mutual-aid zones.",
+                    "Days survived in Wanhua: {day}. You defeated {kills} {} members and reconnected {reclaimed} mutual-aid zones.",
                     faction_name(Faction::CordonMilitia, lang)
                 ),
             },
@@ -344,7 +344,7 @@ fn ending_line(
                     format!("存活 {day} 天　互助區 {reclaimed}　擊倒人類武裝 {kills}\n主要路口的武裝封鎖已解除，感染事件仍未解決。")
                 }
                 Language::En => {
-                    format!("Survived {day} days. Aid zones {reclaimed}. Human opponents defeated {kills}.\nThe militia cordon is broken; the outbreak remains unresolved.")
+                    format!("Days survived: {day}. Aid zones {reclaimed}. Human opponents defeated {kills}.\nThe militia cordon is broken; the outbreak remains unresolved.")
                 }
             },
             tr(lang, "再玩一次", "Play again"),
@@ -552,6 +552,19 @@ mod tests {
                 "not playable in this build"
             )));
             assert!(!unavailable.contains("小艇") && !unavailable.contains("boat"));
+        }
+        for (ending, first_day_label, eighth_day_label) in [
+            (
+                Ending::Death,
+                "Days survived in Wanhua: 1.",
+                "Days survived in Wanhua: 8.",
+            ),
+            (Ending::Reclaimed, "Days survived: 1.", "Days survived: 8."),
+        ] {
+            let first_day =
+                ending_line(ending, Language::En, 1, 109, 15, false, false, true, false).unwrap();
+            assert!(first_day.starts_with(first_day_label));
+            assert!(ending_copy(ending, Language::En).contains(eighth_day_label));
         }
     }
 }
