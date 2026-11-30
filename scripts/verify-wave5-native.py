@@ -188,7 +188,8 @@ def verify_audio(report: dict, directory: Path) -> None:
     assert report['success'] is True, report
     assert [case['name'] for case in report['scenarios']] == AUDIO_SCENARIOS, report
     manifest = json.loads((ROOT / 'assets/audio/manifest.json').read_text())
-    assert len(manifest['clips']) == 105, 'Update the independent release gate when adding more audio'
+    # 105 inherited clips plus the three Wave 3 infected voices (groan, groan2, scream).
+    assert len(manifest['clips']) == 108, 'Update the independent release gate when adding more audio'
     for case in report['scenarios']:
         runtime, pcm = case['runtime'], case['pcm']
         assert runtime['success'] and runtime['scenario'] == case['name'], case
@@ -223,7 +224,7 @@ def main() -> None:
         print('Verified all 12 Wave 5 captures and exact load-time transport continuation')
     if args.audio is not None:
         verify_audio(json.loads(args.audio.read_text()), args.audio.parent)
-        print('Verified all 18 actual native output scenarios and 105 decoded clips')
+        print('Verified all 18 actual native output scenarios and 108 decoded clips')
 
 
 if __name__ == '__main__':
