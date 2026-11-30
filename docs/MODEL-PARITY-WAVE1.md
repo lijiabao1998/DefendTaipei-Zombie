@@ -45,12 +45,22 @@ playable genders use the same rig and outfit generator as their cached portraits
 | Head/torso lighting normals | Generic triangle-area smoothing, including a visible seam risk | Three.js profile-derived lathe normals, including both sides of the wrap seam and open jacket profiles |
 | Finger/shoe capsules | Three intervals per half-cap | Three.js `Path.getPoints` arc sampling: six intervals for source `capSegments = 3` |
 | White shoe detail | Threshold evaluated on encoded sRGB bytes | Source `Color.getHSL` threshold evaluated in linear working colour |
+| Female office/student skirt shell | Source descending lathe profile produced inward-facing triangles, hiding the outer shell | Only the skirt primitive reverses triangle winding and normals; the original vertices, profile, dimensions, placement and pleats remain intact |
 
 The hand-tool corrections affect presentation, not damage, range, carried weight,
 inventory identity or combat collision. Source garment grouping can produce more
 material batches than the former one-material-per-joint approximation; it is not
 a measured performance improvement. The skin, fabric, gun and hand-tool material
 constructors are shared by gameplay and the model-verification gallery.
+
+The skirt correction intentionally fixes an original Web asset defect. In the
+first actual native gallery, the office skirt shell was missing and the student
+skirt showed disconnected pleat strips over the trouser legs. Executing the
+original descending profile with Three.js r170 confirmed inward-facing winding.
+The native correction flips that skirt primitive's faces and normals without
+enabling double-sided materials or changing other lathes. Preserving the source
+silhouette does not require preserving its incorrect surface orientation; this
+deliberate correction is not a claim of pixel parity with the original defect.
 
 ### Character presentation boundaries
 
@@ -116,6 +126,11 @@ shoe threshold, executed Three.js head-normal reference samples, wrap-seam
 continuity, and source capsule sampling. The head-normal and capsule expected
 values were independently evaluated with Three.js r170. Vehicle regressions use
 the executed-Web fixture described above.
+
+The skirt regression independently checks the two source waist-to-hem profiles,
+unchanged vertex/index counts, outward geometric face winding and outward
+lighting normals. Both office and student lengths are covered; the source's
+inward shell fails the orientation checks.
 
 Use the current revision's test logs and model-gallery/native-QA artifacts for
 observed results. This document defines the comparisons and limitations; it is

@@ -799,20 +799,31 @@ pub const JOINT_LIST: [J; JOINTS] = [
     J::GunInner,
 ];
 
+/// Keep the Web skirt's exact profile and vertices, but correct its inward
+/// winding. The source profile descends from waist to hem, unlike the torso;
+/// its generated front faces and profile normals therefore point into the
+/// skirt. Flipping this primitive only restores the exterior with ordinary
+/// one-sided garment materials. Other source lathes are unchanged.
+fn skirt_shell(len: f32) -> MeshBuf {
+    let mut mesh = lathe(&[[0.15, 0.08], [0.17, 0.0], [0.2, -0.12], [0.23, -len]], 18);
+    for triangle in mesh.idx.chunks_exact_mut(3) {
+        triangle.swap(1, 2);
+    }
+    for normal in &mut mesh.nrm {
+        for component in normal {
+            *component = -*component;
+        }
+    }
+    mesh
+}
+
 /// Profession outfits: detail only through clothing.
 fn outfit(k: &mut Kit, o: &RigOpts, torso: &[[f32; 2]], ls: f32) {
     use J::*;
     let f = o.female;
     let seam = 0x1c1a18;
     let skirt = |k: &mut Kit, c: u32, len: f32, pleats: bool| {
-        k.cl(
-            Hips,
-            lathe(&[[0.15, 0.08], [0.17, 0.0], [0.2, -0.12], [0.23, -len]], 18),
-            c,
-            NO,
-            NO,
-            [1.0, 1.0, 0.75],
-        );
+        k.cl(Hips, skirt_shell(len), c, NO, NO, [1.0, 1.0, 0.75]);
         if pleats {
             for i in 0..14 {
                 let a = i as f32 / 14.0 * TAU;
@@ -1548,5 +1559,36 @@ mod tests {
             Vec3::from(capsule.pos[8])
                 .abs_diff_eq(Vec3::new(0.0, 0.081_646_86, 0.043_466_66), 0.00001)
         );
+    }
+
+    #[test]
+    fn skirt_shells_preserve_the_web_profile_and_face_outward() {
+        for length in [0.3, 0.34] {
+            let mesh = skirt_shell(length);
+            // Web office/student skirt profile: every meridian keeps the
+            // original waist/hip/hem radii and elevations. The fix may change
+            // face orientation, but must not move or enlarge the garment.
+            assert_eq!(mesh.pos.len(), 19 * 4);
+            assert_eq!(mesh.idx.len(), 18 * 3 * 6);
+            let source_profile = [(0.15, 0.08), (0.17, 0.0), (0.2, -0.12), (0.23, -length)];
+            for meridian in mesh.pos.chunks_exact(4) {
+                for (point, (radius, height)) in meridian.iter().zip(source_profile) {
+                    assert!((point[0].hypot(point[2]) - radius).abs() < 0.00001);
+                    assert!((point[1] - height).abs() < 0.00001);
+                }
+            }
+            // Check both the triangles that determine back-face culling and
+            // the independently interpolated lighting normals. The original
+            // descending-profile winding fails both exterior-facing checks.
+            for triangle in mesh.idx.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(mesh.pos[triangle[i] as usize]));
+                let radial = Vec3::new(a.x + b.x + c.x, 0.0, a.z + b.z + c.z);
+                assert!((b - a).cross(c - a).dot(radial) > 0.0);
+            }
+            for (point, normal) in mesh.pos.iter().zip(&mesh.nrm) {
+                let radial = Vec3::new(point[0], 0.0, point[2]);
+                assert!(Vec3::from(*normal).dot(radial) > 0.0);
+            }
+        }
     }
 }
