@@ -46,6 +46,7 @@ playable genders use the same rig and outfit generator as their cached portraits
 | Finger/shoe capsules | Three intervals per half-cap | Three.js `Path.getPoints` arc sampling: six intervals for source `capSegments = 3` |
 | White shoe detail | Threshold evaluated on encoded sRGB bytes | Source `Color.getHSL` threshold evaluated in linear working colour |
 | Female office/student skirt shell | Source descending lathe profile produced inward-facing triangles, hiding the outer shell | Only the skirt primitive reverses triangle winding and normals; the original vertices, profile, dimensions, placement and pleats remain intact |
+| Female office briefcase in rest/ordinary idle | Original hand attachment intersects the skirt and left thigh | The unarmed carrying shoulder has a minimum outward Z angle of 0.15 rad; the hand, handle and case move together, preserving their original local geometry |
 
 The hand-tool corrections affect presentation, not damage, range, carried weight,
 inventory identity or combat collision. Source garment grouping can produce more
@@ -61,6 +62,25 @@ The native correction flips that skirt primitive's faces and normals without
 enabling double-sided materials or changing other lathes. Preserving the source
 silhouette does not require preserving its incorrect surface orientation; this
 deliberate correction is not a claim of pixel parity with the original defect.
+
+Once the skirt exterior was visible, the office woman's case showed a grey
+triangle from the skirt crossing its side. Testing the actual source triangles
+through the shoulder/elbow/hand hierarchy confirmed a real surface intersection,
+not merely overlapping bounding boxes or a camera occlusion. The case remains
+0.08 × 0.28 × 0.36 m at hand-local `(0, -0.2, 0)`, and its handle stays at
+`(0, -0.05, 0)`. A minimum 0.15 rad (about 8.6°) left-shoulder outward angle
+moves the hand and case together without shrinking the skirt or separating the
+handle from the hand. The model rest pose, cached portrait and runtime idle
+share that correction. This deliberately fixes another source asset defect;
+it does not preserve the source's intersecting pose or claim pixel equivalence.
+
+The runtime correction is limited to the unarmed female office role in ordinary
+idle. It skips riding and dismount blending, hurt, melee actions, and the active
+or fading aim/carry/crouch layers. Other roles, soldiers and equipped-weapon
+poses retain their original shoulder angles. Walking, running, crouching,
+combat and death have not gained general clothing/attachment collision
+avoidance. The original male office rest pose also has a small case/thigh
+intersection; this narrowly scoped correction does not change that model.
 
 ### Character presentation boundaries
 
@@ -131,6 +151,16 @@ The skirt regression independently checks the two source waist-to-hem profiles,
 unchanged vertex/index counts, outward geometric face winding and outward
 lighting normals. Both office and student lengths are covered; the source's
 inward shell fails the orientation checks.
+
+The briefcase regressions use the production merged cloth triangles and their
+joint transforms. They detect the original case/body surface intersection and
+reject it in the corrected rest pose, while independently checking the original
+case/handle bounds and hand attachment. They also run the actual `animate_rigs`
+system for 900 frames each with two animation seeds, sampling startup and several
+breathing cycles; the uncorrected shoulder reproduces the defect and the corrected
+idle must remain clear. Separate checks exercise the unchanged role, weapon,
+movement, combat and riding/pose-transition exclusions. These are scoped geometry
+checks, not a guarantee that every animation frame or accessory is collision-free.
 
 Use the current revision's test logs and model-gallery/native-QA artifacts for
 observed results. This document defines the comparisons and limitations; it is

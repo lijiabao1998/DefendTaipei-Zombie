@@ -148,7 +148,7 @@ impl RigOpts {
 pub struct RigModel {
     pub parent: [Option<J>; JOINTS],
     pub offset: [Vec3; JOINTS],
-    /// Rest rotation (weapon pitch).
+    /// Rest rotations (weapon pitch and the office briefcase's carrying arm).
     pub rest_rot: [Quat; JOINTS],
     pub skin: Vec<(J, MeshBuf)>,
     pub cloth: Vec<(J, MeshBuf)>,
@@ -698,6 +698,7 @@ pub fn make_rig(o: &RigOpts) -> RigModel {
     jt(Weapon, Some(HandR), 0.0, 0.0, 0.0);
     jt(GunInner, Some(Weapon), 0.0, 0.0, 0.0);
     let mut rest_rot = [Quat::IDENTITY; JOINTS];
+    rest_rot[UaL as usize] = Quat::from_rotation_z(office_briefcase_arm_z(o, 0.0));
     rest_rot[Weapon as usize] = Quat::from_rotation_x(weapon_rest_pitch(o.gun));
     let (gun, muzzle) = gun_model(o.gun)
         .or_else(|| melee_model(o.gun).map(|mesh| (mesh, Vec3::ZERO)))
@@ -728,6 +729,18 @@ pub fn make_rig(o: &RigOpts) -> RigModel {
         muzzle,
         lt,
         ls,
+    }
+}
+
+/// Keep the source office briefcase attached to the hand while clearing the
+/// female skirt in the neutral pose. This corrects an inherited attachment
+/// intersection, not the bag/skirt dimensions. Callers must restrict animated
+/// use to ordinary unarmed idle; combat, movement and riding poses are separate.
+pub(crate) fn office_briefcase_arm_z(o: &RigOpts, z: f32) -> f32 {
+    if o.female && !o.soldier && o.outfit == "office" && o.gun.is_empty() {
+        z.max(0.15)
+    } else {
+        z
     }
 }
 

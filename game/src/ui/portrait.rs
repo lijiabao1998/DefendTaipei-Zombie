@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 
 use crate::geom::MeshBuf;
-use crate::human::rig::{J, JOINTS, RigOpts, make_rig};
+use crate::human::rig::{J, JOINTS, RigOpts, make_rig, office_briefcase_arm_z};
 use crate::map::canvas::Canvas;
 use crate::roles::{Gender, Role};
 
@@ -19,7 +19,7 @@ pub(super) fn render(role: &Role, gender: Gender) -> Image {
 fn pixels(role: &Role, gender: Gender) -> Canvas {
     let female = gender == Gender::Female;
     let look = if female { role.look_f } else { role.look_m };
-    let rig = make_rig(&RigOpts {
+    let opts = RigOpts {
         female,
         top: look.top,
         bottom: look.bottom,
@@ -29,7 +29,8 @@ fn pixels(role: &Role, gender: Gender) -> Canvas {
         pack: None,
         outfit: role.id,
         gun: "",
-    });
+    };
+    let rig = make_rig(&opts);
     let mut canvas = Canvas::new(WIDTH, HEIGHT);
     canvas.px.fill([0.0; 4]);
     // Contact shadow remains part of the cached portrait, not a world light.
@@ -46,7 +47,7 @@ fn pixels(role: &Role, gender: Gender) -> Canvas {
     let mut joints = [Mat4::IDENTITY; JOINTS];
     for i in 0..JOINTS {
         let pose = match i {
-            n if n == J::UaL as usize => Quat::from_rotation_z(0.08),
+            n if n == J::UaL as usize => Quat::from_rotation_z(office_briefcase_arm_z(&opts, 0.08)),
             n if n == J::UaR as usize => Quat::from_rotation_z(-0.08),
             _ => rig.rest_rot[i],
         };

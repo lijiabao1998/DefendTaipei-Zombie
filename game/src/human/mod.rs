@@ -5,6 +5,9 @@
 pub mod anim;
 pub mod rig;
 
+#[cfg(test)]
+mod briefcase_tests;
+
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -568,14 +571,29 @@ fn animate_rigs(
                 });
             }
         }
-        if player.is_some()
-            && let Some(progress) = player_gun.as_deref().and_then(|gun| gun.melee_progress())
-        {
+        let melee_progress =
+            player.and_then(|_| player_gun.as_deref().and_then(|gun| gun.melee_progress()));
+        if let Some(progress) = melee_progress {
             let swing = (progress * PI).sin();
             o.ua_r.x -= swing * 1.5;
             o.ua_r.z -= swing * 0.4;
             o.la_r.x -= swing * 0.8;
             o.chest.y += (progress - 0.44) * swing * 0.8;
+        }
+        // The authored female office bag intersects its skirt in rest/idle.
+        // Preserve the grip by moving the whole carrying arm, using the same
+        // minimum angle as the model/portrait. Do not override active poses or
+        // the settling transitions out of aiming, crouching or riding.
+        if state == AnimState::Idle
+            && mounted.is_none()
+            && r.ride_blend <= f32::EPSILON
+            && r.anim.hurt_t <= 0.0
+            && r.anim.w_aim < 0.001
+            && r.anim.w_carry < 0.001
+            && r.anim.w_sneak < 0.001
+            && melee_progress.is_none()
+        {
+            o.ua_l.z = rig::office_briefcase_arm_z(&p.built, o.ua_l.z);
         }
         if let Some(f) = p.flash
             && let Ok(mut v) = vis.get_mut(f)
