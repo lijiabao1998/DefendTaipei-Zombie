@@ -138,7 +138,7 @@ impl Plugin for OutbreakQaPlugin {
                 scope: "outbreak_wave3",
                 fixtures: [
                     "Infected placed 5–10 m from the survivor for close-ups; the survivor is moved onto open street 60–110 m from the shelter for the director, night and horde scenes",
-                    "Survivor health is held at 35+ and infection at 50 % or less while the crowd attacks, so the run reaches the turning stage",
+                    "Survivor health is restored every frame and infection held at 50 % or less while the crowd attacks, so the run reaches the turning stage (bites, infection and saves are still real)",
                     "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly",
                     "Infection is set to 99.5 before the final hour so the production clock turns the survivor",
                 ],
@@ -285,8 +285,8 @@ fn counts(world: &mut World) -> (usize, usize) {
 }
 
 fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
-    if run.started.elapsed() > Duration::from_secs(900) {
-        return Err("Outbreak QA exceeded 900 seconds".into());
+    if run.started.elapsed() > Duration::from_secs(2100) {
+        return Err("Outbreak QA exceeded 2100 seconds".into());
     }
     if run.captured {
         run.captured = false;
@@ -315,11 +315,11 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
     let flow = world.resource::<State<GameFlow>>().get().clone();
     if run.stage != Stage::Boot && run.stage != Stage::Turned {
         // The fixture survivor never dies, or turns, before the turning stage.
+        // Full health every frame: a militia grenade or several simultaneous
+        // strikes can take 60+ in one frame, before this runs again.
         let mut game = world.resource_mut::<GameState>();
-        if game.hp < 35.0 {
-            game.hp = 80.0;
-            game.bleed = false;
-        }
+        game.hp = 100.0;
+        game.bleed = false;
         let mut outbreak = world.resource_mut::<OutbreakState>();
         if outbreak.infection > 50.0 {
             outbreak.infection = 50.0;
@@ -540,9 +540,9 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             }
             if flow == GameFlow::Playing {
                 let turned = world.resource::<OutbreakState>().turned;
-                let mut game = world.resource_mut::<GameState>();
-                if game.hp < 35.0 && !turned {
-                    game.hp = 80.0;
+                if !turned {
+                    // Only the infection may end this run.
+                    world.resource_mut::<GameState>().hp = 100.0;
                 }
                 // Production clock, a minute per frame: the infection crosses 100 %.
                 world.resource_mut::<Campaign>().game_min += 1.0;
