@@ -122,6 +122,7 @@ def ammo_total(value: dict) -> list[int]:
 
 
 def prepare_scenario(baseline: dict, descriptor: dict, name: str) -> dict:
+    audio.assert_save_identity(baseline)
     assert descriptor['version'] == 1
     case = descriptor[name]
     assert len(case['player']) == 3 and all(math.isfinite(v) for v in case['player'])
@@ -143,6 +144,7 @@ def prepare_scenario(baseline: dict, descriptor: dict, name: str) -> dict:
 
 def install_exact(raw: bytes, out: Path, name: str) -> None:
     require_emulator()
+    audio.assert_save_identity(json.loads(raw))
     audio.adb('shell', 'am', 'force-stop', audio.PKG)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -187,6 +189,7 @@ def checkpoint(out: Path, name: str, predicate=lambda _: True, already_open=Fals
     while time.monotonic() < deadline:
         raw = audio.raw_private(audio.SAVE)
         value = json.loads(raw)
+        audio.assert_save_identity(value)
         if predicate(value):
             (out / (name + '.json')).write_bytes(raw)
             return value, raw

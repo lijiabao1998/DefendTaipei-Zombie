@@ -10,6 +10,7 @@ use crate::input::ScreenRect;
 use crate::inventory::item;
 use crate::roles::{Gender, ROLES, Role, SelectedRole};
 use crate::save::{ContinueGame, SaveStatus};
+use crate::world_lore::BUILD_SCOPE;
 
 use super::layout::{brief_layout, home_layout, title_layout};
 use super::{ConsumedPresses, StateScoped, portrait};
@@ -64,6 +65,7 @@ struct RenderKey {
     selected: SelectedRole,
     language: Language,
     available: bool,
+    legacy_present: bool,
     notice: String,
     error: Option<String>,
     day_hours: u8,
@@ -293,6 +295,7 @@ pub(super) fn render(
         selected: *selected,
         language: *language,
         available: save.available,
+        legacy_present: save.legacy_present,
         notice: save.notice.clone(),
         error: save.error.clone(),
         day_hours: preferences.as_ref().map_or(1, |p| p.day_hours),
@@ -382,11 +385,7 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
     text(
         root,
         l.subtitle,
-        tr(
-            lang,
-            "第一波基礎測試 · 萬華生存",
-            "FOUNDATION TEST / WANHUA",
-        ),
+        tr(lang, "第二波 · 萬華災變", "WAVE 2 / WANHUA OUTBREAK"),
         13.0,
         GOLD,
         font,
@@ -396,25 +395,14 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
         ScreenRect::new(l.subtitle.min.x, l.subtitle.max.y + 8.0, 56.0, 2.0),
         GOLD,
     );
-    text(
-        root,
-        l.intro,
-        tr(
-            lang,
-            "本測試版沿用原作戰役與敵軍。\n殭屍行為及新劇情尚未加入。\n探索萬華，搜刮物資，守住避難所。",
-            "This build retains the original campaign.\nZombie AI and the new story come later.\nExplore, scavenge and keep your shelter alive.",
-        ),
-        l.body_font,
-        PAPER,
-        font,
-    );
+    text(root, l.intro, home_scope(lang), l.body_font, PAPER, font);
     text(
         root,
         l.facts,
         tr(
             lang,
-            "搜刮物資 / 守住避難所 / 活著離開",
-            "SCAVENGE / SHELTER / SURVIVE",
+            "互助求生 / 接通街區 / 直升機撤離",
+            "SUPPLIES / RELIEF ROUTES / HELICOPTER",
         ),
         if key.viewport.y < 700.0 { 10.0 } else { 12.0 },
         MUTED,
@@ -459,32 +447,61 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
         ButtonStyle::Quiet,
         font,
     );
-    let notice = key.error.as_deref().unwrap_or_else(|| {
-        if !key.notice.is_empty() {
-            &key.notice
-        } else if key.available {
-            tr(
-                lang,
-                "已有存檔，可接續上一段旅程。",
-                "A saved journey is ready to continue.",
-            )
-        } else {
-            tr(
-                lang,
-                "尚無存檔。從一位倖存者開始。",
-                "No saved journey. Choose a survivor to begin.",
-            )
-        }
-    });
-    text(root, l.notice, notice, 11.0, MUTED, font);
+    text(root, l.notice, home_notice(key), 11.0, MUTED, font);
     text(
         root,
         l.footer,
-        "DEFEND TAIPEI: ZOMBIE   /   FOUNDATION",
+        home_footer(key.language, key.legacy_present),
         9.0,
         MUTED,
         font,
     );
+}
+
+fn home_scope(lang: Language) -> &'static str {
+    tr(
+        lang,
+        "第二波世界觀重構測試。\n現有敵人為人類；感染者行為\n與感染機制尚未加入。",
+        "Wave 2 world reconstruction test.\nCurrent foes are human. Infected behaviour\nand infection mechanics are not included.",
+    )
+}
+
+fn home_notice(key: &RenderKey) -> &str {
+    key.error.as_deref().unwrap_or_else(|| {
+        if !key.notice.is_empty() {
+            &key.notice
+        } else if key.available {
+            tr(
+                key.language,
+                "可接續目前的災變世界存檔。",
+                "Your outbreak journey is ready to continue.",
+            )
+        } else if key.legacy_present {
+            tr(
+                key.language,
+                "第一波存檔已保留，請開始新的災變旅程。",
+                "Wave 1 save kept. Start a new outbreak run.",
+            )
+        } else {
+            tr(
+                key.language,
+                "尚無災變世界存檔。從一位倖存者開始。",
+                "No outbreak save. Choose a survivor to begin.",
+            )
+        }
+    })
+}
+
+fn home_footer(lang: Language, legacy_present: bool) -> &'static str {
+    if legacy_present {
+        tr(
+            lang,
+            "第二波災變世界   /   第一波存檔已保留",
+            "WAVE 2   /   Wave 1 save retained",
+        )
+    } else {
+        "DEFEND TAIPEI: ZOMBIE   /   WAVE 2"
+    }
 }
 
 fn render_header(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
@@ -927,18 +944,8 @@ fn render_briefing(
     text(
         root,
         ScreenRect::new(x, r.min.y + 38.0, width, if short { 40.0 } else { 56.0 }),
-        &match lang {
-            Language::ZhTw => format!(
-                "一天 = 現實 {} 小時（1×）\n開場後，帶著物資回到避難所。",
-                key.day_hours
-            ),
-            Language::En => format!(
-                "One day = {} real {} at 1×.\nBring supplies back to your shelter.",
-                key.day_hours,
-                if key.day_hours == 1 { "hour" } else { "hours" }
-            ),
-        },
-        if short { 11.0 } else { 14.0 },
+        &departure_summary(lang, key.day_hours, short),
+        if short { 11.0 } else { 12.0 },
         PAPER,
         font,
     );
@@ -961,8 +968,14 @@ fn render_briefing(
         if key.available {
             tr(
                 lang,
-                "出發將取代目前存檔；死亡會結束本局。",
-                "Departing replaces your save. Death ends this run.",
+                "出發將取代本世界存檔；死亡會結束本局。",
+                "Replaces this world's save. Death ends this run.",
+            )
+        } else if key.legacy_present {
+            tr(
+                lang,
+                "第一波存檔保留；新局另行儲存。",
+                "Wave 1 save kept. New run saves separately.",
             )
         } else {
             tr(
@@ -991,6 +1004,25 @@ fn render_briefing(
     );
 }
 
+fn departure_summary(lang: Language, day_hours: u8, short: bool) -> String {
+    let zones = crate::story::WANHUA_DISTRICTS.len();
+    let hours = if day_hours == 1 { "hour" } else { "hours" };
+    match (lang, short) {
+        (Language::ZhTw, true) => format!(
+            "感染原因未明；目標是接通 {zones} 個互助區。\n人類武裝封路。一天 = 現實 {day_hours} 小時。"
+        ),
+        (Language::En, true) => format!(
+            "Outbreak cause unknown. Reconnect {zones} zones.\nHuman foes. One day = {day_hours} real {hours}."
+        ),
+        (Language::ZhTw, false) => format!(
+            "感染原因未明。找物資，照顧同伴。\n目標：接通 {zones} 個互助區；敵人為人類。\n一天 = 現實 {day_hours} 小時（1×）"
+        ),
+        (Language::En, false) => format!(
+            "Outbreak cause unknown. Find supplies.\nGoal: reconnect {zones} zones. Human enemies.\nOne day = {day_hours} real {hours} at 1×."
+        ),
+    }
+}
+
 fn render_information(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
     let l = title_layout(key.viewport);
     let lang = key.language;
@@ -1001,12 +1033,29 @@ fn render_information(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &U
         l.save_status.min.y - l.steps.max.y - 28.0,
     );
     panel(root, rect, INK, LINE);
+    let about;
     let content = if key.menu.page == TitlePage::About {
-        tr(
-            lang,
-            "保衛台北：屍城 / Defend Taipei: Zombie\n\n第一波移植測試，沿用原作戰役。\n殭屍行為及新劇情尚未加入。\n原作：DefendTaipei-Lab · Rust + Bevy 原生版\n\n地圖資料 © OpenStreetMap contributors（ODbL）\n字型：Noto Sans CJK TC（SIL OFL）\n錄音：Free Firearm Sound Library、rubberduck（CC0）\n\n獨立安裝與存檔，不會覆寫原版。",
-            "DEFEND TAIPEI: ZOMBIE\n\nFirst migration build; original campaign retained.\nZombie AI and the new story are not included yet.\nOriginal: DefendTaipei-Lab · Native: Rust + Bevy\n\nMap © OpenStreetMap contributors (ODbL)\nFont: Noto Sans CJK TC (SIL OFL)\nRecordings: Free Firearm Sound Library / rubberduck (CC0)\n\nSeparate installation and saves protect the original game.",
-        )
+        about = format!(
+            "{}\n\n{}\n{}\n\n{}\n\n{}",
+            tr(lang, "保衛台北：屍城", "DEFEND TAIPEI: ZOMBIE"),
+            BUILD_SCOPE.text(lang),
+            tr(
+                lang,
+                "虛構感染災變；原因與發生日期未明。",
+                "A fictional outbreak; its cause and date are unknown.",
+            ),
+            tr(
+                lang,
+                "原作：DefendTaipei-Lab · Rust + Bevy\n地圖 © OpenStreetMap contributors（ODbL）\n字型：Noto Sans CJK TC（SIL OFL）\n錄音：Free Firearm Sound Library／rubberduck（CC0）",
+                "Original: DefendTaipei-Lab · Rust + Bevy\nMap © OpenStreetMap contributors (ODbL)\nFont: Noto Sans CJK TC (SIL OFL)\nAudio: Free Firearm Sound Library / rubberduck (CC0)",
+            ),
+            tr(
+                lang,
+                "災變世界與第一波分開存檔。\n原版遊戲不受影響。",
+                "Outbreak and Wave 1 saves are separate.\nThe original game remains untouched.",
+            ),
+        );
+        about.as_str()
     } else {
         match key.menu.help_page {
             0 => tr(
@@ -1021,8 +1070,8 @@ fn render_information(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &U
             ),
             _ => tr(
                 lang,
-                "儲存\n遊戲會定期自動儲存。\n面板裡也有「儲存」按鈕。\n\n離開與繼續\n暫停後選「儲存並返回主選單」。\n下次從「繼續遊戲」回到原來的位置。\n\n一段人生\n開始新局會取代舊存檔。\n死亡即結束本局，沒有讀檔復活。",
-                "SAVE\nYour run is saved automatically at intervals.\nPanels also have a manual Save button.\n\nLEAVE AND RETURN\nPause, then choose Save and return to menu.\nContinue resumes your saved position and supplies.\n\nONE LIFE\nA new run replaces the previous save.\nDeath ends the run; it cannot be reloaded.",
+                "儲存\n遊戲會定期自動儲存。\n面板裡也有「儲存」按鈕。\n\n離開與繼續\n暫停後選「儲存並返回主選單」。\n下次從「繼續遊戲」回到原來的位置。\n\n一段人生\n新局取代本世界存檔，第一波另行保留。\n死亡即結束本局，沒有讀檔復活。",
+                "SAVE\nYour run is saved automatically at intervals.\nPanels also have a manual Save button.\n\nLEAVE AND RETURN\nPause, then choose Save and return to menu.\nContinue resumes your saved position and supplies.\n\nONE LIFE\nA new run replaces this world's save. Wave 1 is kept.\nDeath ends the run; it cannot be reloaded.",
             ),
         }
     };
@@ -1411,8 +1460,11 @@ mod tests {
 
     #[test]
     fn continue_only_loads_an_available_save_from_home() {
-        for available in [false, true] {
+        for (available, legacy_present) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
             let mut app = app(available);
+            app.world_mut().resource_mut::<SaveStatus>().legacy_present = legacy_present;
             act(&mut app, TitleAction::Continue);
             assert_eq!(
                 app.world().resource::<Messages<ContinueGame>>().is_empty(),
@@ -1425,6 +1477,36 @@ mod tests {
             act(&mut app, TitleAction::NewGame);
             act(&mut app, TitleAction::Continue);
             assert!(app.world().resource::<Messages<ContinueGame>>().is_empty());
+        }
+    }
+
+    #[test]
+    fn legacy_notice_remains_visible_when_the_active_slot_has_an_error() {
+        for language in [Language::ZhTw, Language::En] {
+            let mut key = RenderKey {
+                viewport: Vec2::new(320.0, 640.0),
+                menu: TitleMenu::default(),
+                selected: SelectedRole::default(),
+                language,
+                available: false,
+                legacy_present: true,
+                notice: String::new(),
+                error: Some("Outbreak save could not be loaded".to_owned()),
+                day_hours: 1,
+            };
+            assert_eq!(home_notice(&key), "Outbreak save could not be loaded");
+            assert!(home_footer(language, key.legacy_present).contains(tr(
+                language,
+                "第一波存檔已保留",
+                "Wave 1 save retained"
+            )));
+            key.error = None;
+            assert!(home_notice(&key).contains(tr(
+                language,
+                "開始新的災變旅程",
+                "Start a new outbreak run"
+            )));
+            assert!(!key.available);
         }
     }
 

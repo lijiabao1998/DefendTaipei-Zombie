@@ -1,5 +1,6 @@
-// Source: Wave 6 Android emulator, run 46157521669, emulator-gameplay-smoke/after-continue.json.
-const WAVE6_ANDROID: &[u8] = include_bytes!("../../tests/fixtures/wave6-android-save.json");
+// Explicit Outbreak QA setup; see outbreak-qa-save-v2.provenance.json.
+// This is not a production migration of the preserved Wave 1 checkpoint.
+const OUTBREAK_QA: &[u8] = include_bytes!("../../tests/fixtures/outbreak-qa-save-v2.json");
 
 fn wave7_app(path: PathBuf, combat_enabled: bool) -> App {
     use crate::{combat, map, sectors, ui, worldplay};
@@ -48,7 +49,7 @@ fn wave7_app(path: PathBuf, combat_enabled: bool) -> App {
 }
 
 #[test]
-fn wave6_android_continue_then_cold_resume_14_of_15_and_finish_in_combat() {
+fn outbreak_qa_continue_then_cold_resume_14_of_15_and_finish_in_combat() {
     use crate::{
         combat::{Enemy, EnemyDied, EnemyKind},
         map::districts,
@@ -59,8 +60,8 @@ fn wave6_android_continue_then_cold_resume_14_of_15_and_finish_in_combat() {
     };
     let slot = TempSlot::new();
     fs::create_dir_all(&slot.0).unwrap();
-    fs::write(slot.path(), WAVE6_ANDROID).unwrap();
-    let legacy = decode(WAVE6_ANDROID).unwrap();
+    fs::write(slot.path(), OUTBREAK_QA).unwrap();
+    let reference = decode(OUTBREAK_QA).unwrap();
     let last = districts::atlas().posts.last().unwrap();
     assert!(
         last.at.distance(Vec2::new(-995.8, 2537.2)) < 0.05,
@@ -71,11 +72,11 @@ fn wave6_android_continue_then_cold_resume_14_of_15_and_finish_in_combat() {
     {
         let mut app = wave7_app(slot.path(), false);
         let w = app.world_mut();
-        assert_eq!(w.resource::<ScavengeState>().dead, legacy.world.dead);
-        assert_eq!(w.resource::<MapProgress>().revealed, legacy.map.revealed);
+        assert_eq!(w.resource::<ScavengeState>().dead, reference.world.dead);
+        assert_eq!(w.resource::<MapProgress>().revealed, reference.map.revealed);
         assert!(w.resource::<MapProgress>().explored(Vec2::new(
-            legacy.player.position[0],
-            legacy.player.position[2]
+            reference.player.position[0],
+            reference.player.position[2]
         )));
         assert_eq!(w.resource::<SectorStatus>().reclaimed, 0);
         let roster = w.resource::<PatrolRoster>().clone();
@@ -86,7 +87,7 @@ fn wave6_android_continue_then_cold_resume_14_of_15_and_finish_in_combat() {
         // Set up the prior battles through normal death accounting. The final
         // defender is never sent a synthetic death event or a liberation command.
         for (id, at) in roster.0 {
-            if id != last.id && !legacy.world.dead.contains(&id) {
+            if id != last.id && !reference.world.dead.contains(&id) {
                 w.write_message(EnemyDied {
                     id,
                     kind: EnemyKind::Garrison,

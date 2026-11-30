@@ -661,11 +661,11 @@ impl Shelter {
             });
         }
         text.push_str(if self.karma <= -3 {
-            tr(lang, "萬華奪回了，但你拿走過別人的救命藥，夜裡還是會想起那扇門。", "Wanhua is free, but you took someone else’s life-saving medicine. At night, you still remember that door.")
+            tr(lang, "互助路線接通了，但你拿走過別人的救命藥，夜裡還是會想起那扇門。", "The relief routes are connected, but you took someone else’s life-saving medicine. At night, you still remember that door.")
         } else if self.karma >= 3 {
             tr(lang, "大家都記得，最難的時候是你把米分給了巷口的人。", "Everyone remembers how you shared your rice with the people at the alley entrance when times were hardest.")
         } else {
-            tr(lang, "萬華奪回了，大家互相扶著走出巷子。", "Wanhua is free. Supporting one another, everyone walks out of the alley.")
+            tr(lang, "互助路線接通了，大家扶著彼此走向補給點。災變仍未結束。", "The relief routes are connected. Supporting one another, everyone heads towards the supply point. The outbreak is not over.")
         });
         if self.avg_mood() < 30 {
             text.push_str(tr(
@@ -907,11 +907,11 @@ impl Shelter {
                     g.mood -= 6.0;
                 }
                 (
-                    tr(lang, "防空警報", "Air-raid warning"),
+                    tr(lang, "街區警報", "Neighbourhood alarm"),
                     tr(
                         lang,
-                        "防空警報響了一整晚，大家都沒睡好。",
-                        "Air-raid sirens sounded all night. Nobody slept well.",
+                        "街區警報與封鎖武裝的槍聲響了一整晚，大家都沒睡好。",
+                        "Neighbourhood alarms and Cordon Militia gunfire continued all night. Nobody slept well.",
                     ),
                 )
             }
@@ -954,8 +954,8 @@ impl Shelter {
                     tr(lang, "疏散廣播", "Evacuation broadcast"),
                     tr(
                         lang,
-                        "廣播要老弱婦孺往南疏散，但橋都被封了。",
-                        "The broadcast urges vulnerable civilians to evacuate south, but every bridge is blocked.",
+                        "互助網提醒需要協助的居民等待確認過的撤離通知，不要自行闖過封鎖橋梁。",
+                        "Mutual Aid asks vulnerable residents to wait for a confirmed evacuation notice and avoid the blocked bridges.",
                     ),
                 )
             }
@@ -1080,6 +1080,17 @@ mod tests {
         prices: Vec<ReferencePrices>,
     }
 
+    /// Only these five presentation fragments intentionally differ from the
+    /// pinned TypeScript fixture. Preserve every mechanical field, event order,
+    /// log entry, mood change and ending condition in the reference comparison.
+    fn outbreak_reference_copy(text: &str) -> String {
+        text.replace("Air-raid warning", "Neighbourhood alarm")
+            .replace("Air-raid sirens sounded all night. Nobody slept well.", "Neighbourhood alarms and Cordon Militia gunfire continued all night. Nobody slept well.")
+            .replace("The broadcast urges vulnerable civilians to evacuate south, but every bridge is blocked.", "Mutual Aid asks vulnerable residents to wait for a confirmed evacuation notice and avoid the blocked bridges.")
+            .replace("Wanhua is free, but you took someone else’s life-saving medicine.", "The relief routes are connected, but you took someone else’s life-saving medicine.")
+            .replace("Wanhua is free. Supporting one another, everyone walks out of the alley.", "The relief routes are connected. Supporting one another, everyone heads towards the supply point. The outbreak is not over.")
+    }
+
     fn assert_reference(actual: &serde_json::Value, expected: &serde_json::Value, path: &str) {
         use serde_json::Value;
         match (actual, expected) {
@@ -1100,6 +1111,9 @@ mod tests {
                 for (key, a) in a {
                     assert_reference(a, b.get(key).unwrap(), &format!("{path}.{key}"));
                 }
+            }
+            (Value::String(a), Value::String(b)) => {
+                assert_eq!(a, &outbreak_reference_copy(b), "{path}");
             }
             _ => assert_eq!(actual, expected, "{path}"),
         }
@@ -1131,7 +1145,7 @@ mod tests {
             }
             assert_eq!(
                 shelter.ending_text(Language::En),
-                case.ending,
+                outbreak_reference_copy(&case.ending),
                 "{}",
                 case.name
             );

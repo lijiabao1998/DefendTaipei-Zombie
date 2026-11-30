@@ -53,10 +53,17 @@ pub(crate) fn survival_hud_layout(viewport: Vec2, conditions: bool) -> SurvivalH
     } else {
         (viewport.x * 0.36).clamp(270.0, 320.0)
     };
+    // Fit the two-line district/utilities copy by tightening internal row gaps,
+    // retaining the tested outer footprint above radio and mounted controls.
     let height = if conditions { 194.0 } else { 150.0 };
     let card = ScreenRect::new(safe.left, safe.top, width, height);
     let banner = if portrait {
-        ScreenRect::new(card.min.x, card.max.y + 6.0, card.width(), 94.0)
+        ScreenRect::new(
+            card.min.x,
+            card.max.y + 6.0,
+            card.width(),
+            if viewport.y >= 700.0 { 118.0 } else { 94.0 },
+        )
     } else {
         let width = (viewport.x - card.max.x - safe.right - 16.0).clamp(200.0, 430.0);
         ScreenRect::new(
@@ -478,14 +485,14 @@ fn update_hud(
         |s| {
             let name = crate::sectors::SECTORS[s.here].name(*lang);
             if s.reclaimed_here {
-                format!("{name}★")
+                format!("{name} · {}", tr(*lang, "互助區", "Mutual-aid zone"))
             } else {
-                format!("{name}{}", tr(*lang, "（佔領）", " (occupied)"))
+                format!("{name}{}", tr(*lang, "（封鎖中）", " (Cordon-held)"))
             }
         },
     );
     let utilities = format!(
-        "{} · {} · {} · {} {}",
+        "{}\n{} · {} · {}{}",
         area,
         if env.power {
             tr(*lang, "有電", "Power")
@@ -503,7 +510,7 @@ fn update_hud(
             tr(*lang, "陰晴", "Dry")
         },
         if game.kills > 0 {
-            format!("· {} {}", tr(*lang, "擊倒", "Kills"), game.kills)
+            format!(" · {} {}", tr(*lang, "擊倒", "Kills"), game.kills)
         } else {
             String::new()
         }
@@ -526,7 +533,7 @@ fn update_hud(
                     format!("{title}  {:.0}", values[index]),
                     ScreenRect::new(
                         10.0 + (index % 2) as f32 * (cell_w + 14.0),
-                        34.0 + (index / 2) as f32 * 34.0,
+                        34.0 + (index / 2) as f32 * 30.0,
                         cell_w,
                         18.0,
                     ),
@@ -535,12 +542,12 @@ fn update_hud(
             }
             HudLabel::Gear => (
                 gear.clone(),
-                ScreenRect::new(10.0, 105.0, width, 18.0),
+                ScreenRect::new(10.0, 93.0, width, 18.0),
                 Color::srgb(0.91, 0.89, 0.82),
             ),
             HudLabel::Utilities => (
                 utilities.clone(),
-                ScreenRect::new(10.0, 128.0, width, 16.0),
+                ScreenRect::new(10.0, 114.0, width, 30.0),
                 Color::srgb(0.66, 0.70, 0.66),
             ),
             HudLabel::Conditions => (
@@ -561,7 +568,7 @@ fn update_hud(
             &mut node,
             ScreenRect::new(
                 10.0 + (i % 2) as f32 * (cell_w + 14.0),
-                54.0 + (i / 2) as f32 * 34.0,
+                54.0 + (i / 2) as f32 * 30.0,
                 cell_w,
                 5.0,
             ),

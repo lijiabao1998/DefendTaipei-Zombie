@@ -9,7 +9,7 @@ APK="${1:-DefendTaipeiZombie-x86_64-debug.apk}"
 PKG="tw.lijiabao.defendtaipei.zombie"
 ACTIVITY="${PKG}/.MainActivity"
 OUT_DIR="${GAMEPLAY_SMOKE_OUT:-emulator-gameplay-smoke}"
-SAVE_NAME="defendtaipei-zombie-v1.json"
+SAVE_NAME="defendtaipei-zombie-outbreak-v2.json"
 
 mkdir -p "$OUT_DIR"
 adb wait-for-device
@@ -139,6 +139,7 @@ import json
 import sys
 
 current = json.load(open(sys.argv[1], encoding="utf-8"))
+assert current["version"] == 2 and current["world_id"] == "wanhua-outbreak-v1" and current["world_revision"] == 1
 def clock(save):
     return save["campaign"]["game_min"] + save["campaign"]["clock_remainder"]
 if sys.argv[2]:
@@ -183,7 +184,8 @@ tap_wait 262 784 'DTUI action=ReviewDeparture$'
 capture 01b-departure-portrait 390 844
 tap_wait 262 784 'DTUI action=NewGame$' 'DTUI flow=Prologue '
 capture 02-prologue-portrait 390 844
-tap_wait 195 328 'DTUI action=Skip$' 'DTUI flow=Playing '
+# prologue_layout's 390x844 skip button spans (16,740)..(374,812).
+tap_wait 195 776 'DTUI action=Skip$' 'DTUI flow=Playing '
 capture 03-playing-portrait 390 844
 
 # The map tool creates a note only when the finger is released. A regular short

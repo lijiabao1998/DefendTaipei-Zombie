@@ -33,7 +33,8 @@ assert fixture["shelf"]["id"] == "x814_3" and fixture["shelf"]["building"] == 81
 assert fixture["door"]["id"] == 97
 for point in (fixture["shelf"]["approach"], fixture["door"]["position"]):
     assert len(point) == 2 and all(math.isfinite(v) for v in point)
-assert baseline["version"] == 1 and baseline["role_id"] == "office"
+assert baseline["version"] == 2 and baseline["world_id"] == "wanhua-outbreak-v1" and baseline["world_revision"] == 1
+assert baseline["role_id"] == "office"
 
 prepared = {}
 for kind in ("shelf", "door"):
@@ -152,6 +153,14 @@ indoor_save_checkpoint() {
 
 indoor_restart_from() {
   local checkpoint="$1" tag="$2" title_wanted deadline process_id
+  python3 - "$checkpoint" <<'PY_IDENTITY'
+import json
+import sys
+value = json.load(open(sys.argv[1], encoding="utf-8"))
+assert type(value.get("version")) is int and value["version"] == 2
+assert value.get("world_id") == "wanhua-outbreak-v1"
+assert type(value.get("world_revision")) is int and value["world_revision"] == 1
+PY_IDENTITY
   adb shell am force-stop "$PKG"
   deadline=$((SECONDS + 15))
   while :; do

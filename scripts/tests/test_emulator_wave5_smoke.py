@@ -15,7 +15,7 @@ SPEC.loader.exec_module(smoke)
 
 
 def baseline():
-    return {'version': 1, 'player': {'position': [0, 0, 0], 'hp': 19, 'bleed': True, 'stun': 4},
+    return {'version': 2, 'world_id': 'wanhua-outbreak-v1', 'world_revision': 1, 'player': {'position': [0, 0, 0], 'hp': 19, 'bleed': True, 'stun': 4},
             'campaign': {'speed': 20, 'sleeping': True, 'notice_t': 7, 'day_hours': 4},
             'needs': {'hunger': 10, 'thirst': 20, 'fatigue': 60},
             'world': {'dead': [9, 72], 'loot': [['test', [['water', 3]]]]},
@@ -51,6 +51,19 @@ class Wave5AcceptanceTests(unittest.TestCase):
         self.assertIsNone(prepared['vehicles']['current'])
         self.assertEqual(smoke.bag(prepared), {'gas': 2, 'patch': 1, 'carbat': 1, 'hose': 1})
         self.assertEqual(prepared['armor'], descriptor['civilian']['armor'])
+
+    def test_old_or_wrong_world_fixtures_are_refused_before_private_slot_writes(self):
+        for identity in ({'version': 1},
+                         {'version': 2, 'world_id': 'other', 'world_revision': 1},
+                         {'version': 2, 'world_id': 'wanhua-outbreak-v1', 'world_revision': 2},
+                         {'version': 2, 'world_id': 'wanhua-outbreak-v1', 'world_revision': True}):
+            with self.subTest(identity=identity), \
+                    mock.patch.object(smoke.audio, 'adb', return_value='1') as adb, \
+                    mock.patch.object(smoke.subprocess, 'run') as run:
+                with self.assertRaises(AssertionError):
+                    smoke.install_exact(json.dumps(identity).encode(), Path('/unused'), 'invalid')
+                adb.assert_called_once_with('shell', 'getprop', 'ro.kernel.qemu')
+                run.assert_not_called()
 
     def test_armored_fixture_keeps_live_target_and_real_mounted_ammunition(self):
         descriptor = json.loads(smoke.FIXTURE.read_text())

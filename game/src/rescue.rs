@@ -24,6 +24,7 @@ use crate::map::upstairs::plan_floor;
 use crate::player::Player;
 use crate::survival::Shelter;
 use crate::upstairs::Upstairs;
+use crate::world_lore::{Faction, faction_name};
 use crate::worldmap::{MapProgress, NoteKind};
 use crate::worldplay::{WorldNotice, WorldSet};
 
@@ -197,12 +198,14 @@ fn morning_call(
     map.add_note(Vec2::new(call.x, call.z), NoteKind::Danger);
     campaign.notice = match lang {
         Language::ZhTw => format!(
-            "求救簡訊：「我們在{}附近一棟公寓的{}，媽媽腳受傷下不了樓梯……拜託。」（大概位置已標上地圖）",
+            "{}轉來求助：「我們在{}附近一棟公寓的{}，媽媽腳受傷下不了樓梯……拜託。」（大概位置已標上地圖）",
+            faction_name(Faction::MutualAid, lang),
             call.street,
             floor_words(call.floor, lang)
         ),
         Language::En => format!(
-            "Text message: “We are on {} of a walk-up near {}. Mum hurt her leg and we cannot get down the stairs. Please…” (rough spot marked on your map)",
+            "{} relays a request: “We are on {} of a walk-up near {}. Mum hurt her leg and we cannot get down the stairs. Please…” (rough spot marked on your map)",
+            faction_name(Faction::MutualAid, lang),
             floor_words(call.floor, lang),
             call.street
         ),
@@ -266,6 +269,7 @@ fn place_family(
     let at = at.unwrap_or(stair.landing + Vec2::new(stair.dir.y, -stair.dir.x) * 1.2);
     let y = stair.floor_y(r.floor);
     commands.spawn((
+        Faction::MutualAid,
         FamilyRig {
             building: r.building,
             floor: r.floor,

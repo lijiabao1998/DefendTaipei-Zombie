@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the occupier's order-banner atlas (Web `src/systems/reclaim.ts` `ordersAtlas`).
+"""Bake the fictional Cordon Militia's order-banner atlas.
 
 1024 x 512: four vertical red banners (128 px each) with yellow characters on the
 left half, four horizontal cross-street notices (512 x 128) with white text on the
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets" / "textures"
 FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
 
-ORDERS_V = ["宵禁後禁止外出", "服從管制維護秩序", "舉報可疑人員", "軍事管制區"]
-ORDERS_H = ["軍事管制區　禁止聚集", "二十時起全面宵禁", "交出武器　既往不咎", "違者依戰時法令處置"]
+ORDERS_V = ["夜間封鎖禁止通行", "封鎖武裝管制區", "物資集中接受配給", "未經許可禁止進入"]
+ORDERS_H = ["封鎖武裝管制區　禁止聚集", "二十時起封鎖所有路口", "物資統一徵集　不得私藏", "通行須經路口檢查"]
 
 
 def font(size):

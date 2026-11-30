@@ -202,6 +202,7 @@ def main() -> None:
     assert audio.adb('shell', 'getprop', 'ro.kernel.qemu') == '1', 'Disposable emulator required'
     audio.adb('shell', 'am', 'force-stop', audio.PKG)
     baseline_save = audio.raw_private(audio.SAVE)
+    audio.assert_save_identity(json.loads(baseline_save))
     baseline_settings = audio.preferences()
     expected = {**baseline_settings, 'performance': EXPECTED_PREFERENCES}
     record = {'success': False, 'source': 'Actual Android emulator touches, runtime observations and live app-frame samples',

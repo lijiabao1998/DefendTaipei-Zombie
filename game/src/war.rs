@@ -8,7 +8,7 @@
 //! 5 m, wounding to 15 m, walls in between stop it, and the player's own blast
 //! hurts them too. After decades in a cupboard, three in ten old grenades are duds.
 //!
-//! **The war gets worse.** The war level rises from 0 at the landing to 1 about
+//! **Human militia pressure rises.** The legacy escalation level rises to 1 about
 //! a week in, faster with every area taken back. Bursts of distant small-arms
 //! fire come more and more often. From the first evening mortar barrages fall
 //! 30–130 m away under red warning rings with a whistle; once the level passes
@@ -31,6 +31,7 @@ use crate::i18n::{Language, tr};
 use crate::inventory::Inventory;
 use crate::player::Player;
 use crate::ui::PauseOpen;
+use crate::world_lore::Faction;
 use crate::worldplay::{WorldNotice, WorldSet};
 
 /// `GREN`: lethal core, wounding ring, fuse, throw range, damages, dud chance.
@@ -144,7 +145,7 @@ pub fn grenade_dmg_player(d: f32) -> f32 {
     }
 }
 
-/// `warLevel`: 0 at the landing, 1 about a week in; reclaiming makes it hotter.
+/// Stable escalation curve for human Cordon Militia pressure and heavy weapons.
 pub fn war_level(game_min: f32, reclaimed: usize) -> f32 {
     ((game_min / 1440.0 - 0.25) / 6.0 + reclaimed as f32 * 0.015).clamp(0.0, 1.0)
 }
@@ -233,7 +234,7 @@ struct WarArt {
     flame_mat: Handle<StandardMaterial>,
 }
 
-/// v12 a PLA recon drone circling over the city (`Recon`).
+/// A Cordon Militia recon drone, operated by the hostile human faction.
 #[derive(Component)]
 struct Drone {
     c: Vec2,
@@ -760,8 +761,8 @@ fn war_calls(
                 }
                 notice.text = tr(
                     *lang,
-                    "解放軍偵察無人機發現你！砲擊與巡邏隊正趕來——快躲進騎樓或室內！",
-                    "A PLA recon drone spotted you! Artillery and patrols are on their way—get under an arcade or indoors!",
+                    "封鎖武裝的偵察無人機發現你！砲擊與巡邏隊正趕來——快躲進騎樓或室內！",
+                    "A Cordon Militia recon drone spotted you! Artillery and patrols are on their way—get under an arcade or indoors!",
                 )
                 .into();
                 sfx.write(SfxEvent::Radio { dist: 0.0 });
@@ -1055,6 +1056,7 @@ fn spawn_drones(
         let seed = i as f32 * 0.37 + 0.11;
         commands
             .spawn((
+                Faction::CordonMilitia,
                 Drone {
                     c,
                     r: 30.0 + (seed * 91.7).fract() * 25.0,
@@ -1084,6 +1086,7 @@ fn spawn_drones(
 #[allow(clippy::too_many_arguments)]
 fn drones(
     time: Res<Time>,
+    lang: Res<Language>,
     pause: Res<PauseOpen>,
     env: Res<CombatEnv>,
     upstairs: Option<Res<crate::upstairs::Upstairs>>,
@@ -1133,7 +1136,11 @@ fn drones(
                 callouts.write(crate::combat::Callout {
                     pos: Vec3::new(pp.x, 1.8, pp.y),
                     audible: false,
-                    text: "（無線電）無人機回報目標位置",
+                    text: tr(
+                        *lang,
+                        "（封鎖武裝無線電）無人機回報位置",
+                        "(Cordon Militia radio) Drone reports a position",
+                    ),
                 });
                 // the three nearest patrols come to look
                 let mut near: Vec<_> = enemies

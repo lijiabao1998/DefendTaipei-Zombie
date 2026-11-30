@@ -2,11 +2,17 @@
 
 An **Android-first Rust + Bevy** survival game with a shared desktop development and verification build.
 
-## First migration wave
+## Wave 2: the Wanhua outbreak
+
+The playable campaign now follows a **fictional infection disaster of unknown cause and calendar date**. Residents share supplies through Wanhua Mutual Aid, Neighbourhood Watch holds local routes, and River Relief provides radio contact, air support and helicopter evacuation. The opposing Cordon Militia are human breakaway cordon units controlling stores and junctions.
+
+The opening, broadcasts, journal, conversations, equipment descriptions, district signs and endings use this setting in Traditional Chinese and English. Connecting all fifteen districts restores a relief corridor; it does not end the infection disaster. The inherited city layout, roles, items, vehicles, combat and survival timing remain in place.
+
+**Wave 2 reconstructs the world. Infected actors, infection mechanics and hordes belong to Wave 3 and are not implemented in this build.** Home and About state this scope. The existing helicopter extraction is playable; the reserved boat ending is not an available route. See [the world contract](docs/WORLD-WAVE2.md).
+
+### First-wave foundation
 
 This repository contains the native foundation imported from [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android/tree/6dbfd691cd5c82ffd375da20711533596cd52102), with its own Android application, desktop executable, preferences and saved games. Procedural vehicle and character models are corrected against the pinned [Web v24.42.0 source](https://github.com/lijiabao1998/defendtaipei/tree/b9b0a2736642b37dd45925a4719dfef08b8f36b4).
-
-**The first wave is a foundation test build.** It still runs the imported Wanhua survival/combat campaign. Zombie behaviour, infection, a new campaign and new factions are later work. Home and About identify this scope in Traditional Chinese and English.
 
 The inherited foundation includes streamed city geometry, Chunk/LOD, touch controls, six survivor roles, inventory and scavenging, shelter survival, ground vehicles, weather, combat, save/Continue, audio and device settings. The original campaign's systems remain useful integration tests during the migration.
 
@@ -20,10 +26,16 @@ The inherited foundation includes streamed city geometry, Chunk/LOD, touch contr
 | Shared game crate | `defend_taipei_zombie` |
 | Desktop executable | `defend-taipei-zombie` |
 | Desktop application-data directory | `DefendTaipeiZombie` |
-| Save file | `defendtaipei-zombie-v1.json` |
+| Current world | `wanhua-outbreak-v1`, revision `1` |
+| Current save | `defendtaipei-zombie-outbreak-v2.json`, schema `2` |
+| Preserved first-wave save | `defendtaipei-zombie-v1.json` |
 | Diagnostic share authority | `tw.lijiabao.defendtaipei.zombie.performance_reports` |
 
-The app can be installed alongside the original Android game. It does not automatically import or replace the original game's saved data. Development overrides use `DEFEND_TAIPEI_ZOMBIE_SAVE_DIR` and `DEFEND_TAIPEI_ZOMBIE_SETTINGS_DIR`; old `DEFEND_TAIPEI_*` overrides are ignored. Android uses its own private application directory. The save schema remains version 1, so imported fixtures can verify compatibility when deliberately supplied to QA.
+The app can be installed alongside the original Android game. It does not automatically import or replace the original game's saved data. Development overrides use `DEFEND_TAIPEI_ZOMBIE_SAVE_DIR` and `DEFEND_TAIPEI_ZOMBIE_SETTINGS_DIR`; old `DEFEND_TAIPEI_*` overrides are ignored. Android uses its own private application directory.
+
+Only a valid current-world save enables Continue. First-wave saves remain untouched and receive a title-screen notice, but cannot be continued as the new story. Required schema/world identity is checked before loading; a corrupt or incompatible current file never falls back to the older one. The original fixture is retained for rejection and byte-preservation checks. A separately documented Outbreak QA fixture supplies mechanical reference scenarios and is not a production migration.
+
+Same-signer APK updates preserve application data normally. The test updater can also preserve **both known progress files** when a deliberate cross-signer uninstall/reinstall is necessary, validating each backup before uninstalling and restoring it to its own slot. Cross-signer migration does not preserve preferences; settings reset. It is not a general backup of all private application data.
 
 ### Model corrections
 
@@ -82,7 +94,9 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked -p defend_taipei_zombie --lib
 cargo run --locked -p defend_taipei_zombie -- --model-qa
 ```
 
-The full workflow retains the imported native gameplay/visual, audio and Android emulator gates. New storage tests perform real save and preference writes in isolated subprocesses while preserving sentinel files belonging to the original game. This is in addition to package/JNI/linkage checks and verification of the built APK.
+The full workflow retains all 89 native gameplay/visual captures, the four model galleries, audio and Android emulator gates. A separate world gate renders 22 actual game views: eleven stages in both languages, including the outbreak alert in portrait, short landscape and the smallest supported 320×568 layout, About at 800×360 and the title/briefing at 320×640. It drives the production story dispatcher, saves and reloads the campaign, records rendered glyphs and inherited clipping, and preserves the original save bytes. The final-ending view uses an explicit fourteen-district setup plus the real last-district event; separate combat checks still exercise fourteen-to-fifteen completion.
+
+Storage tests perform real save and preference writes in isolated subprocesses and verify rejection before live-state mutation. Android update evidence checks both progress files across signer transitions. Package/JNI/linkage checks and built-APK identity verification remain required.
 
 Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zombie/actions) to establish which gates passed for a particular build. Software-rendered captures do not measure phone frame rate, heat, battery drain or felt vibration. The inherited tactical-field implementation runs CPU work through `AsyncComputeTaskPool`; its hardware-name labels do not establish NPU execution.
 
@@ -94,6 +108,6 @@ Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zomb
 | Web geometry/game reference | `lijiabao1998/defendtaipei@b9b0a2736642b37dd45925a4719dfef08b8f36b4` · v24.42.0 |
 | Vehicle fixture geometry runtime | three.js `0.170.0` |
 
-The native baseline is the one selected in V76. Later upstream changes are not automatically imported. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the migration record define the Zombie build.
+The native baseline is the one selected in V76. Later upstream changes are not automatically imported. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
 
 Map data: © OpenStreetMap contributors, ODbL. Font notices remain in [assets/LICENSES.md](assets/LICENSES.md) and [assets/fonts/OFL.txt](assets/fonts/OFL.txt). Original audio attribution/checksums remain in [assets/audio/CREDITS.md](assets/audio/CREDITS.md). No original provenance or asset notices were removed.

@@ -383,8 +383,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a556"),
         cal: Some("5.8×42mm"),
         cap: 30,
-        desc_zh: "解放軍新一代制式步槍，30 發彈匣（重量約值）",
-        desc_en: "New-generation PLA service rifle. 30-round magazine (approximate weight).",
+        desc_zh: "封鎖武裝使用的步槍，30 發彈匣（重量約值）",
+        desc_en: "A rifle used by the Cordon Militia. 30-round magazine (approximate weight).",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -578,8 +578,8 @@ pub const ITEMS: &[ItemDef] = &[
         name_en: "Service grenade",
         kind: ItemKind::Tool,
         weight: 0.6,
-        desc_zh: "解放軍制式破片手榴彈。使用：朝面向丟出去，約 3.5 秒後爆炸",
-        desc_en: "PLA fragmentation grenade. Use: throw it the way you face; it goes off after about 3.5 seconds.",
+        desc_zh: "封鎖武裝攜帶的破片手榴彈。使用：朝面向丟出去，約 3.5 秒後爆炸",
+        desc_en: "A fragmentation grenade carried by the Cordon Militia. Use: throw it the way you face; it goes off after about 3.5 seconds.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -612,8 +612,8 @@ pub const ITEMS: &[ItemDef] = &[
     },
     ItemDef {
         id: "helmet",
-        name_zh: "解放軍凱夫拉頭盔",
-        name_en: "PLA Kevlar helmet",
+        name_zh: "封鎖武裝凱夫拉頭盔",
+        name_en: "Cordon Militia Kevlar helmet",
         kind: ItemKind::Tool,
         weight: 1.4,
         desc_zh: "可防破片（防護功能尚未開放）",
@@ -622,8 +622,8 @@ pub const ITEMS: &[ItemDef] = &[
     },
     ItemDef {
         id: "vest",
-        name_zh: "解放軍防彈背心",
-        name_en: "PLA ballistic vest",
+        name_zh: "封鎖武裝防彈背心",
+        name_en: "Cordon Militia ballistic vest",
         kind: ItemKind::Tool,
         weight: 4.5,
         desc_zh: "插板式防彈背心（防護功能尚未開放）",
@@ -638,8 +638,8 @@ pub const ITEMS: &[ItemDef] = &[
         weight: 0.012,
         cal: Some("5.56×45mm NATO"),
         roc: true,
-        desc_zh: "國軍步槍／機槍用彈，與解放軍 5.8×42mm 不通用",
-        desc_en: "ROC rifle and machine-gun ammunition. Not compatible with PLA 5.8×42mm weapons.",
+        desc_zh: "街區守望隊與沿岸救援隊的步槍／機槍用彈，與 5.8×42mm 不通用",
+        desc_en: "Rifle and machine-gun ammunition used by Neighbourhood Watch and River Relief. Not compatible with 5.8×42mm weapons.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -680,8 +680,8 @@ pub const ITEMS: &[ItemDef] = &[
         cal: Some("5.56×45mm NATO"),
         roc: true,
         cap: 30,
-        desc_zh: "國軍制式步槍（空槍 3.17 kg）",
-        desc_en: "ROC service rifle (3.17 kg unloaded).",
+        desc_zh: "街區守望隊使用的步槍（空槍 3.17 kg）",
+        desc_en: "A rifle used by Neighbourhood Watch (3.17 kg unloaded).",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -752,8 +752,8 @@ pub const ITEMS: &[ItemDef] = &[
         cal: Some("9×19mm"),
         roc: true,
         cap: 15,
-        desc_zh: "國軍制式手槍（重量約值）",
-        desc_en: "ROC service pistol (approximate weight).",
+        desc_zh: "街區守望隊使用的手槍（重量約值）",
+        desc_en: "A pistol used by Neighbourhood Watch (approximate weight).",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -846,8 +846,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a556n"),
         cal: Some("5.56×45mm NATO"),
         cap: 30,
-        desc_zh: "陸上自衛隊的新式步槍（日本空投）。與國軍共用 5.56 NATO 彈",
-        desc_en: "The JGSDF’s newest rifle (Japanese airdrop). Shares 5.56 NATO with the ROC.",
+        desc_zh: "沿岸救援隊空投的步槍。使用 5.56×45mm NATO 彈",
+        desc_en: "A rifle from River Relief supply drops. Uses 5.56×45mm NATO ammunition.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -863,8 +863,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a556n"),
         cal: Some("5.56×45mm NATO"),
         cap: 30,
-        desc_zh: "自衛隊服役多年的步槍，耐用（日本空投）",
-        desc_en: "A long-serving JSDF rifle; dependable (Japanese airdrop).",
+        desc_zh: "沿岸救援隊空投的 5.56 mm 步槍",
+        desc_en: "A 5.56 mm rifle from River Relief supply drops.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -880,14 +880,14 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a556n"),
         cal: Some("5.56×45mm NATO"),
         cap: 200,
-        desc_zh: "班用輕機槍（日本空投，稀有）",
-        desc_en: "Squad light machine gun (Japanese airdrop, rare).",
+        desc_zh: "班用輕機槍（沿岸救援空投，稀有）",
+        desc_en: "Squad light machine gun (River Relief supply drop, rare).",
         ..ItemDef::DEFAULT
     },
     ItemDef {
         id: "p220",
         name_zh: "9 mm 拳銃",
-        name_en: "9 mm service pistol (Japan)",
+        name_en: "9 mm service pistol",
         kind: ItemKind::Gun,
         weight: 0.83,
         damage: 32.0,
@@ -897,8 +897,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a9"),
         cal: Some("9×19mm"),
         cap: 9,
-        desc_zh: "自衛隊制式手槍（日本空投）",
-        desc_en: "JSDF service pistol (Japanese airdrop).",
+        desc_zh: "沿岸救援隊空投的手槍",
+        desc_en: "A pistol from River Relief supply drops.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -915,8 +915,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("lmatm"),
         cal: Some("LMAT"),
         cap: 1,
-        desc_zh: "射後不理的攜帶式反戰車飛彈（日本空投，稀有）",
-        desc_en: "Fire-and-forget man-portable anti-tank missile (Japanese airdrop, rare).",
+        desc_zh: "射後不理的攜帶式反戰車飛彈（沿岸救援空投，稀有）",
+        desc_en: "Fire-and-forget man-portable anti-tank missile (River Relief supply drop, rare).",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -930,8 +930,8 @@ pub const ITEMS: &[ItemDef] = &[
     },
     ItemDef {
         id: "jsdfration",
-        name_zh: "自衛隊戰鬥糧食（白飯罐頭＋配菜）",
-        name_en: "JSDF field ration (canned rice and sides)",
+        name_zh: "沿岸救援隊口糧（白飯罐頭＋配菜）",
+        name_en: "River Relief field ration (canned rice and sides)",
         kind: ItemKind::Food,
         weight: 0.6,
         hunger: 48.0,
@@ -942,18 +942,18 @@ pub const ITEMS: &[ItemDef] = &[
     },
     ItemDef {
         id: "jpradio",
-        name_zh: "自衛隊野戰無線電",
-        name_en: "JSDF field radio",
+        name_zh: "沿岸救援隊野戰無線電",
+        name_en: "River Relief field radio",
         kind: ItemKind::Tool,
         weight: 2.4,
-        desc_zh: "高橋一尉交給你的。使用：請求空投、呼叫 F-2 轟炸或 AH-64DJ 掩護，每次用一顆電池",
-        desc_en: "From Captain Takahashi. Use: request an airdrop, an F-2 strike or AH-64DJ cover — one battery per call.",
+        desc_zh: "沿岸救援隊聯絡員交給你的。使用：請求空投、呼叫 F-2 轟炸或 AH-64DJ 掩護，每次用一顆電池",
+        desc_en: "From the River Relief liaison. Use: request an airdrop, an F-2 strike or AH-64DJ cover — one battery per call.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
         id: "rocradio_b",
-        name_zh: "損壞的國軍野戰無線電",
-        name_en: "Broken ROC field radio",
+        name_zh: "損壞的街區守望隊無線電",
+        name_en: "Broken Neighbourhood Watch radio",
         kind: ItemKind::Tool,
         weight: 3.0,
         desc_zh: "使用：用鋰電池＋圖傳模組零件修好（或 2 顆鋰電池）",
@@ -966,8 +966,8 @@ pub const ITEMS: &[ItemDef] = &[
         name_en: "Hand-drawn Wanhua neighborhood map",
         kind: ItemKind::Tool,
         weight: 0.05,
-        desc_zh: "使用：居民手繪的巷弄圖，揭露一個街區並標出佔領軍哨點",
-        desc_en: "Use: a resident's map of the alleys. Reveals one district and marks occupation checkpoints.",
+        desc_zh: "使用：居民手繪的巷弄圖，揭露一個街區並標出封鎖武裝哨點",
+        desc_en: "Use: a resident's map of the alleys. Reveals one district and marks Cordon Militia checkpoints.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1012,12 +1012,12 @@ pub const ITEMS: &[ItemDef] = &[
     },
     ItemDef {
         id: "rocradio",
-        name_zh: "國軍野戰無線電",
-        name_en: "ROC field radio",
+        name_zh: "街區守望隊野戰無線電",
+        name_en: "Neighbourhood Watch field radio",
         kind: ItemKind::Tool,
         weight: 3.0,
-        desc_zh: "使用：呼叫國軍裝甲支援（冷卻中無法使用）。通話聲會引來巡邏！",
-        desc_en: "Use: call ROC armored support (unavailable during cooldown). Radio chatter attracts patrols!",
+        desc_zh: "使用：呼叫街區守望隊裝甲支援（冷卻中無法使用）。通話聲會引來巡邏！",
+        desc_en: "Use: call Neighbourhood Watch armored support (unavailable during cooldown). Radio chatter attracts patrols!",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1156,8 +1156,8 @@ pub const ITEMS: &[ItemDef] = &[
         name_en: "Changle cigarettes (pack)",
         kind: ItemKind::Tool,
         weight: 0.05,
-        desc_zh: "戰時最通行的貨幣",
-        desc_en: "The most widely accepted wartime currency.",
+        desc_zh: "物資短缺時常用來交換用品",
+        desc_en: "Often traded for supplies during shortages.",
         ..ItemDef::DEFAULT
     },
     ItemDef {

@@ -311,9 +311,9 @@ pub static ROLES: [Role; 6] = [
         inv: &[("cracker", 1), ("water", 1), ("battery", 1)],
         look_m: look(0xdfe4e8, 0x2b2f3a, 0x1a1a1a, Some(0x4a5260)),
         look_f: look(0xf0ece4, 0x4a4038, 0x2a2220, Some(0x7a6a58)),
-        perks_zh: &["會說日語：一開始就知道自衛隊連絡官在哪", "多帶一顆電池"],
+        perks_zh: &["熟識沿岸救援隊：開局知道聯絡員的位置", "多帶一顆電池"],
         perks_en: &[
-            "Speaks Japanese: knows where the JSDF liaison is from the start",
+            "Knows River Relief: starts knowing the liaison's location",
             "Carries a spare battery",
         ],
     },
