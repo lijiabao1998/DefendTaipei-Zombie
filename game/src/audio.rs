@@ -147,6 +147,15 @@ pub enum SfxEvent {
     Whistle {
         dist: f32,
     },
+    /// An infected's groan (two voices so a crowd does not repeat itself).
+    Groan {
+        dist: f32,
+        alt: bool,
+    },
+    /// A screamer calling the crowd.
+    Scream {
+        dist: f32,
+    },
     ShellBoom {
         dist: f32,
         indoor: bool,
@@ -619,7 +628,8 @@ fn footsteps(
             events.write(SfxEvent::Footstep {
                 surface: surface_at(s.pos, amb.metro),
                 dist,
-                heavy: true,
+                // Militia boots are heavy; the infected shuffle, except the brutes.
+                heavy: !s.kind.is_infected() || s.kind == crate::combat::EnemyKind::Brute,
                 run: s.moved > 4.0,
             });
         }
@@ -953,6 +963,27 @@ fn resolve(
             E,
             attenuation(dist, 30.0, 200.0)? * 0.4,
         ),
+        SfxEvent::Groan { dist, alt } => {
+            let mut p = VoicePlan::new(
+                "groan",
+                if alt { "groan2.ogg" } else { "groan.ogg" },
+                E,
+                attenuation(dist, 3.0, 30.0)? * 0.42,
+            );
+            p.speed = 0.86 + rt.random() * 0.24;
+            p
+        }
+        SfxEvent::Scream { dist } => {
+            let mut p = VoicePlan::new(
+                "scream",
+                "scream.ogg",
+                E,
+                attenuation(dist, 8.0, 90.0)? * 0.6,
+            );
+            p.delay = (dist.max(0.0) / 343.0).min(0.3);
+            p.speed = 0.95 + rt.random() * 0.1;
+            p
+        }
         SfxEvent::Alert { kind } => {
             rt.siren_on = kind == AlertKind::Alert;
             rt.siren_t = 0.0;
@@ -1125,6 +1156,8 @@ fn requested_name(event: SfxEvent) -> &'static str {
         SfxEvent::Clink { .. } => "clink",
         SfxEvent::Rummage => "rummage",
         SfxEvent::Whistle { .. } => "shell_whistle",
+        SfxEvent::Groan { .. } => "groan",
+        SfxEvent::Scream { .. } => "scream",
         SfxEvent::ShellBoom { .. } => "shell_boom",
         SfxEvent::Alert { .. } => "alert",
         SfxEvent::Broadcast => "broadcast",

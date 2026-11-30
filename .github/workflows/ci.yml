@@ -253,9 +253,76 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  outbreak-visuals:
+    name: Outbreak GPU evidence
+    needs: desktop-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install renderer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers python3-pil
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-binary
+          path: target/debug
+      - name: Capture the infected, a bite, the director, night, a horde and turning
+        env:
+          DEFEND_TAIPEI_ZOMBIE_OUTBREAK_QA: "1"
+          DEFEND_TAIPEI_ZOMBIE_QA_OUT: ${{ github.workspace }}/outbreak-qa
+          DEFEND_TAIPEI_ZOMBIE_SAVE_DIR: ${{ github.workspace }}/outbreak-qa/save
+          DEFEND_TAIPEI_ZOMBIE_SETTINGS_DIR: ${{ github.workspace }}/outbreak-qa/settings
+          DEFEND_TAIPEI_ZOMBIE_PERF: "0"
+          BEVY_ASSET_ROOT: ${{ github.workspace }}/game
+        run: |
+          test ! -e "$DEFEND_TAIPEI_ZOMBIE_QA_OUT"
+          chmod +x target/debug/defend-taipei-zombie
+          export VK_ICD_FILENAMES="$(python3 -c 'from pathlib import Path; paths=sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")); print(paths[0] if paths else "")')"
+          test -n "$VK_ICD_FILENAMES"
+          timeout 2400s target/debug/defend-taipei-zombie --qa > outbreak-qa.log 2>&1
+      - name: Verify the outbreak report and screenshots
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          root = Path("outbreak-qa")
+          report = json.load(open(root / "outbreak-qa-report.json"))
+          assert report["success"] and report["error"] is None, report.get("error")
+          shots = {c["stage"]: c for c in report["captures"]}
+          assert list(shots) == ["infected-day", "bitten-hud", "director-street", "horde", "infected-night", "turned-ending"], list(shots)
+          for c in report["captures"]:
+              with Image.open(root / c["file"]) as image:
+                  assert image.size == tuple(c["size"]), c["file"]
+              assert c["sampled_colors"] >= 8, c["file"]
+          assert shots["infected-day"]["infected_alive"] >= 5
+          bitten = shots["bitten-hud"]
+          assert bitten["bites"] >= 1 and bitten["infection"] > 0, bitten
+          assert report["saved_infection"] and report["saved_infection"] > 0, report["saved_infection"]
+          assert any("感染" in t for t in bitten["visible_text"]), bitten["visible_text"]
+          street = shots["director-street"]
+          assert street["infected_alive"] * 10 >= street["director_target"] * 8 > 0, street
+          assert shots["horde"]["hordes"] >= 1 and shots["horde"]["infected_hunting"] >= 8, shots["horde"]
+          assert any("你屍變了" in t for t in shots["turned-ending"]["visible_text"]), shots["turned-ending"]["visible_text"]
+          assert {"Walker", "Runner", "Brute", "Screamer"} <= set(report["kinds_seen"]), report["kinds_seen"]
+          print("outbreak evidence verified")
+          PY
+      - name: Upload outbreak evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: outbreak-qa
+          path: |
+            outbreak-qa/
+            outbreak-qa.log
+          if-no-files-found: error
+          retention-days: 30
+
   desktop:
     name: Desktop (fmt, clippy, tests, native QA)
-    needs: [desktop-build, desktop-visuals, model-visuals, world-visuals]
+    needs: [desktop-build, desktop-visuals, model-visuals, world-visuals, outbreak-visuals]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -265,7 +332,8 @@ jobs:
           GPU_RESULT: ${{ needs.desktop-visuals.result }}
           MODEL_RESULT: ${{ needs.model-visuals.result }}
           WORLD_RESULT: ${{ needs.world-visuals.result }}
-        run: test "$BUILD_RESULT" = success && test "$GPU_RESULT" = success && test "$MODEL_RESULT" = success && test "$WORLD_RESULT" = success
+          OUTBREAK_RESULT: ${{ needs.outbreak-visuals.result }}
+        run: test "$BUILD_RESULT" = success && test "$GPU_RESULT" = success && test "$MODEL_RESULT" = success && test "$WORLD_RESULT" = success && test "$OUTBREAK_RESULT" = success
 
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

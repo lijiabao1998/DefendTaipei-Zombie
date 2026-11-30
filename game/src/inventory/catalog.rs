@@ -251,6 +251,19 @@ pub const ITEMS: &[ItemDef] = &[
         stop_bleed: true,
         ..ItemDef::DEFAULT
     },
+    // Native outbreak addition (not in the Web catalog): the only treatment
+    // that acts on the infection. See `crate::outbreak`.
+    ItemDef {
+        id: "antiviral",
+        name_zh: "廣效抗病毒劑",
+        name_en: "Broad-spectrum antiviral",
+        kind: ItemKind::Med,
+        weight: 0.05,
+        hp: 4.0,
+        desc_zh: "醫院流出的實驗藥劑。不能根治感染，但能壓下病程、爭取時間。",
+        desc_en: "Experimental hospital stock. It cannot cure the infection, but it pushes it back and buys time.",
+        ..ItemDef::DEFAULT
+    },
     ItemDef {
         id: "pill",
         name_zh: "止痛錠",

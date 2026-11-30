@@ -267,6 +267,30 @@
       "source": "tools/generate_audio.py"
     },
     {
+      "path": "audio/groan.ogg",
+      "duration": 1.5,
+      "bytes": 9613,
+      "sha256": "8de2be562d1bce592953ad6eca4fb9cbbd434e5e7f5ea815068052d13a7c6d83",
+      "sample_rate": 22050,
+      "channels": 1,
+      "decoded_peak": 0.6638435125350952,
+      "decoded_rms": 0.2941629886627197,
+      "license": "CC0-1.0",
+      "source": "tools/generate_audio.py"
+    },
+    {
+      "path": "audio/groan2.ogg",
+      "duration": 1.5,
+      "bytes": 9626,
+      "sha256": "382c9e915843b6306dcf507d2b947652b4f4aec02c748328b521e7d950d5086a",
+      "sample_rate": 22050,
+      "channels": 1,
+      "decoded_peak": 0.6929954290390015,
+      "decoded_rms": 0.29189515113830566,
+      "license": "CC0-1.0",
+      "source": "tools/generate_audio.py"
+    },
+    {
       "path": "audio/gun_at.ogg",
       "duration": 1.7,
       "bytes": 14818,
@@ -1133,6 +1157,18 @@
       "channels": 1,
       "decoded_peak": 0.4770863652229309,
       "decoded_rms": 0.08283258974552155,
+      "license": "CC0-1.0",
+      "source": "tools/generate_audio.py"
+    },
+    {
+      "path": "audio/scream.ogg",
+      "duration": 1.7,
+      "bytes": 10890,
+      "sha256": "d00abf30d7ae5758db03ff13e56df2bdc8d650a67cbe0fb2bbd504101dc5a285",
+      "sample_rate": 22050,
+      "channels": 1,
+      "decoded_peak": 0.8229327201843262,
+      "decoded_rms": 0.3386925458908081,
       "license": "CC0-1.0",
       "source": "tools/generate_audio.py"
     },

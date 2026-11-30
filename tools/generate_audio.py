@@ -238,6 +238,39 @@ def whistle() -> np.ndarray:
     return norm(fade_ends(sig, 20, int(SR * 0.05)), 0.45)
 
 
+def groan(variant: int = 0) -> np.ndarray:
+    """Wave 3 infected groan: a low, breathy, wavering voice with a guttural flutter."""
+    n = int(SR * 1.5)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(301 + variant)
+    base = 92.0 + 14.0 * variant
+    wobble = np.cumsum(rng.standard_normal(n)) / SR * 6.0
+    f = base * (1.0 + 0.12 * np.sin(2 * math.pi * 0.7 * t) - 0.18 * t / 1.5) + wobble
+    ph = 2 * math.pi * np.cumsum(f) / SR
+    voice = sum(np.sin(ph * k) / k ** 0.9 for k in range(1, 14))
+    flutter = 0.65 + 0.35 * np.sin(2 * math.pi * (24.0 + 4 * variant) * t)
+    breath = noise_burst(rng, n, 0.25, 9.0) * 0.35
+    sig = np.tanh(1.8 * (voice * flutter + breath))
+    sig = lowpass(sig, 0.18)
+    env = np.minimum(t / 0.25, 1.0) * np.clip((1.5 - t) / 0.55, 0.0, 1.0)
+    return norm(fade_ends(sig * env, 40, int(SR * 0.05)), 0.6)
+
+
+def scream() -> np.ndarray:
+    """Wave 3 screamer: a harsh rising shriek that breaks and trails off."""
+    n = int(SR * 1.7)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(311)
+    f = 430.0 + 520.0 * np.clip(t / 0.35, 0.0, 1.0) - 260.0 * np.clip((t - 0.9) / 0.8, 0.0, 1.0)
+    f = f * (1.0 + 0.035 * np.sin(2 * math.pi * 9.0 * t))
+    ph = 2 * math.pi * np.cumsum(f) / SR
+    voice = sum(np.sin(ph * k) / k for k in range(1, 9))
+    rasp = noise_burst(rng, n, 0.6, 9.0) * (0.4 + 0.4 * np.clip((t - 0.6) / 0.6, 0.0, 1.0))
+    sig = np.tanh(2.6 * (voice + rasp))
+    env = np.minimum(t / 0.06, 1.0) * np.clip((1.7 - t) / 0.7, 0.0, 1.0)
+    return norm(fade_ends(sig * env, 10, int(SR * 0.06)), 0.7)
+
+
 def boom() -> np.ndarray:
     n = int(SR * 1.8)
     rng = np.random.default_rng(17)
@@ -440,6 +473,9 @@ def main() -> None:
         ("siren.ogg", siren_loop(), "48k", "Siren rotor"),
         ("all_clear.ogg", all_clear(), "40k", "All clear"),
         ("whistle.ogg", whistle(), "32k", "Shell whistle"),
+        ("groan.ogg", groan(0), "32k", "Infected groan"),
+        ("groan2.ogg", groan(1), "32k", "Infected groan 2"),
+        ("scream.ogg", scream(), "32k", "Infected scream"),
         ("boom.ogg", boom(), "48k", "Shell blast"),
         ("amb_explosion.ogg", amb_explosion(), "40k", "Distant blast"),
         ("amb_dog.ogg", amb_dog(), "32k", "Dog"),

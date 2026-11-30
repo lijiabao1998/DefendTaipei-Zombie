@@ -28,6 +28,9 @@ pub mod map;
 #[cfg(not(target_os = "android"))]
 mod model_qa;
 pub mod npu;
+pub mod outbreak;
+#[cfg(not(target_os = "android"))]
+mod outbreak_qa;
 mod perf;
 pub mod performance;
 mod player;
@@ -167,13 +170,23 @@ pub fn run() {
             heli::HeliPlugin,
             npu::NpuPlugin,
             world_lore::WorldLorePlugin,
+            outbreak::OutbreakPlugin,
         ));
     #[cfg(not(target_os = "android"))]
     if qa_mode {
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
             std::time::Duration::from_millis(16),
         ));
-        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_WORLD_QA").is_some_and(|value| value == "1") {
+        // The inherited capture suites predate the infected; keep their scenes
+        // comparable. The outbreak QA turns the director back on itself.
+        app.world_mut()
+            .resource_mut::<outbreak::OutbreakDirector>()
+            .enabled = false;
+        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_OUTBREAK_QA").is_some_and(|value| value == "1") {
+            app.add_plugins(outbreak_qa::OutbreakQaPlugin);
+        } else if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_WORLD_QA")
+            .is_some_and(|value| value == "1")
+        {
             app.add_plugins(world_qa::WorldQaPlugin);
         } else {
             app.add_plugins(qa::QaPlugin);

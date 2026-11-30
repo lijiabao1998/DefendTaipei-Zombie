@@ -272,6 +272,8 @@ pub const TRADE_ITEMS: &[&str] = &[
     "canfruit",
     "driedtofu",
     "boiled",
+    // Native outbreak addition: scarce and expensive.
+    "antiviral",
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -699,13 +701,21 @@ impl Shelter {
         let base = match key {
             "powerbank" | "pill" | "rawrice" => 4.0,
             "medkit" => 8.0,
+            "antiviral" => 14.0,
             "cstove" => 6.0,
             "can" | "rice" | "bandage" | "gas" | "butane" | "peanutcan" => 3.0,
             "mask" | "battery" | "noodle" | "mianxian" | "roufong" | "seeds" | "canfruit" => 2.0,
             _ => 1.0,
         };
         let scarce = [
-            "rice", "can", "noodle", "pill", "bandage", "medkit", "water",
+            "rice",
+            "can",
+            "noodle",
+            "pill",
+            "bandage",
+            "medkit",
+            "water",
+            "antiviral",
         ]
         .into_iter()
         .any(|part| key.contains(part));

@@ -114,6 +114,9 @@ struct SaveFile {
     /// v22.5 cleared sniper posts.
     #[serde(default)]
     snipers: crate::sniper::SniperState,
+    /// Wave 3: the survivor's infection and outbreak record (absent before Wave 3).
+    #[serde(default)]
+    outbreak: crate::outbreak::OutbreakState,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -251,6 +254,9 @@ impl SaveFile {
         }
         if !self.rescue.is_valid() {
             return Err(SaveError::Invalid("Invalid rescue state"));
+        }
+        if !self.outbreak.is_valid() {
+            return Err(SaveError::Invalid("Invalid infection state"));
         }
         if !self.snipers.is_valid() {
             return Err(SaveError::Invalid("Invalid sniper state"));
@@ -649,6 +655,10 @@ fn snapshot(world: &mut World) -> Result<SaveFile, SaveError> {
             .get_resource::<crate::sniper::SniperState>()
             .cloned()
             .unwrap_or_default(),
+        outbreak: world
+            .get_resource::<crate::outbreak::OutbreakState>()
+            .cloned()
+            .unwrap_or_default(),
     };
     save.validate()?;
     Ok(save)
@@ -745,6 +755,7 @@ fn restore(world: &mut World, mut save: SaveFile) -> Result<(), SaveError> {
     world.insert_resource(save.japan);
     world.insert_resource(save.rescue);
     world.insert_resource(save.snipers);
+    world.insert_resource(save.outbreak);
     if let Some(mut input) = world.get_resource_mut::<MoveInput>() {
         *input = MoveInput::default();
     }
@@ -880,6 +891,7 @@ mod tests {
             japan: crate::japan::JapanState::default(),
             rescue: crate::rescue::RescueState::default(),
             snipers: crate::sniper::SniperState::default(),
+            outbreak: crate::outbreak::OutbreakState::default(),
         }
     }
 

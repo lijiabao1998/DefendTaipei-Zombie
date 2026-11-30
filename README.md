@@ -2,13 +2,19 @@
 
 An **Android-first Rust + Bevy** survival game with a shared desktop development and verification build.
 
+## Wave 3: the infected
+
+The streets of Wanhua now hold **a living population of infected**. Walkers shamble in crowds, runners sprint once they have a target, brutes shrug off gunfire and screamers call every infected within 75 m. They wander, follow sound, chase, claw and bite. Gunfire carries much farther for them than for the militia, sprinting is heard through walls and sustained shooting pulls a horde onto the shooter; sneaking, melee and closed doors keep you alive. The crowd grows every day, swells at night and thins in reclaimed districts.
+
+A bite can pass the infection. It grows by the in-game hour through latent, fever, worsening and terminal stages; at 100 % the survivor turns. The broad-spectrum antiviral (pharmacies, medical shelves, militia kits, River Relief airdrops and barter markets) pushes it back and holds it for ten hours, but nothing cures it. The Defend Taipei flow is unchanged: survive eight days, scavenge, keep your shelter, break the Cordon Militia's hold on fifteen districts, and reach the helicopter on days 7–8. See [the Wave 3 design](docs/OUTBREAK-WAVE3.md).
+
 ## Wave 2: the Wanhua outbreak
 
 The playable campaign now follows a **fictional infection disaster of unknown cause and calendar date**. Residents share supplies through Wanhua Mutual Aid, Neighbourhood Watch holds local routes, and River Relief provides radio contact, air support and helicopter evacuation. The opposing Cordon Militia are human breakaway cordon units controlling stores and junctions.
 
 The opening, broadcasts, journal, conversations, equipment descriptions and endings use this setting in Traditional Chinese and English. Physical street notices retain Chinese text and now describe the fictional Cordon Militia's controls. Connecting all fifteen districts restores a relief corridor; it does not end the infection disaster. The inherited city layout, roles, items, vehicles, combat and survival timing remain in place.
 
-**Wave 2 reconstructs the world. Infected actors, infection mechanics and hordes belong to Wave 3 and are not implemented in this build.** Home and About state this scope. The existing helicopter extraction is playable; the reserved boat ending is not an available route. See [the world contract](docs/WORLD-WAVE2.md).
+Wave 2 reconstructed the world; Wave 3 (above) adds the infected, infection and hordes. Home and About state the current scope. The existing helicopter extraction is playable; the reserved boat ending is not an available route. See [the world contract](docs/WORLD-WAVE2.md).
 
 ### First-wave foundation
 

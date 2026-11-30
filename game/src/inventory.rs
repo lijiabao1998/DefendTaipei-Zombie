@@ -540,7 +540,8 @@ mod tests {
 
     #[test]
     fn original_catalog_and_role_packs_are_complete() {
-        assert_eq!(ITEMS.len(), 126);
+        // 126 Web items plus the native outbreak antiviral.
+        assert_eq!(ITEMS.len(), 127);
         assert_eq!(LOOT.len(), 18);
         for d in ITEMS {
             assert_eq!(ITEMS.iter().filter(|other| other.id == d.id).count(), 1);

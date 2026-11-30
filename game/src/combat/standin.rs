@@ -200,10 +200,14 @@ pub fn attach_standin(
     mut commands: Commands,
     settings: Res<StandinSettings>,
     assets: Option<Res<StandinAssets>>,
-    added: Query<Entity, Added<Enemy>>,
+    added: Query<(Entity, &Enemy), Added<Enemy>>,
 ) {
     let Some(a) = assets else { return };
-    for e in &added {
+    // The infected have no vision cone or stand-in: the human rig draws them.
+    for (e, _) in added
+        .iter()
+        .filter(|(_, enemy)| !enemy.0.kind.is_infected())
+    {
         let cone = commands
             .spawn((
                 Mesh3d(a.cone.clone()),

@@ -57,8 +57,8 @@ ALL_CLEAR = {
     "en": "Wanhua Mutual Aid: militia checkpoints in all fifteen districts are cleared and the relief corridor is connected again. This all-clear applies to the route, not the infection disaster. Those still in the city need your help.",
 }
 BUILD_SCOPE = {
-    "zh-TW": "第二波・災變世界觀測試。現有敵人是人類武裝；感染者行為與感染機制尚未加入。",
-    "en": "Wave 2 world test. Current enemies are armed humans; infected behaviour and infection mechanics are not implemented yet.",
+    "zh-TW": "第三波・感染者測試。感染者循聲遊蕩、被咬會感染；封鎖武裝仍控制各街區。",
+    "en": "Wave 3 infected test. The infected hunt by sound and bites infect; the Cordon Militia still hold the districts.",
 }
 PREMISE = {
     "zh-TW": "原因未明的感染事件封鎖了萬華。照顧同伴、尋找物資，與街坊接通互助路線。",
@@ -200,10 +200,10 @@ def check_text(capture, kind, language):
         if not zh:
             require(all(text in ("繁中", "繁體中文") or not re.search(r"[\u3400-\u9fff]", text)
                         for text in texts), f"{stage}: English title retained a Chinese notice")
-        critical_text(capture, "第二波" if zh else "Wave 2 world",
-                      "人類" if zh else "foes are human",
-                      "感染者行為" if zh else "Infected behaviour",
-                      "感染機制尚未加入" if zh else "infection mechanics are not included")
+        critical_text(capture, "第三波" if zh else "Wave 3 infected",
+                      "循聲遊蕩" if zh else "hunt by sound",
+                      "被咬會感染" if zh else "bites",
+                      "封鎖武裝" if zh else "Militia still hold")
         critical_text(capture, "第一波存檔已保留" if zh else "Wave 1 save retained")
     elif kind == "about":
         critical_text(capture, BUILD_SCOPE[language])
@@ -212,7 +212,7 @@ def check_text(capture, kind, language):
     elif kind == "briefing":
         critical_text(capture, "感染原因未明" if zh else "Outbreak cause unknown",
                       "15 個互助區" if zh else "reconnect 15 zones",
-                      "人類武裝封路" if zh else "Human foes")
+                      "感染者遊蕩" if zh else "Infected roam")
     elif kind in ("prologue", "prologue-wide", "prologue-small"):
         emergency = critical_text(capture, "緊急廣播" if zh else "Emergency broadcast",
                                   "原因與起始日期仍未確認" if zh else "cause and starting date remain unknown",

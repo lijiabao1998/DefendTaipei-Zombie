@@ -96,6 +96,11 @@ pub struct ScavengeState {
     pub weather: WeatherState,
 }
 
+/// A carried supply was used up (after its ordinary effects were applied).
+/// The outbreak reads this for treatments that act on the infection.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct ItemConsumed(pub String);
+
 #[derive(Resource, Default)]
 pub struct WorldNotice {
     pub text: String,
@@ -633,6 +638,17 @@ fn keyboard_actions(
 fn danger_near(pos: Vec2, enemies: &Query<&Enemy>, night: bool) -> bool {
     enemies.iter().any(|enemy| {
         let s = &enemy.0;
+        if s.kind.is_infected() {
+            // A shambling crowd is always somewhere; only one that hunts you,
+            // or stands within a few steps, stops sleep and fast time.
+            return s.alive()
+                && s.pos.distance(pos)
+                    < match s.state {
+                        SolState::Combat => 45.0,
+                        SolState::Investigate => 14.0,
+                        _ => 7.0,
+                    };
+        }
         s.alive()
             && s.active(night)
             && (s.state == SolState::Combat
@@ -1063,7 +1079,13 @@ fn update_interaction_hint(
 
 fn roll_loot(id: &str, kind: &str, minute: f32) -> Stash {
     let mut seed = id_hash(id).wrapping_add(20_261_024);
-    roll_loot_with(kind, minute, &mut seed)
+    let mut stock = roll_loot_with(kind, minute, &mut seed);
+    // The outbreak's antiviral is an independent roll, so the Web table
+    // streams (and their verified fixtures) stay exactly as they were.
+    if crate::outbreak::antiviral_in_container(id, kind) {
+        stock.add("antiviral", 1);
+    }
+    stock
 }
 
 /// `main.ts` rollLoot + spoilRolled, using the native container's stable stream.
@@ -1346,6 +1368,7 @@ fn apply_actions(
         MessageWriter<crate::dialogue::TalkTo>,
         Option<Res<crate::upstairs::Upstairs>>,
         MessageWriter<crate::war::ThrowGrenade>,
+        Option<ResMut<Messages<ItemConsumed>>>,
     ),
 ) {
     let (
@@ -1356,6 +1379,7 @@ fn apply_actions(
         mut talk_to,
         upstairs,
         mut grenades,
+        mut consumed,
     ) = nearby;
     let (mut campaign, mut progress, mut inventory, mut shelter, mut needs, mut game, mut session) =
         states;
@@ -1678,6 +1702,11 @@ fn apply_actions(
                 };
                 match inventory.use_item(id, &mut vitals, medic, risk) {
                     Ok(result) => {
+                        if matches!(result, UseResult::Consumed { .. })
+                            && let Some(consumed) = consumed.as_deref_mut()
+                        {
+                            consumed.write(ItemConsumed(id.clone()));
+                        }
                         sound.write(use_sound(id, &result));
                         game.hp = vitals.hp;
                         game.bleed = vitals.bleeding;
@@ -1723,8 +1752,8 @@ fn apply_actions(
                 } else if danger_near(pos, &enemies, night) {
                     notice.text = tr(
                         *lang,
-                        "附近有封鎖武裝，現在睡太危險。",
-                        "Cordon Militia nearby. Too dangerous to sleep.",
+                        "附近有封鎖武裝或感染者，現在睡太危險。",
+                        "Militia or infected nearby. Too dangerous to sleep.",
                     )
                     .into();
                 } else if needs.fatigue < 20.0 {
@@ -1960,13 +1989,17 @@ pub(crate) fn remember_deaths(
     mut progress: ResMut<ScavengeState>,
 ) {
     for death in died.read() {
-        if progress.dead.contains(&death.id) {
+        // The infected are a streamed population, not saved militia roster entries.
+        if death.kind.is_infected() || progress.dead.contains(&death.id) {
             continue;
         }
         progress.dead.push(death.id);
         let id = format!("body:{}", death.id);
         let mut seed = id_hash(&id).wrapping_add(20_261_024);
-        let items = crate::inventory::soldier_drop(death.id, &mut || next(&mut seed));
+        let mut items = crate::inventory::soldier_drop(death.id, &mut || next(&mut seed));
+        if crate::outbreak::antiviral_on_militia(death.id) {
+            items.add("antiviral", 1);
+        }
         progress.loot.push((id.clone(), items));
         progress.drops.push((id.clone(), death.pos.xz().to_array()));
         progress.night_seen.push(id);
@@ -2187,6 +2220,7 @@ mod tests {
             .add_message::<combat::ResetCombat>()
             .add_message::<PlayerDied>()
             .add_message::<EnemyDied>()
+            .add_message::<ItemConsumed>()
             .add_message::<LoadCompleted>()
             .add_message::<OpenPanel>()
             .add_message::<crate::ui::TogglePause>()
