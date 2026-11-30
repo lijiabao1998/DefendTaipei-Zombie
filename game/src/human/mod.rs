@@ -32,6 +32,8 @@ pub enum Driver {
     Civilian,
     /// Driven by its owner writing [`RigAnim`] (ROC remnants, the JSDF liaison, families).
     Ally,
+    /// One of the outbreak's infected (driven from its `Enemy` AI state).
+    Infected,
 }
 
 /// Put this on an entity (with a Transform) to give it a 白面人 body.
@@ -120,6 +122,88 @@ struct RigAssets {
     flash_mesh: Handle<Mesh>,
     flash_mat: Handle<StandardMaterial>,
     cache: HashMap<String, Arc<BuiltRig>>,
+    infected: InfectedLook,
+}
+
+/// Shared materials and decals that make a resident read as infected.
+struct InfectedLook {
+    skin: [Handle<StandardMaterial>; 2],
+    cloth: [Handle<StandardMaterial>; Fabric::ALL.len()],
+    blood: Handle<StandardMaterial>,
+    eyes: Handle<StandardMaterial>,
+    /// Smears on the torso front (Spine), mouth/chin (Head) and forearm.
+    torso_blood: Handle<Mesh>,
+    mouth_blood: Handle<Mesh>,
+    arm_blood: Handle<Mesh>,
+    eye_mesh: Handle<Mesh>,
+}
+
+fn infected_look(mats: &mut Assets<StandardMaterial>, meshes: &mut Assets<Mesh>) -> InfectedLook {
+    let skin = |tint: Color| StandardMaterial {
+        base_color: tint,
+        perceptual_roughness: 0.78,
+        reflectance: 0.3,
+        ..default()
+    };
+    let mut blob = |pieces: &[([f32; 3], [f32; 3])]| {
+        let mut m = MeshBuf::default();
+        for (at, scale) in pieces {
+            m.add_white(
+                &crate::geom::sphere(1.0, 10, 6),
+                Mat4::from_translation(Vec3::from_array(*at))
+                    * Mat4::from_scale(Vec3::from_array(*scale)),
+            );
+        }
+        meshes.add(m.into_mesh())
+    };
+    let torso_blood = blob(&[
+        ([0.05, 0.25, 0.085], [0.06, 0.08, 0.02]),
+        ([-0.03, 0.16, 0.088], [0.04, 0.05, 0.018]),
+        ([0.07, 0.12, 0.085], [0.025, 0.06, 0.016]),
+    ]);
+    let mouth_blood = blob(&[
+        ([0.0, 0.035, 0.07], [0.04, 0.025, 0.018]),
+        ([0.015, 0.0, 0.06], [0.018, 0.04, 0.016]),
+    ]);
+    let arm_blood = blob(&[([0.0, -0.12, 0.035], [0.03, 0.06, 0.02])]);
+    let mut eyes = MeshBuf::default();
+    for x in [-0.03, 0.03] {
+        eyes.add_white(
+            &crate::geom::sphere(0.012, 8, 6),
+            Mat4::from_translation(Vec3::new(x, 0.118, 0.086)),
+        );
+    }
+    let eye_mesh = meshes.add(eyes.into_mesh());
+    InfectedLook {
+        skin: [
+            // ashen grey-green, and a bruised violet-grey
+            mats.add(skin(Color::srgb(0.6, 0.68, 0.56))),
+            mats.add(skin(Color::srgb(0.64, 0.58, 0.64))),
+        ],
+        cloth: Fabric::ALL.map(|fabric| {
+            mats.add(StandardMaterial {
+                // soot, rain and blood: every garment darkened towards brown
+                base_color: Color::srgb(0.56, 0.5, 0.44),
+                perceptual_roughness: (fabric.roughness() + 0.08).min(1.0),
+                ..default()
+            })
+        }),
+        blood: mats.add(StandardMaterial {
+            base_color: Color::srgb(0.3, 0.02, 0.02),
+            perceptual_roughness: 0.35,
+            reflectance: 0.6,
+            ..default()
+        }),
+        eyes: mats.add(StandardMaterial {
+            base_color: Color::srgb(0.9, 0.85, 0.55),
+            emissive: LinearRgba::rgb(3.2, 1.6, 0.25),
+            ..default()
+        }),
+        torso_blood,
+        mouth_blood,
+        arm_blood,
+        eye_mesh,
+    }
 }
 
 pub struct HumanPlugin;
@@ -135,7 +219,12 @@ impl Plugin for HumanPlugin {
                     tag_soldiers,
                     player_look,
                     build_rigs,
-                    (drive_player, drive_soldiers, drive_civilians),
+                    (
+                        drive_player,
+                        drive_soldiers,
+                        drive_civilians,
+                        drive_infected,
+                    ),
                     animate_rigs,
                 )
                     .chain()
@@ -250,6 +339,7 @@ fn setup(
         gun: mats.add(gun_material()),
         melee: mats.add(melee_material()),
         cache: HashMap::new(),
+        infected: infected_look(&mut mats, &mut meshes),
     });
 }
 
@@ -263,13 +353,65 @@ fn gun_fam(id: &str) -> Option<GunFam> {
         .map(|_| crate::combat::gun_fam(id))
 }
 
-/// Every new soldier gets a soldier rig (SOLDIER_OPTS) with its gun.
-fn tag_soldiers(mut commands: Commands, added: Query<(Entity, &Enemy), Added<Enemy>>) {
-    for (e, en) in &added {
-        commands.entity(e).insert(Humanoid {
-            opts: RigOpts::soldier(soldier_gun(en.0.weapon)),
-            driver: Driver::Soldier,
-        });
+/// Every new soldier gets a soldier rig (SOLDIER_OPTS) with its gun; every
+/// infected gets the clothes of the resident it used to be.
+fn tag_soldiers(
+    mut commands: Commands,
+    added: Query<
+        (Entity, &Enemy, Has<crate::outbreak::Infected>),
+        (Added<Enemy>, Without<Humanoid>),
+    >,
+) {
+    for (e, en, infected) in &added {
+        commands
+            .entity(e)
+            .insert(if infected || en.0.kind.is_infected() {
+                Humanoid {
+                    opts: infected_opts(en.0.id),
+                    driver: Driver::Infected,
+                }
+            } else {
+                Humanoid {
+                    opts: RigOpts::soldier(soldier_gun(en.0.weapon)),
+                    driver: Driver::Soldier,
+                }
+            });
+    }
+}
+
+/// The resident an infected used to be: everyday Wanhua clothes, or now and
+/// then a nurse, office worker, student, courier or technician in uniform.
+pub(crate) fn infected_opts(id: u32) -> RigOpts {
+    let mut seed = id.wrapping_mul(2_654_435_761).wrapping_add(0x9e37);
+    let female = lcg(&mut seed) < 0.48;
+    let pick = |s: &mut u32, v: &[u32]| v[(lcg(s) * v.len() as f32) as usize % v.len()];
+    if lcg(&mut seed) < 0.3 {
+        let roles = &crate::roles::ROLES;
+        let civilian: Vec<_> = roles.iter().filter(|r| r.id != "jp").collect();
+        let role = civilian[(lcg(&mut seed) * civilian.len() as f32) as usize % civilian.len()];
+        let look = if female { role.look_f } else { role.look_m };
+        return RigOpts {
+            female,
+            top: look.top,
+            bottom: look.bottom,
+            shoes: look.shoes,
+            soldier: false,
+            jacket: look.jacket,
+            pack: None,
+            outfit: role.id,
+            gun: "",
+        };
+    }
+    RigOpts {
+        female,
+        top: pick(&mut seed, &CIV_TOPS),
+        bottom: pick(&mut seed, &CIV_BOTTOMS),
+        shoes: pick(&mut seed, &CIV_SHOES),
+        soldier: false,
+        jacket: (lcg(&mut seed) < 0.25).then(|| pick(&mut seed, &CIV_BOTTOMS)),
+        pack: (lcg(&mut seed) < 0.18).then_some(0x2f3a2a),
+        outfit: "",
+        gun: "",
     }
 }
 
@@ -373,12 +515,16 @@ fn build_rigs(
             commands.entity(parent).add_child(je);
             joints[i] = je;
         }
+        let infected = h.driver == Driver::Infected;
+        let variant = (e.index_u32() % 2) as usize;
         for (j, mesh, mat) in &built.meshes {
-            let m = match mat {
-                0 => assets.skin.clone(),
-                2 => assets.gun.clone(),
-                3 => assets.melee.clone(),
-                _ => assets.cloth[(*mat - 4) as usize].clone(),
+            let m = match (mat, infected) {
+                (0, true) => assets.infected.skin[variant].clone(),
+                (0, false) => assets.skin.clone(),
+                (2, _) => assets.gun.clone(),
+                (3, _) => assets.melee.clone(),
+                (_, true) => assets.infected.cloth[(*mat - 4) as usize].clone(),
+                (_, false) => assets.cloth[(*mat - 4) as usize].clone(),
             };
             let me = commands
                 .spawn((
@@ -391,6 +537,29 @@ fn build_rigs(
                 commands.entity(me).insert(NotShadowCaster);
             }
             commands.entity(joints[*j as usize]).add_child(me);
+        }
+        if infected {
+            let look = &assets.infected;
+            for (j, mesh, mat) in [
+                (J::Spine, &look.torso_blood, &look.blood),
+                (J::Head, &look.mouth_blood, &look.blood),
+                (
+                    if variant == 0 { J::LaR } else { J::LaL },
+                    &look.arm_blood,
+                    &look.blood,
+                ),
+                (J::Head, &look.eye_mesh, &look.eyes),
+            ] {
+                let decal = commands
+                    .spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(mat.clone()),
+                        Transform::default(),
+                        NotShadowCaster,
+                    ))
+                    .id();
+                commands.entity(joints[j as usize]).add_child(decal);
+            }
         }
         let gun = gun_fam(h.opts.gun);
         let flash = (gun.is_some() && built.meshes.iter().any(|m| m.0 == J::GunInner)).then(|| {
@@ -488,7 +657,7 @@ fn drive_player(
 fn drive_soldiers(
     time: Res<Time>,
     mut shots: MessageReader<Gunshot>,
-    mut q: Query<(&Enemy, &Transform, &mut RigAnim)>,
+    mut q: Query<(&Enemy, &Transform, &mut RigAnim), Without<crate::outbreak::Infected>>,
 ) {
     let dt = time.delta_secs();
     let fire: Vec<Vec2> = shots
@@ -525,21 +694,124 @@ fn drive_soldiers(
     }
 }
 
+fn drive_infected(
+    time: Res<Time>,
+    mut q: Query<(&Enemy, &Transform, &mut RigAnim), With<crate::outbreak::Infected>>,
+) {
+    let dt = time.delta_secs();
+    for (e, t, mut r) in &mut q {
+        let s = &e.0;
+        let _ = measure(&mut r, t.translation.xz(), dt);
+        r.speed = s.moved;
+        r.yaw = FRAC_PI_2 - s.dir;
+        if s.hurt_t > r.hurt_was + 0.01 {
+            r.anim.hurt();
+        }
+        r.hurt_was = s.hurt_t;
+        r.state = if s.state == SolState::Dead {
+            AnimState::Death
+        } else if s.moved > 3.4 {
+            AnimState::Run
+        } else if s.moved > 0.2 {
+            AnimState::Walk
+        } else {
+            AnimState::Idle
+        };
+    }
+}
+
+/// The infected pose, layered over the ordinary gait: a forward hunch, a
+/// lolling head, reaching or dangling arms, a lunge on the attack and the
+/// screamer's thrown-back head.
+fn infected_pose(o: &mut anim::Joints, s: &crate::combat::soldier::Soldier, phase: f32) {
+    use crate::combat::EnemyKind;
+    let seed = (s.id % 97) as f32;
+    let reach = !s.id.is_multiple_of(3);
+    let sway = (phase * 0.5 + seed).sin();
+    let lean = match s.kind {
+        EnemyKind::Runner => 0.42,
+        EnemyKind::Brute => 0.32,
+        _ => 0.24,
+    };
+    o.spine.x += lean;
+    o.chest.x += 0.1;
+    o.head.x -= 0.12;
+    o.head.z += 0.22 * (seed * 1.7).sin() + 0.05 * sway;
+    o.body_rot.z += 0.06 * sway;
+    match s.kind {
+        EnemyKind::Runner => {
+            o.ua_l.x *= 1.3;
+            o.ua_r.x *= 1.3;
+            o.ua_l.z += 0.25;
+            o.ua_r.z -= 0.25;
+        }
+        EnemyKind::Brute => {
+            o.ua_l.z += 0.38;
+            o.ua_r.z -= 0.38;
+            o.la_l.x -= 0.4;
+            o.la_r.x -= 0.4;
+            o.head.x += 0.3;
+        }
+        _ if reach => {
+            o.ua_l.x = o.ua_l.x * 0.25 - 1.2 - 0.08 * sway;
+            o.ua_r.x = o.ua_r.x * 0.25 - 1.05 + 0.08 * sway;
+            o.la_l.x -= 0.3;
+            o.la_r.x -= 0.45;
+        }
+        _ => {
+            // arms hanging loose, swinging a little behind the stride
+            o.ua_l.x = o.ua_l.x * 0.5 + 0.12;
+            o.ua_r.x = o.ua_r.x * 0.5 + 0.08;
+            o.ua_l.z += 0.08;
+            o.ua_r.z -= 0.1;
+        }
+    }
+    if s.m_hit.is_some() {
+        // the lunge: both arms thrown at the victim
+        o.ua_l.x = -1.55;
+        o.ua_r.x = -1.45;
+        o.la_l.x = -0.15;
+        o.la_r.x = -0.2;
+        o.chest.x += 0.25;
+    }
+    if s.kind == EnemyKind::Screamer && s.aiming {
+        o.head.x -= 0.75;
+        o.chest.x -= 0.35;
+        o.spine.x -= lean;
+        o.ua_l.x = -0.6;
+        o.ua_r.x = -0.6;
+        o.ua_l.z += 1.0;
+        o.ua_r.z -= 1.0;
+    }
+}
+
 /// Write the rig's joint transforms from its animation.
 fn animate_rigs(
     time: Res<Time>,
     player_gun: Option<Res<crate::combat::PlayerGun>>,
-    mut q: Query<(&mut RigAnim, &RigParts, Option<&Player>)>,
+    mut q: Query<(
+        &mut RigAnim,
+        &RigParts,
+        Option<&Player>,
+        Option<&Enemy>,
+        Has<crate::outbreak::Infected>,
+    )>,
     mut tf: Query<&mut Transform, (Without<RigAnim>, Without<Player>)>,
     mut vis: Query<&mut Visibility, Without<RigAnim>>,
     vehicles: Option<Res<crate::vehicles::VehicleFleet>>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let e = |v: Vec3| Quat::from_euler(EulerRot::XYZ, v.x, v.y, v.z);
-    for (mut r, p, player) in &mut q {
+    for (mut r, p, player, enemy, infected) in &mut q {
         let (state, yaw, speed) = (r.state, r.yaw, r.speed);
         r.anim.animate(state, yaw, speed, dt);
         let mut o = r.anim.out;
+        if infected
+            && let Some(enemy) = enemy
+            && enemy.0.alive()
+        {
+            infected_pose(&mut o, &enemy.0, r.anim.phase);
+        }
         let mounted = player.and_then(|_| vehicles.as_deref().and_then(|fleet| fleet.current()));
         if player.is_some() {
             let target = if mounted.is_some() { 1.0 } else { 0.0 };
@@ -727,10 +999,47 @@ fn drive_civilians(
     time: Res<Time>,
     obstacles: Res<crate::map::Obstacles>,
     mut q: Query<(&mut Civilian, &mut Transform, Option<&mut RigAnim>)>,
+    infected: Query<&Enemy, With<crate::outbreak::Infected>>,
 ) {
     let dt = time.delta_secs().min(0.1);
+    let threats: Vec<Vec2> = infected
+        .iter()
+        .filter(|e| e.0.alive())
+        .map(|e| e.0.pos)
+        .collect();
     for (mut c, mut t, r) in &mut q {
         let p = t.translation.xz();
+        // Residents run from the infected they can see coming.
+        if let Some(threat) = threats
+            .iter()
+            .copied()
+            .filter(|q| q.distance(p) < 12.0)
+            .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+            && obstacles.los(p, threat)
+        {
+            let away = (p - threat).normalize_or(Vec2::X);
+            let np = obstacles.move_circle(p, p + away * 3.6 * dt, 0.35);
+            let slid = np.distance(p) < 3.6 * dt * 0.3;
+            let np = if slid {
+                let side = Vec2::new(-away.y, away.x);
+                obstacles.move_circle(p, p + side * 3.6 * dt, 0.35)
+            } else {
+                np
+            };
+            t.translation.x = np.x;
+            t.translation.z = np.y;
+            c.target = np;
+            c.wait = 1.5;
+            if let Some(mut r) = r {
+                let d = np - p;
+                r.speed = 3.6;
+                if d.length_squared() > 1e-6 {
+                    r.yaw = d.x.atan2(d.y);
+                }
+                r.state = AnimState::Run;
+            }
+            continue;
+        }
         if c.wait > 0.0 {
             c.wait -= dt;
             if let Some(mut r) = r {

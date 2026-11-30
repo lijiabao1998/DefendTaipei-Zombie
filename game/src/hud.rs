@@ -281,6 +281,28 @@ fn condition_text(
     labels.join(" · ")
 }
 
+/// Infection leads the condition line once the survivor has been bitten.
+fn with_infection(
+    outbreak: Option<&crate::outbreak::OutbreakState>,
+    conditions: String,
+    lang: Language,
+) -> String {
+    let Some(state) = outbreak.filter(|s| s.infection > 0.0) else {
+        return conditions;
+    };
+    let label = format!(
+        "{} {:.0}%·{}",
+        tr(lang, "感染", "Infected"),
+        state.infection.ceil(),
+        state.stage().label(lang)
+    );
+    if conditions.is_empty() {
+        label
+    } else {
+        format!("{label} · {conditions}")
+    }
+}
+
 #[derive(Default)]
 struct NoticeToast {
     last: String,
@@ -304,6 +326,7 @@ struct HudWorld<'w> {
     lang: Res<'w, Language>,
     controls: Option<Res<'w, crate::input::ControlPreferences>>,
     fleet: Option<Res<'w, crate::vehicles::VehicleFleet>>,
+    outbreak: Option<Res<'w, crate::outbreak::OutbreakState>>,
 }
 
 fn update_hud(
@@ -385,13 +408,18 @@ fn update_hud(
         lang,
         controls,
         fleet,
+        outbreak,
     } = world;
-    let conditions = condition_text(
-        &game,
-        &needs,
-        &campaign,
-        stance.as_deref(),
-        scavenge.as_ref().map_or(0.0, |s| s.weather.wet),
+    let conditions = with_infection(
+        outbreak.as_deref(),
+        condition_text(
+            &game,
+            &needs,
+            &campaign,
+            stance.as_deref(),
+            scavenge.as_ref().map_or(0.0, |s| s.weather.wet),
+            *lang,
+        ),
         *lang,
     );
     let button_percent = controls.as_ref().map_or(100, |prefs| prefs.button_percent);

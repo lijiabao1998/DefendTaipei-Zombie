@@ -72,8 +72,14 @@ impl Soldier {
             id,
             kind,
             // v23.5 a mix of QBZ-191 and bullpup QBZ-95-1 silhouettes
-            weapon: if id % 4 == 1 { "qbz95" } else { "rifle" },
-            hp: SOLDIER_HP,
+            weapon: if kind.is_infected() {
+                ""
+            } else if id % 4 == 1 {
+                "qbz95"
+            } else {
+                "rifle"
+            },
+            hp: crate::outbreak::ai::max_hp(kind).unwrap_or(SOLDIER_HP),
             pos,
             state: SolState::Patrol,
             wi: 1,
@@ -449,6 +455,18 @@ pub fn damage(s: &mut Soldier, dmg: f32, from: Vec2) -> bool {
         return true;
     }
     s.hurt_t = 0.35;
+    if let Some(stagger) = crate::outbreak::ai::stagger(s.kind) {
+        // Infected flinch by build; a brute walks through most hits.
+        s.stun = s.stun.max(stagger);
+        if stagger >= 0.3 {
+            s.m_hit = None;
+        }
+        s.state = SolState::Combat;
+        s.alert = 1.0;
+        s.last_seen = Some(from);
+        s.timer = s.timer.max(crate::outbreak::ai::CHASE_MEMORY);
+        return false;
+    }
     s.m_hit = None; // a hit interrupts a rifle-butt wind-up
     s.stun = s.stun.max(0.4);
     s.state = SolState::Combat;
@@ -468,6 +486,7 @@ pub fn radio<'a>(
     let mut n = 0;
     for o in soldiers {
         if o.id == from_id
+            || o.kind.is_infected()
             || !o.alive()
             || o.state == SolState::Combat
             || !o.active(night)
@@ -496,6 +515,11 @@ pub fn noise<'a>(
 ) {
     let r = r * (1.0 - rain * 0.25);
     for s in soldiers {
+        if s.kind.is_infected() {
+            // Sound is how the infected hunt: they hear farther and keep coming longer.
+            crate::outbreak::ai::hear(s, at, r, rng);
+            continue;
+        }
         if s.alive() && s.state != SolState::Combat && s.active(night) && s.pos.distance(at) < r {
             s.state = SolState::Investigate;
             s.target = Some(at + Vec2::new(rnd(rng) - 0.5, rnd(rng) - 0.5) * 3.0);

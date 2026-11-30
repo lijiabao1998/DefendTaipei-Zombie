@@ -1,0 +1,643 @@
+//! Wave 3 outbreak evidence from the real game and renderer.
+//!
+//! The run starts a production campaign (title → briefing → prologue → play)
+//! with the population director switched on. Fixture inputs are limited to the
+//! clock, a few infected placed beside the survivor so the camera can see them
+//! up close, horde heat, the survivor's health floor while being attacked, and
+//! the infection level for the final turning. Every bite, scream, horde,
+//! notice, save and ending comes from production systems.
+
+use std::{
+    collections::HashSet,
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    time::TimeUpdateStrategy,
+};
+use serde::Serialize;
+
+use crate::{
+    combat::{Enemy, EnemyKind, GameState, soldier::SolState},
+    game_flow::{Campaign, Ending, GameFlow, SkipPrologue},
+    i18n::Language,
+    outbreak::{self, Infected, OutbreakDirector, OutbreakState},
+    player::Player,
+    ui::{TitleAction, TitleMenu, TitlePage},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    Boot,
+    CloseUp,
+    Bitten,
+    Director,
+    Night,
+    Horde,
+    Turned,
+    Done,
+}
+
+const SHOTS: [(Stage, &str, [u32; 2]); 6] = [
+    (Stage::CloseUp, "infected-day", [1280, 720]),
+    (Stage::Bitten, "bitten-hud", [390, 844]),
+    (Stage::Director, "director-street", [1280, 720]),
+    (Stage::Horde, "horde", [800, 360]),
+    (Stage::Night, "infected-night", [1280, 720]),
+    (Stage::Turned, "turned-ending", [390, 844]),
+];
+
+#[derive(Serialize, Default)]
+struct Capture {
+    stage: &'static str,
+    file: String,
+    size: [u32; 2],
+    infected_alive: usize,
+    infected_hunting: usize,
+    director_target: usize,
+    infection: f32,
+    bites: u32,
+    hp: f32,
+    game_min: f32,
+    hordes: u32,
+    sampled_colors: usize,
+    visible_text: Vec<String>,
+}
+
+#[derive(Serialize, Default)]
+struct Report {
+    success: bool,
+    scope: &'static str,
+    renderer: String,
+    captures: Vec<Capture>,
+    saved_infection: Option<f32>,
+    kinds_seen: Vec<String>,
+    error: Option<String>,
+    fixtures: [&'static str; 4],
+}
+
+#[derive(Resource)]
+struct Run {
+    output: PathBuf,
+    save_dir: PathBuf,
+    stage: Stage,
+    frames: u32,
+    target: Option<Handle<Image>>,
+    waiting: bool,
+    captured: bool,
+    started: Instant,
+    finished: bool,
+    boot_step: u8,
+    placed: bool,
+    /// A capture whose render target is set and is settling for a few frames.
+    pending: Option<(usize, u32)>,
+    report: Report,
+}
+
+#[derive(Component)]
+struct Ticket(usize, PathBuf);
+
+pub struct OutbreakQaPlugin;
+
+impl Plugin for OutbreakQaPlugin {
+    fn build(&self, app: &mut App) {
+        let output = std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_OUT")
+            .map_or_else(|| PathBuf::from("qa-artifacts"), PathBuf::from);
+        let save_dir = PathBuf::from(
+            std::env::var_os("DEFEND_TAIPEI_ZOMBIE_SAVE_DIR")
+                .expect("Outbreak QA requires an explicit disposable save directory"),
+        );
+        assert!(
+            save_dir.starts_with(&output),
+            "Outbreak QA saves must be inside its disposable output directory"
+        );
+        fs::create_dir_all(&save_dir).expect("create outbreak QA directory");
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
+        .insert_resource(Language::ZhTw)
+        .insert_resource(Run {
+            output,
+            save_dir,
+            stage: Stage::Boot,
+            frames: 0,
+            target: None,
+            waiting: false,
+            captured: false,
+            started: Instant::now(),
+            finished: false,
+            boot_step: 0,
+            placed: false,
+            pending: None,
+            report: Report {
+                scope: "outbreak_wave3",
+                fixtures: [
+                    "Infected placed 5–10 m from the survivor for close-ups; the survivor is moved onto open street 60–110 m from the shelter for the director, night and horde scenes",
+                    "Survivor health is held at 35+ and infection at 50 % or less while the crowd attacks, so the run reaches the turning stage",
+                    "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly",
+                    "Infection is set to 99.5 before the final hour so the production clock turns the survivor",
+                ],
+                ..default()
+            },
+        })
+        .add_systems(Last, drive.after(crate::save::service_requests));
+    }
+}
+
+fn finish(world: &mut World, run: &mut Run) {
+    run.finished = true;
+    run.report.success = run.report.error.is_none() && run.report.captures.len() == SHOTS.len();
+    if let Ok(bytes) = serde_json::to_vec_pretty(&run.report) {
+        let _ = fs::write(run.output.join("outbreak-qa-report.json"), bytes);
+    }
+    println!(
+        "DTOUTBREAKQA success={} captures={} error={:?}",
+        run.report.success,
+        run.report.captures.len(),
+        run.report.error
+    );
+    world.write_message(if run.report.success {
+        AppExit::Success
+    } else {
+        AppExit::error()
+    });
+}
+
+fn drive(world: &mut World) {
+    let Some(mut run) = world.remove_resource::<Run>() else {
+        return;
+    };
+    if !run.finished {
+        if let Err(error) = step(world, &mut run) {
+            run.report.error = Some(error);
+            finish(world, &mut run);
+        } else if run.stage == Stage::Done {
+            finish(world, &mut run);
+        }
+    }
+    world.insert_resource(run);
+}
+
+fn next_stage(stage: Stage) -> Stage {
+    match stage {
+        Stage::Boot => Stage::CloseUp,
+        Stage::CloseUp => Stage::Bitten,
+        Stage::Bitten => Stage::Director,
+        Stage::Director => Stage::Horde,
+        Stage::Horde => Stage::Night,
+        Stage::Night => Stage::Turned,
+        Stage::Turned | Stage::Done => Stage::Done,
+    }
+}
+
+fn player_pos(world: &mut World) -> Option<Vec2> {
+    world
+        .query_filtered::<&Transform, With<Player>>()
+        .iter(world)
+        .next()
+        .map(|t| t.translation.xz())
+}
+
+/// A small mixed group around the survivor, on free ground.
+fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Result<(), String> {
+    let here = player_pos(world).ok_or("No player")?;
+    let mut commands_queue = Vec::new();
+    {
+        let obstacles = world.resource::<crate::map::Obstacles>();
+        let mut director = world.resource::<OutbreakDirector>().next_id;
+        for (i, kind) in kinds.iter().enumerate() {
+            let mut placed = None;
+            for t in 0..24 {
+                let a = (i as f32 * 2.399 + t as f32 * 0.7).rem_euclid(std::f32::consts::TAU);
+                let r = radius.0 + (radius.1 - radius.0) * ((i * 7 + t) % 10) as f32 / 10.0;
+                let p = here + Vec2::from_angle(a) * r;
+                if !obstacles.blocked(p, 0.6) {
+                    placed = Some(p);
+                    break;
+                }
+            }
+            if let Some(p) = placed {
+                let face = (here - p).to_angle();
+                commands_queue.push(outbreak::new_infected(director, *kind, p, face));
+                director += 1;
+            }
+        }
+        if commands_queue.len() < kinds.len() / 2 {
+            return Err("No free ground for the infected fixture".into());
+        }
+        let _ = obstacles;
+        world.resource_mut::<OutbreakDirector>().next_id = director;
+    }
+    for s in commands_queue {
+        let mut commands = world.commands();
+        outbreak::spawn_infected(&mut commands, s);
+    }
+    world.flush();
+    Ok(())
+}
+
+/// Moves the survivor onto open street 60–110 m from the shelter, where the
+/// director is allowed to fill the neighbourhood.
+fn step_outside(world: &mut World) -> Result<(), String> {
+    let here = player_pos(world).ok_or("No player")?;
+    let home = world
+        .resource::<crate::survival::Shelter>()
+        .home
+        .map(Vec2::from_array)
+        .unwrap_or(here);
+    let spot = {
+        let obstacles = world.resource::<crate::map::Obstacles>();
+        crate::map::world()
+            .roads
+            .iter()
+            .flat_map(|road| road.p.iter().copied())
+            .filter(|p| (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0))
+            .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+    }
+    .ok_or("No open street near the shelter")?;
+    for mut t in world
+        .query_filtered::<&mut Transform, With<Player>>()
+        .iter_mut(world)
+    {
+        t.translation.x = spot.x;
+        t.translation.z = spot.y;
+    }
+    Ok(())
+}
+
+fn counts(world: &mut World) -> (usize, usize) {
+    let mut alive = 0;
+    let mut hunting = 0;
+    for enemy in world.query_filtered::<&Enemy, With<Infected>>().iter(world) {
+        if enemy.0.alive() {
+            alive += 1;
+            if matches!(enemy.0.state, SolState::Combat | SolState::Investigate) {
+                hunting += 1;
+            }
+        }
+    }
+    (alive, hunting)
+}
+
+fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
+    if run.started.elapsed() > Duration::from_secs(900) {
+        return Err("Outbreak QA exceeded 900 seconds".into());
+    }
+    if run.captured {
+        run.captured = false;
+        run.waiting = false;
+        run.frames = 0;
+        run.placed = false;
+        run.stage = next_stage(run.stage);
+        if run.stage != Stage::Turned && run.stage != Stage::Done {
+            run.target = Some(crate::qa::render_target(world, [320, 180])?);
+        }
+        println!("DTOUTBREAKQA entering {:?}", run.stage);
+        return Ok(());
+    }
+    if run.waiting {
+        return Ok(());
+    }
+    if run.report.renderer.is_empty()
+        && let Some(adapter) = world.get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+    {
+        run.report.renderer = format!("{} ({:?})", adapter.name, adapter.backend);
+    }
+    run.frames += 1;
+    if run.frames > 4000 {
+        return Err(format!("Stage {:?} did not settle", run.stage));
+    }
+    let flow = world.resource::<State<GameFlow>>().get().clone();
+    if run.stage != Stage::Boot && run.stage != Stage::Turned {
+        // The fixture survivor never dies, or turns, before the turning stage.
+        let mut game = world.resource_mut::<GameState>();
+        if game.hp < 35.0 {
+            game.hp = 80.0;
+            game.bleed = false;
+        }
+        let mut outbreak = world.resource_mut::<OutbreakState>();
+        if outbreak.infection > 50.0 {
+            outbreak.infection = 50.0;
+        }
+    }
+    if let Some((shot, left)) = run.pending {
+        if left > 0 {
+            run.pending = Some((shot, left - 1));
+            return Ok(());
+        }
+        run.pending = None;
+        return shoot(world, run, shot);
+    }
+    if run.frames.is_multiple_of(30) {
+        let (alive, hunting) = counts(world);
+        let o = world.resource::<OutbreakState>();
+        println!(
+            "DTOUTBREAKQA stage={:?} frame={} flow={:?} hp={:.0} alive={} hunting={} infection={:.1} bites={} hordes={}",
+            run.stage,
+            run.frames,
+            flow,
+            world.resource::<GameState>().hp,
+            alive,
+            hunting,
+            o.infection,
+            o.bites,
+            o.hordes
+        );
+    }
+    match run.stage {
+        Stage::Boot => {
+            let page = world.resource::<TitleMenu>().page;
+            match (run.boot_step, &flow) {
+                (0, GameFlow::Title) if page == TitlePage::Home && run.frames > 30 => {
+                    world.write_message(TitleAction::NewGame);
+                    run.boot_step = 1;
+                }
+                (1, GameFlow::Title) if page == TitlePage::Survivor => {
+                    world.write_message(TitleAction::Next);
+                    run.boot_step = 2;
+                }
+                (2, GameFlow::Title) if page == TitlePage::Briefing => {
+                    world.write_message(TitleAction::Depart);
+                    run.boot_step = 3;
+                }
+                (3, GameFlow::Prologue) => {
+                    world.write_message(SkipPrologue);
+                    run.boot_step = 4;
+                }
+                (4, GameFlow::Playing) => {
+                    // Software rendering: keep the frames small between captures.
+                    run.target = Some(crate::qa::render_target(world, [320, 180])?);
+                    world.resource_mut::<OutbreakDirector>().enabled = true;
+                    world.resource_mut::<crate::camera::CameraZoom>().0 = 3.0;
+                    run.stage = Stage::CloseUp;
+                    run.frames = 0;
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        Stage::CloseUp => {
+            if !run.placed && run.frames > 10 {
+                place_group(
+                    world,
+                    &[
+                        EnemyKind::Walker,
+                        EnemyKind::Walker,
+                        EnemyKind::Runner,
+                        EnemyKind::Brute,
+                        EnemyKind::Screamer,
+                        EnemyKind::Walker,
+                        EnemyKind::Walker,
+                    ],
+                    (5.0, 9.0),
+                )?;
+                run.placed = true;
+            }
+            if run.frames == 55 {
+                return capture(world, run, 0);
+            }
+        }
+        Stage::Bitten => {
+            {
+                let mut game = world.resource_mut::<GameState>();
+                if game.hp < 35.0 {
+                    game.hp = 80.0;
+                    game.bleed = false;
+                }
+            }
+            let bites = world.resource::<OutbreakState>().bites;
+            if bites > 0 && run.frames > 60 && !run.placed {
+                world.write_message(crate::save::SaveGame);
+                run.placed = true;
+                run.frames = 1000;
+            }
+            if run.placed && run.frames == 1030 {
+                let bytes = fs::read(run.save_dir.join(crate::world_lore::SAVE_NAME))
+                    .map_err(|e| format!("save after bite: {e}"))?;
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let infection = saved["outbreak"]["infection"]
+                    .as_f64()
+                    .ok_or("Save has no outbreak infection")?;
+                if infection <= 0.0 {
+                    return Err("Saved infection is zero after a bite".into());
+                }
+                run.report.saved_infection = Some(infection as f32);
+                return capture(world, run, 1);
+            }
+            if run.frames == 3000 {
+                return Err("The crowd never bit the survivor".into());
+            }
+        }
+        Stage::Director => {
+            {
+                let mut game = world.resource_mut::<GameState>();
+                if game.hp < 35.0 {
+                    game.hp = 80.0;
+                }
+            }
+            // Clear the close-up group so the director's own population shows.
+            if !run.placed {
+                let fixture: Vec<Entity> = world
+                    .query_filtered::<Entity, With<Infected>>()
+                    .iter(world)
+                    .collect();
+                for e in fixture {
+                    world.despawn(e);
+                }
+                step_outside(world)?;
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 1.3;
+                run.placed = true;
+            }
+            let director = world.resource::<OutbreakDirector>();
+            let (alive, target) = (director.alive, director.target);
+            if run.frames > 300 && target > 0 && alive * 10 >= target * 8 {
+                return capture(world, run, 2);
+            }
+            if run.frames == 3000 {
+                return Err(format!("Director reached {alive} of {target}"));
+            }
+        }
+        Stage::Night => {
+            if !run.placed {
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 2.6;
+                // Same-day jump to 22:00: a multi-day jump would starve the survivor in one frame.
+                world.resource_mut::<Campaign>().game_min = 22.0 * 60.0;
+                let mut needs = world.resource_mut::<crate::worldplay::PlayerNeeds>();
+                needs.hunger = 85.0;
+                needs.thirst = 85.0;
+                needs.fatigue = 10.0;
+                place_group(
+                    world,
+                    &[
+                        EnemyKind::Walker,
+                        EnemyKind::Runner,
+                        EnemyKind::Brute,
+                        EnemyKind::Walker,
+                        EnemyKind::Walker,
+                    ],
+                    (6.0, 10.0),
+                )?;
+                run.placed = true;
+            }
+            {
+                let mut game = world.resource_mut::<GameState>();
+                if game.hp < 35.0 {
+                    game.hp = 80.0;
+                }
+            }
+            if run.frames == 120 {
+                return capture(world, run, 4);
+            }
+        }
+        Stage::Horde => {
+            if !run.placed {
+                // Wide enough to see the horde come down the street out of sight range.
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 0.75;
+                let mut director = world.resource_mut::<OutbreakDirector>();
+                director.heat = 30.0;
+                director.horde_cd = 0.0;
+                run.placed = true;
+            }
+            {
+                let mut game = world.resource_mut::<GameState>();
+                if game.hp < 35.0 {
+                    game.hp = 80.0;
+                }
+            }
+            if world.resource::<OutbreakState>().hordes == 0 && run.frames > 2000 {
+                return Err("Horde heat did not draw a horde".into());
+            }
+            if world.resource::<OutbreakState>().hordes > 0 && run.frames == 1500 {
+                return capture(world, run, 3);
+            }
+        }
+        Stage::Turned => {
+            if !run.placed {
+                world.resource_mut::<OutbreakState>().infection = 99.5;
+                world.resource_mut::<OutbreakState>().suppressed_until = 0.0;
+                run.placed = true;
+            }
+            if flow == GameFlow::Playing {
+                let turned = world.resource::<OutbreakState>().turned;
+                let mut game = world.resource_mut::<GameState>();
+                if game.hp < 35.0 && !turned {
+                    game.hp = 80.0;
+                }
+                // Production clock, a minute per frame: the infection crosses 100 %.
+                world.resource_mut::<Campaign>().game_min += 1.0;
+            }
+            if flow == GameFlow::GameOver(Ending::Death) {
+                if !world.resource::<OutbreakState>().turned {
+                    return Err("Died without turning".into());
+                }
+                run.frames = run.frames.min(5000);
+                if run.boot_step < 40 {
+                    run.boot_step += 1;
+                } else {
+                    return capture(world, run, 5);
+                }
+            }
+        }
+        Stage::Done => {}
+    }
+    Ok(())
+}
+
+/// Switches to the capture's size and lets the renderer settle before reading it back.
+fn capture(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
+    let (_, name, size) = SHOTS[shot];
+    run.target = Some(crate::qa::render_target(world, size)?);
+    run.pending = Some((shot, 20));
+    println!("DTOUTBREAKQA preparing {name}");
+    Ok(())
+}
+
+fn shoot(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
+    let (_, name, size) = SHOTS[shot];
+    let (alive, hunting) = counts(world);
+    let kinds: HashSet<String> = world
+        .query_filtered::<&Enemy, With<Infected>>()
+        .iter(world)
+        .map(|e| format!("{:?}", e.0.kind))
+        .collect();
+    for k in kinds {
+        if !run.report.kinds_seen.contains(&k) {
+            run.report.kinds_seen.push(k);
+        }
+    }
+    let texts: Vec<String> = world
+        .query::<(&Text, &InheritedVisibility)>()
+        .iter(world)
+        .filter(|(t, v)| v.get() && !t.is_empty())
+        .map(|(t, _)| t.0.clone())
+        .collect();
+    let outbreak = world.resource::<OutbreakState>().clone();
+    let director = world.resource::<OutbreakDirector>();
+    run.report.captures.push(Capture {
+        stage: name,
+        file: format!("{name}.png"),
+        size,
+        infected_alive: alive,
+        infected_hunting: hunting,
+        director_target: director.target,
+        infection: outbreak.infection,
+        bites: outbreak.bites,
+        hp: world.resource::<GameState>().hp,
+        game_min: world.resource::<Campaign>().game_min,
+        hordes: outbreak.hordes,
+        sampled_colors: 0,
+        visible_text: texts,
+    });
+    let index = run.report.captures.len() - 1;
+    let target = run.target.clone().ok_or("Missing render target")?;
+    world
+        .spawn((
+            Screenshot::image(target),
+            Ticket(index, run.output.join(format!("{name}.png"))),
+        ))
+        .observe(captured);
+    run.waiting = true;
+    Ok(())
+}
+
+fn captured(event: On<ScreenshotCaptured>, tickets: Query<&Ticket>, mut run: ResMut<Run>) {
+    let Ok(ticket) = tickets.get(event.entity) else {
+        return;
+    };
+    let result = (|| -> Result<usize, String> {
+        let image = event
+            .image
+            .clone()
+            .try_into_dynamic()
+            .map_err(|e| e.to_string())?
+            .to_rgba8();
+        let colors: HashSet<_> = image
+            .pixels()
+            .step_by(37)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
+        if colors.len() < 8 {
+            return Err("Blank screenshot".into());
+        }
+        image.save(&ticket.1).map_err(|e| e.to_string())?;
+        Ok(colors.len())
+    })();
+    match result {
+        Ok(n) => {
+            if let Some(c) = run.report.captures.get_mut(ticket.0) {
+                c.sampled_colors = n;
+            }
+            run.captured = true;
+        }
+        Err(e) => {
+            run.report.error = Some(e);
+            run.captured = true;
+        }
+    }
+}

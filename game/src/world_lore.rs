@@ -36,8 +36,8 @@ pub const PREMISE: LocalizedText = LocalizedText {
 };
 
 pub const BUILD_SCOPE: LocalizedText = LocalizedText {
-    zh: "第二波・災變世界觀測試。現有敵人是人類武裝；感染者行為與感染機制尚未加入。",
-    en: "Wave 2 world test. Current enemies are armed humans; infected behaviour and infection mechanics are not implemented yet.",
+    zh: "第三波・感染者測試。感染者循聲遊蕩、被咬會感染；封鎖武裝仍控制各街區。",
+    en: "Wave 3 infected test. The infected hunt by sound and bites infect; the Cordon Militia still hold the districts.",
 };
 
 /// Applied to actual human actors, not a replacement for their existing AI.
@@ -137,7 +137,15 @@ impl Plugin for WorldLorePlugin {
 
 fn tag_human_actors(
     mut commands: Commands,
-    enemies: Query<Entity, (With<crate::combat::Enemy>, Without<Faction>)>,
+    // The infected belong to no faction; only human militia carry one.
+    enemies: Query<
+        Entity,
+        (
+            With<crate::combat::Enemy>,
+            Without<Faction>,
+            Without<crate::outbreak::Infected>,
+        ),
+    >,
     players: Query<Entity, (With<crate::player::Player>, Without<Faction>)>,
 ) {
     for entity in &enemies {

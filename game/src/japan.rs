@@ -1313,6 +1313,8 @@ pub fn airdrop_items(r: &mut impl FnMut() -> f32) -> Stash {
     s.add("a556n", 60);
     s.add("jsdfration", 3);
     s.add("medkit", 1);
+    // River Relief packs the outbreak's antiviral with every drop.
+    s.add("antiviral", 1);
     s.add("water", 2);
     s.add("battery", 1);
     if r() < 0.35 {

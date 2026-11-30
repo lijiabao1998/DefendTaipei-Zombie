@@ -88,6 +88,7 @@ pub(super) fn refresh_copy(
     game: Res<GameState>,
     campaign: Res<Campaign>,
     shelter: Res<Shelter>,
+    outbreak: Option<Res<crate::outbreak::OutbreakState>>,
     mut texts: Query<
         (
             &mut Text,
@@ -121,24 +122,39 @@ pub(super) fn refresh_copy(
             GameFlow::Prologue if skip.is_some() => {
                 Some(tr(*lang, "跳過開場 ▶", "Skip intro ▶").to_owned())
             }
-            GameFlow::GameOver(ending) => ending_line(
-                *ending,
-                *lang,
-                shelter.day as i32,
-                game.kills,
-                campaign.reclaimed.len(),
-                heading.is_some(),
-                intro.is_some(),
-                detail.is_some(),
-                restart.is_some(),
-            )
-            .map(|line| {
-                if detail.is_some() {
-                    format!("{line}\n\n{}", shelter.ending_text(*lang))
-                } else {
-                    line
-                }
-            }),
+            GameFlow::GameOver(ending) => {
+                let infected = outbreak.as_ref().map_or(0, |o| o.player_infected_kills);
+                let turned =
+                    *ending == Ending::Death && outbreak.as_ref().is_some_and(|o| o.turned);
+                turned_line(*lang, heading.is_some(), intro.is_some())
+                    .filter(|_| turned)
+                    .or_else(|| {
+                        ending_line(
+                            *ending,
+                            *lang,
+                            shelter.day as i32,
+                            // Endings name the militia; the infected are counted on their own.
+                            game.kills.saturating_sub(infected),
+                            campaign.reclaimed.len(),
+                            heading.is_some(),
+                            intro.is_some(),
+                            detail.is_some(),
+                            restart.is_some(),
+                        )
+                    })
+                    .map(|line| {
+                        if detail.is_some() {
+                            let fallen = if *ending == Ending::Death {
+                                infected_line(*lang, infected)
+                            } else {
+                                String::new()
+                            };
+                            format!("{line}{fallen}\n\n{}", shelter.ending_text(*lang))
+                        } else {
+                            line
+                        }
+                    })
+            }
             _ => None,
         };
         if let Some(next) = next
@@ -296,6 +312,31 @@ fn spawn_overlay(
         commands.spawn((PrologueRoot, StateScoped(state), dimmer(), GlobalZIndex(40)))
     };
     root.with_children(|parent| spawn(parent));
+}
+
+/// The survivor turned: the infection, not a wound, ended the run.
+fn turned_line(lang: Language, heading: bool, intro: bool) -> Option<String> {
+    if heading {
+        Some(tr(lang, "你屍變了", "You turned").to_owned())
+    } else if intro {
+        Some(
+            tr(
+                lang,
+                "感染吞沒了你。萬華又多了一個遊蕩的身影。",
+                "The infection took you. One more figure wanders Wanhua.",
+            )
+            .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
+fn infected_line(lang: Language, infected: u32) -> String {
+    match lang {
+        Language::ZhTw => format!("\n你親手讓 {infected} 名感染者倒下。"),
+        Language::En => format!("\nInfected you put down: {infected}."),
+    }
 }
 
 fn ending_line(

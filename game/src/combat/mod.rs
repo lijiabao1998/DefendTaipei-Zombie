@@ -53,6 +53,14 @@ pub enum EnemyKind {
     Zbd05,
     Mengshi,
     Ztd05,
+    /// 遊蕩感染者: slow, numerous, follows noise.
+    Walker,
+    /// 狂奔感染者: sprints once it has a target.
+    Runner,
+    /// 巨型感染者: slow, heavy, hard to stagger.
+    Brute,
+    /// 尖嘯感染者: weak, but its scream calls every infected nearby.
+    Screamer,
 }
 
 impl EnemyKind {
@@ -60,6 +68,16 @@ impl EnemyKind {
         matches!(
             self,
             EnemyKind::Patrol | EnemyKind::NightPatrol | EnemyKind::Garrison
+        )
+    }
+
+    /// The outbreak's infected. They share the `Enemy` component so every
+    /// existing weapon, ally and explosion can hurt them, but they never
+    /// join squads, answer radios or leave militia loot.
+    pub fn is_infected(self) -> bool {
+        matches!(
+            self,
+            EnemyKind::Walker | EnemyKind::Runner | EnemyKind::Brute | EnemyKind::Screamer
         )
     }
 }
@@ -170,6 +188,8 @@ pub enum HitCause {
     Rifle,
     RifleButt,
     Grenade,
+    /// An infected's claws or bite.
+    Infected,
 }
 
 /// A gun went off (audio owner plays it).
@@ -527,9 +547,9 @@ fn handle_spawn_requests(
     mut commands: Commands,
     mut requests: MessageReader<SpawnEnemy>,
     mut timers: ResMut<AiTimers>,
-    enemies: Query<(), With<Enemy>>,
+    enemies: Query<&Enemy>,
 ) {
-    let mut alive = enemies.iter().count();
+    let mut alive = enemies.iter().filter(|e| e.0.kind.is_soldier()).count();
     for req in requests.read() {
         if alive >= MAX_SOLDIERS {
             continue;
@@ -587,7 +607,9 @@ fn assign_squads(
 ) {
     let cs: Vec<(u32, Vec2)> = enemies
         .iter()
-        .filter(|e| e.0.state == SolState::Combat && e.0.active(env.night))
+        .filter(|e| {
+            e.0.state == SolState::Combat && e.0.active(env.night) && !e.0.kind.is_infected()
+        })
         .map(|e| (e.0.id, e.0.pos))
         .collect();
     if cs.is_empty() {
@@ -672,7 +694,8 @@ fn soldiers_think(
     let mut noises: Vec<(Vec2, f32)> = Vec::new();
     for (mut e, mut tf) in &mut enemies {
         let s = &mut e.0;
-        if !s.alive() || !s.active(env.night) {
+        // The outbreak plugin thinks for the infected.
+        if !s.alive() || !s.active(env.night) || s.kind.is_infected() {
             continue;
         }
         let previous = s.pos;

@@ -385,7 +385,7 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
     text(
         root,
         l.subtitle,
-        tr(lang, "第二波 · 萬華災變", "WAVE 2 / WANHUA OUTBREAK"),
+        tr(lang, "第三波 · 萬華屍城", "WAVE 3 / WANHUA INFECTED"),
         13.0,
         GOLD,
         font,
@@ -461,8 +461,8 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
 fn home_scope(lang: Language) -> &'static str {
     tr(
         lang,
-        "第二波世界觀重構測試。\n現有敵人為人類；感染者行為\n與感染機制尚未加入。",
-        "Wave 2 world reconstruction test.\nCurrent foes are human. Infected behaviour\nand infection mechanics are not included.",
+        "第三波・感染者測試。\n感染者循聲遊蕩、被咬會感染；\n封鎖武裝仍控制各街區。",
+        "Wave 3 infected test.\nThe infected hunt by sound and bites\ninfect. Militia still hold the districts.",
     )
 }
 
@@ -496,11 +496,11 @@ fn home_footer(lang: Language, legacy_present: bool) -> &'static str {
     if legacy_present {
         tr(
             lang,
-            "第二波災變世界   /   第一波存檔已保留",
-            "WAVE 2   /   Wave 1 save retained",
+            "第三波屍城   /   第一波存檔已保留",
+            "WAVE 3   /   Wave 1 save retained",
         )
     } else {
-        "DEFEND TAIPEI: ZOMBIE   /   WAVE 2"
+        "DEFEND TAIPEI: ZOMBIE   /   WAVE 3"
     }
 }
 
@@ -1009,10 +1009,10 @@ fn departure_summary(lang: Language, day_hours: u8, short: bool) -> String {
     let hours = if day_hours == 1 { "hour" } else { "hours" };
     match (lang, short) {
         (Language::ZhTw, true) => format!(
-            "感染原因未明；目標是接通 {zones} 個互助區。\n人類武裝封路。一天 = 現實 {day_hours} 小時。"
+            "感染原因未明；目標是接通 {zones} 個互助區。\n感染者遊蕩。一天 = 現實 {day_hours} 小時。"
         ),
         (Language::En, true) => format!(
-            "Outbreak cause unknown. Reconnect {zones} zones.\nHuman foes. One day = {day_hours} real {hours}."
+            "Outbreak cause unknown. Reconnect {zones} zones.\nInfected roam. One day = {day_hours} real {hours}."
         ),
         (Language::ZhTw, false) => format!(
             "感染原因未明。找物資，照顧同伴。\n目標：接通 {zones} 個互助區；敵人為人類。\n一天 = 現實 {day_hours} 小時（1×）"

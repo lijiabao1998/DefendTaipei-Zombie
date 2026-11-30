@@ -54,6 +54,10 @@ pub(super) fn combat_sfx(
                 blunt: true,
             },
             HitCause::Rifle | HitCause::Grenade => SfxEvent::Hurt { dist: 0.0 },
+            HitCause::Infected => SfxEvent::MeleeHit {
+                dist: 0.0,
+                blunt: false,
+            },
         });
     }
     for k in kills.read() {
