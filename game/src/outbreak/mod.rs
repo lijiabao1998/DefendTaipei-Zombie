@@ -459,6 +459,35 @@ fn spawn_spot(
     None
 }
 
+/// Where one horde member appears: out of sight, 46–70 m away, on the horde's
+/// side of the survivor if there is open ground there, anywhere around otherwise.
+pub fn horde_spot(
+    rng: &mut Lcg,
+    here: Vec2,
+    side: f32,
+    home: Option<Vec2>,
+    obstacles: &Obstacles,
+) -> Option<Vec2> {
+    for attempt in 0..24 {
+        let spread = if attempt < 14 {
+            1.6
+        } else {
+            std::f32::consts::TAU
+        };
+        let a = side + (rng.next_f32() - 0.5) * spread;
+        let r = 46.0 + rng.next_f32() * 24.0;
+        let p = here + Vec2::from_angle(a) * r;
+        if home.is_some_and(|h| h.distance(p) < HOME_CLEAR)
+            || obstacles.blocked(p, 0.6)
+            || obstacles.los(here, p)
+        {
+            continue;
+        }
+        return Some(p);
+    }
+    None
+}
+
 fn director(
     mut commands: Commands,
     time: Res<Time>,
@@ -513,12 +542,11 @@ fn director(
         let size = (12 + day as usize * 2).min(room);
         let side = director.rng.next_f32() * std::f32::consts::TAU;
         for _ in 0..size {
-            let a = side + (director.rng.next_f32() - 0.5) * 1.6;
-            let r = 46.0 + director.rng.next_f32() * 20.0;
-            let p = here + Vec2::from_angle(a) * r;
-            if obstacles.blocked(p, 0.6) || home.is_some_and(|h| h.distance(p) < HOME_CLEAR) {
-                continue;
-            }
+            let mut rng = Lcg(director.rng.0);
+            let spot = horde_spot(&mut rng, here, side, home, obstacles);
+            director.rng = rng;
+            let Some(p) = spot else { continue };
+            let a = (p - here).to_angle();
             let roll = director.rng.next_f32();
             let kind = pick_kind(day.max(2), night, roll);
             let id = director.take_id();

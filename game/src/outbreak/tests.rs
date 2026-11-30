@@ -210,3 +210,70 @@ fn a_blocked_infected_turns_along_the_wall_instead_of_stopping() {
         "found {checked} wall cases that steering resolved"
     );
 }
+
+/// Reproduces the outbreak QA's horde on the real map: from open street
+/// points, a day-one horde spawns out of sight, then the real AI and wall
+/// steering run for 60 s against a survivor standing still.
+#[test]
+fn a_gunfire_horde_spawns_unseen_and_closes_in_on_the_shooter() {
+    use crate::combat::soldier::PlayerMark;
+    let world = crate::map::world();
+    let obstacles = crate::map::Obstacles::new(world.clone());
+    let streets: Vec<Vec2> = world
+        .roads
+        .iter()
+        .flat_map(|road| road.p.iter().copied())
+        .filter(|p| crate::sectors::in_core(*p) && !obstacles.blocked(*p, 1.0))
+        .step_by(37)
+        .take(6)
+        .collect();
+    assert!(streets.len() >= 6);
+    let mut rng = Lcg(77);
+    let (mut spawned, mut wanted, mut closed) = (0, 0, 0);
+    for here in &streets {
+        let side = rng.next_f32() * std::f32::consts::TAU;
+        let mut horde = Vec::new();
+        for i in 0..14 {
+            wanted += 1;
+            let Some(p) = horde_spot(&mut rng, *here, side, None, &obstacles) else {
+                continue;
+            };
+            let d = p.distance(*here);
+            assert!((46.0..=70.0).contains(&d), "{d}");
+            assert!(!obstacles.blocked(p, 0.6) && !obstacles.los(*here, p));
+            let mut s = new_infected(FIRST_INFECTED_ID + i, EnemyKind::Walker, p, 0.0);
+            s.state = SolState::Combat;
+            s.last_seen = Some(*here);
+            s.timer = HORDE_MEMORY;
+            s.alert = 1.0;
+            horde.push(s);
+        }
+        spawned += horde.len();
+        let sense = ai::Sense {
+            dt: 0.1,
+            night: false,
+            rain: 0.0,
+            player: PlayerMark::at(*here),
+            player_speed: 0.0,
+            world: &obstacles,
+        };
+        for _ in 0..600 {
+            for s in &mut horde {
+                let from = s.pos;
+                ai::tick(s, &sense, &mut rng);
+                s.pos = steer_around(&obstacles, from, s.pos, &mut s.slot, &mut s.dir);
+            }
+        }
+        closed += horde
+            .iter()
+            .filter(|s| s.pos.distance(*here) < 25.0)
+            .count();
+    }
+    assert!(spawned * 10 >= wanted * 9, "spawned {spawned} of {wanted}");
+    // Without path planning some walkers lose their way behind a block;
+    // most of the horde must still reach the shooter's street.
+    assert!(
+        closed * 2 >= spawned,
+        "{closed} of {spawned} closed within 25 m"
+    );
+}

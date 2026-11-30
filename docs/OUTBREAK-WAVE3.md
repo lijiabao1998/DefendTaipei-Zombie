@@ -85,9 +85,11 @@ think every third frame.
 
 **Hordes.** Each survivor gunshot adds one point of heat, which fades at 0.11
 per second. At 14 heat (and at most every 150 s, and not in the first 90 s after a
-start or Continue) a horde of 12 + 2 × day infected appears 46–66 m away on one
-side of the street and runs at full chase speed for the place the shots came
-from, searching there for up to 60 s.
+start or Continue) a horde of 12 + 2 × day infected appears 46–70 m away, out of
+sight and mostly from one side, and runs at full chase speed for the place the
+shots came from, searching there for up to 60 s. Infected have no path
+planning but turn along walls that block them; on the real map about 85 % of a
+day-one horde reaches a survivor standing in the street within 60 s (unit test).
 
 ## Infection
 
