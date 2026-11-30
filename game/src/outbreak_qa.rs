@@ -497,8 +497,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         }
         Stage::Horde => {
             if !run.placed {
-                // Wide enough to see the horde come down the street out of sight range.
-                world.resource_mut::<crate::camera::CameraZoom>().0 = 0.75;
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 1.6;
                 let mut director = world.resource_mut::<OutbreakDirector>();
                 director.heat = 30.0;
                 director.horde_cd = 0.0;
@@ -513,8 +512,24 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             if world.resource::<OutbreakState>().hordes == 0 && run.frames > 2000 {
                 return Err("Horde heat did not draw a horde".into());
             }
-            if world.resource::<OutbreakState>().hordes > 0 && run.frames == 1500 {
-                return capture(world, run, 3);
+            // Capture once the horde has actually closed in around the survivor.
+            if world.resource::<OutbreakState>().hordes > 0 && run.frames > 300 {
+                let here = player_pos(world).ok_or("No player")?;
+                let closing = world
+                    .query_filtered::<&Enemy, With<Infected>>()
+                    .iter(world)
+                    .filter(|e| {
+                        e.0.alive()
+                            && matches!(e.0.state, SolState::Combat | SolState::Investigate)
+                            && e.0.pos.distance(here) < 18.0
+                    })
+                    .count();
+                if closing >= 8 {
+                    return capture(world, run, 3);
+                }
+                if run.frames == 3500 {
+                    return Err(format!("The horde never closed in ({closing} within 18 m)"));
+                }
             }
         }
         Stage::Turned => {
