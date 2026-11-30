@@ -144,3 +144,19 @@ fn infected_ids_never_meet_the_militia_roster() {
         "wraps back into the infected range"
     );
 }
+
+#[test]
+fn a_silent_strike_from_behind_drops_a_walker_with_any_melee_weapon() {
+    // `player_fire` multiplies melee damage by 3.2 against an unalerted target.
+    for id in ["bat", "knife", "pipe", "hammer"] {
+        let weapon = crate::inventory::item(id).unwrap();
+        assert!(weapon.damage * 3.2 >= ai::WALKER.hp, "{id}");
+        assert!(
+            weapon.damage < ai::WALKER.hp,
+            "{id} should not one-shot an alert walker"
+        );
+    }
+    // Two rifle rounds at the low end of the 0.8–1.2 spread.
+    let rifle = crate::inventory::item("rifle").unwrap();
+    assert!(rifle.damage * 0.8 * 2.0 >= ai::WALKER.hp);
+}

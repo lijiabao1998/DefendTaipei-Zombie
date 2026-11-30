@@ -480,7 +480,8 @@ fn director(
             continue;
         }
         let d = s.pos.distance(here);
-        if d > DESPAWN && s.state != SolState::Combat {
+        // Hunters keep coming, but one left beyond thinking range would stand frozen.
+        if d > DESPAWN && (s.state != SolState::Combat || d > ai::DORMANT) {
             commands.entity(entity).despawn();
         } else {
             alive += 1;

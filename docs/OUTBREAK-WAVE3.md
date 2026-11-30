@@ -32,10 +32,10 @@ the district roster and never leave militia loot or saved body records.
 
 | Kind | HP | Chase (day / night) | Notes |
 | --- | --- | --- | --- |
-| 遊蕩者 Walker | 110 | 1.7 / 2.3 m/s | The bulk of every crowd. Two rifle rounds, four bat swings, or one silent strike from behind. |
-| 狂奔者 Runner | 75 | 4.9 / 5.6 m/s | From day 2, more at night. Nearly as fast as a sprinting survivor (6 m/s) and leaps the last few metres. |
+| 遊蕩者 Walker | 80 | 1.7 / 2.3 m/s | The bulk of every crowd. Two rifle rounds, three bat swings, or one silent strike from behind with any melee weapon. |
+| 狂奔者 Runner | 60 | 4.9 / 5.6 m/s | From day 2, more at night. Nearly as fast as a sprinting survivor (6 m/s) and leaps the last few metres. |
 | 巨屍 Brute | 420 | 2.1 / 2.7 m/s | From day 3. Shrugs off hits (0.12 s stagger), knocks the survivor 1.8 m and slows vehicles that ram it. |
-| 尖嘯者 Screamer | 60 | 2.8 / 3.3 m/s | From day 2. When it spots the survivor it screams; every infected within 75 m comes running. |
+| 尖嘯者 Screamer | 50 | 2.8 / 3.3 m/s | From day 2. When it spots the survivor it screams; every infected within 75 m comes running. |
 
 ### Senses
 
@@ -54,7 +54,7 @@ the district roster and never leave militia loot or saved body records.
 Claws and bites have a readable wind-up (0.32–0.85 s) and only land if the
 survivor is still in reach. A landed attack deals damage, briefly holds the
 survivor (slows to 25 %), pushes them back, may open a bleeding wound (22 %),
-and may pass the infection (18–35 % by kind). Inside a car the body and doors
+and may pass the infection (15–25 % by kind). Inside a car the body and doors
 take it (35 % damage, no infection); on two wheels the survivor is exposed.
 
 Upper floors remain a refuge: the infected, like the militia, cannot follow the

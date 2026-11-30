@@ -62,7 +62,7 @@ pub struct Spec {
 }
 
 pub const WALKER: Spec = Spec {
-    hp: 110.0,
+    hp: 80.0,
     wander: 0.75,
     chase_day: 1.7,
     chase_night: 2.3,
@@ -73,7 +73,7 @@ pub const WALKER: Spec = Spec {
     cooldown: 1.3,
     dmg_min: 8.0,
     dmg_rand: 6.0,
-    infect_chance: 0.35,
+    infect_chance: 0.25,
     infect_min: 16.0,
     infect_rand: 12.0,
     stagger: 0.55,
@@ -84,7 +84,7 @@ pub const WALKER: Spec = Spec {
 };
 
 pub const RUNNER: Spec = Spec {
-    hp: 75.0,
+    hp: 60.0,
     wander: 1.0,
     chase_day: 4.9,
     chase_night: 5.6,
@@ -95,7 +95,7 @@ pub const RUNNER: Spec = Spec {
     cooldown: 0.95,
     dmg_min: 6.0,
     dmg_rand: 5.0,
-    infect_chance: 0.3,
+    infect_chance: 0.22,
     infect_min: 14.0,
     infect_rand: 10.0,
     stagger: 0.4,
@@ -117,7 +117,7 @@ pub const BRUTE: Spec = Spec {
     cooldown: 2.0,
     dmg_min: 22.0,
     dmg_rand: 10.0,
-    infect_chance: 0.18,
+    infect_chance: 0.15,
     infect_min: 12.0,
     infect_rand: 8.0,
     stagger: 0.12,
@@ -128,7 +128,7 @@ pub const BRUTE: Spec = Spec {
 };
 
 pub const SCREAMER: Spec = Spec {
-    hp: 60.0,
+    hp: 50.0,
     wander: 0.85,
     chase_day: 2.8,
     chase_night: 3.3,
@@ -139,7 +139,7 @@ pub const SCREAMER: Spec = Spec {
     cooldown: 1.4,
     dmg_min: 5.0,
     dmg_rand: 4.0,
-    infect_chance: 0.25,
+    infect_chance: 0.2,
     infect_min: 12.0,
     infect_rand: 8.0,
     stagger: 0.6,
