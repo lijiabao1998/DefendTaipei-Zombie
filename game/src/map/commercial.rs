@@ -240,8 +240,7 @@ fn envelope_clear(b: &Bld, world: &WorldData, corners: &[Vec2; 4], in_arcade: bo
             let outward = relative.dot(arcade.n);
             along < 0.025
                 || along > arcade.dl - 0.025
-                || outward < -ARC + 0.11
-                || outward > 0.10
+                || !(-ARC + 0.11..=0.10).contains(&outward)
                 || (outward < -0.0001 && !pip(*point, &b.pts))
                 || (outward > 0.0001 && pip(*point, &b.pts))
         }) {

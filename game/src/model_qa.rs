@@ -155,7 +155,7 @@ fn setup(world: &mut World) {
         DirectionalLight {
             illuminance: 12_000.0,
             color: Color::srgb(1.0, 0.94, 0.84),
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(25.0, 48.0, 30.0).looking_at(Vec3::ZERO, Vec3::Y),
