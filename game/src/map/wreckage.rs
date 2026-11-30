@@ -284,6 +284,11 @@ pub fn colliders(wrecks: &[Wreck]) -> Vec<super::collide::DynamicCollider> {
             WreckKind::Barrier => (1.0, 0.25, 1.0),
             WreckKind::Scooter | WreckKind::Debris | WreckKind::Scorch => continue,
         };
+        // v24.17 a walk-in landmark stands here now (later ids keep their numbers)
+        if super::landmarks::hides(x.p) {
+            id += 1;
+            continue;
+        }
         let u = Vec2::new(x.ang.sin(), x.ang.cos());
         let v = Vec2::new(u.y, -u.x);
         out.push(super::collide::DynamicCollider {
@@ -434,7 +439,7 @@ fn spawn_wreckage(
     let geo = |k: WreckKind| &geos.iter().find(|(g, _)| *g == k).unwrap().1;
     // 0: vehicles and barriers, 1: litter, 2: scorch
     let mut cells: HashMap<(i32, i32, u8), MeshBuf> = HashMap::new();
-    for x in &w.wrecks {
+    for x in w.wrecks.iter().filter(|x| !super::landmarks::hides(x.p)) {
         let layer = match x.kind {
             WreckKind::Debris => 1,
             WreckKind::Scorch => 2,

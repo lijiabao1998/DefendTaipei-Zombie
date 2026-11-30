@@ -260,6 +260,7 @@ pub fn hidden_from_sky(p: Vec2, upstairs: bool) -> bool {
     upstairs
         || w.live_bld_at(p).is_some()
         || crate::map::temple::under_roof(p)
+        || crate::map::landmarks::under_roof(p)
         || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y]
             .iter()
             .any(|d| w.live_bld_at(p + *d * 1.6).is_some())

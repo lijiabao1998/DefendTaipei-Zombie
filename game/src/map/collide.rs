@@ -12,7 +12,9 @@ use crate::combat::world::CombatWorld;
 
 /// Dynamic-collider group of the walk-in temple. Its hulls stand still, so
 /// navigation treats them as walls (the other groups move or are low cover).
-const LANDMARK_GROUP: u8 = 5;
+const TEMPLE_GROUP: u8 = 5;
+/// Dynamic-collider group of 西門紅樓 and 剝皮寮; also walls to navigation.
+const WALK_IN_GROUP: u8 = 6;
 
 /// The map's collision world. Cheap to clone (shared).
 #[derive(Resource, Clone)]
@@ -95,20 +97,25 @@ impl Obstacles {
         obs.replace_dynamic(3, super::fortify::colliders(&obs.0));
         obs.replace_dynamic(4, super::wreckage::colliders(&obs.0.wrecks));
         if !obs.0.replaced.is_empty() {
-            obs.replace_dynamic(LANDMARK_GROUP, super::temple::colliders());
+            obs.replace_dynamic(TEMPLE_GROUP, super::temple::colliders());
+            obs.replace_dynamic(WALK_IN_GROUP, super::landmarks::colliders());
         }
         obs
     }
 
     /// A planned wall or piece of furniture that still stands: the walls and the
-    /// ownerless furniture of buildings the temple replaced are gone.
+    /// ownerless furniture of buildings a landmark replaced are gone, and so is the
+    /// ownerless cover (street lamps, trees) planned on a landmark's footprint.
     fn live_seg(&self, s: &Seg) -> bool {
         if self.0.replaced.is_empty() {
             return true;
         }
         match s.bld {
             Some(id) => !self.0.is_replaced(id),
-            None => !self.0.in_replaced((s.a + s.b) * 0.5),
+            None => {
+                let mid = (s.a + s.b) * 0.5;
+                !self.0.in_replaced(mid) && !super::landmarks::hides(mid)
+            }
         }
     }
 
@@ -335,10 +342,11 @@ impl Obstacles {
         {
             return false;
         }
-        if p.distance(super::temple::ORIGIN) < super::temple::REACH + r
-            && self.landmark_blocks(|h| {
-                h.contains(p) || h.segments().any(|s| seg_dist(p, s.a, s.b) < r)
-            })
+        let hits =
+            |h: &DynamicCollider| h.contains(p) || h.segments().any(|s| seg_dist(p, s.a, s.b) < r);
+        if (p.distance(super::temple::ORIGIN) < super::temple::REACH + r
+            && self.landmark_blocks(TEMPLE_GROUP, hits))
+            || (super::landmarks::near(p, r) && self.landmark_blocks(WALK_IN_GROUP, hits))
         {
             return false;
         }
@@ -356,22 +364,24 @@ impl Obstacles {
                 clear = false;
             }
         });
+        let crosses =
+            |h: &DynamicCollider| h.segments().any(|s| seg_inter(p, q, s.a, s.b).is_some());
         clear
             && (seg_dist(super::temple::ORIGIN, p, q) >= super::temple::REACH
-                || !self
-                    .landmark_blocks(|h| h.segments().any(|s| seg_inter(p, q, s.a, s.b).is_some())))
+                || !self.landmark_blocks(TEMPLE_GROUP, crosses))
+            && (!super::landmarks::near_line(p, q) || !self.landmark_blocks(WALK_IN_GROUP, crosses))
     }
 
-    /// The walk-in temple's walls, pillars and trees (group 5) never move, so
-    /// navigation counts them as walls. Without this a hunting infected sees a
-    /// straight line through the temple wall and presses into it instead of
-    /// going round to a door.
-    fn landmark_blocks(&self, mut hit: impl FnMut(&DynamicCollider) -> bool) -> bool {
+    /// The walk-in landmarks' walls, pillars, counters and trees (groups 5
+    /// and 6) never move, so navigation counts them as walls. Without this a
+    /// hunting infected sees a straight line through a landmark's wall and
+    /// presses into it instead of going round to a door.
+    fn landmark_blocks(&self, group: u8, mut hit: impl FnMut(&DynamicCollider) -> bool) -> bool {
         let Ok(shared) = self.2.read() else {
             return false;
         };
         shared
-            .get(&LANDMARK_GROUP)
+            .get(&group)
             .is_some_and(|hulls| hulls.iter().any(&mut hit))
     }
 

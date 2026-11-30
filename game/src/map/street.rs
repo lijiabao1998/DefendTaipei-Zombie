@@ -1037,6 +1037,10 @@ pub fn props(list: &[Prop], min: Vec2, max: Vec2, lod_far: bool, out: &mut Parts
         if p.p.x < min.x || p.p.y < min.y || p.p.x >= max.x || p.p.y >= max.y {
             continue;
         }
+        // v24.17 a walk-in landmark stands here now
+        if super::landmarks::hides(p.p) {
+            continue;
+        }
         let t = place(p.p.x, 0.0, p.p.y, p.ang);
         match p.kind {
             PropKind::Tree(k) => tree(out, t, k),

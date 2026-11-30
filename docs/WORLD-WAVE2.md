@@ -82,7 +82,7 @@ departure briefing, three outbreak alerts (390×844, 800×360 and 320×568), tim
 Continue and corridor ending. It captures real GPU output and laid-out text,
 copies four actual production save checkpoints for independent inspection,
 and compares the retained first-wave file with its pinned SHA-256. The existing
-92-capture native gate and four-image model gate remain separate requirements.
+97-capture native gate and four-image model gate remain separate requirements.
 
 The final revision, required CI results, source-matched APK and evidence are
 recorded after verification. Software GPU rendering and emulator app-frame

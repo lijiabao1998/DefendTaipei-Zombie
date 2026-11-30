@@ -307,3 +307,35 @@ fn nothing_spawns_inside_the_temple_walls() {
     }
     assert!(tried > 200, "only {tried} spots");
 }
+
+/// The same at 西門紅樓 and 剝皮寮: around them the infected arrive by the
+/// doors; none appears in their rooms.
+#[test]
+fn nothing_spawns_inside_the_walk_in_landmarks() {
+    use crate::map::landmarks::{SITES, no_spawn};
+    let world = crate::map::world();
+    let obstacles = crate::map::Obstacles::new(world.clone());
+    let mut rng = Lcg(1117);
+    let mut tried = 0;
+    for site in &SITES {
+        for d in [
+            Vec2::new(0.0, 30.0),
+            Vec2::new(0.0, -30.0),
+            Vec2::new(50.0, 0.0),
+            Vec2::new(-45.0, 0.0),
+        ] {
+            let here = site.origin + d;
+            for _ in 0..200 {
+                if let Some(p) = spawn_spot(&mut rng, here, None, &obstacles, 20.0, 70.0) {
+                    tried += 1;
+                    assert!(!no_spawn(p), "spawned in {:?} at {p:?}", site.kind);
+                }
+                if let Some(p) = spot_around(&mut rng, here, 0.0, None, &obstacles, 10.0, 70.0) {
+                    tried += 1;
+                    assert!(!no_spawn(p), "horde member in {:?} at {p:?}", site.kind);
+                }
+            }
+        }
+    }
+    assert!(tried > 400, "only {tried} spots");
+}

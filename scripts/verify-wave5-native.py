@@ -81,7 +81,7 @@ def verify_png(capture: dict, directory: Path, expected_size: tuple[int, int]) -
 
 def verify_report(report: dict, directory: Path, descriptor: dict) -> None:
     assert report['success'] and report['scope'] in ('full', 'full_sharded'), report
-    assert report['expected_captures'] == len(report['captures']) == 92, report
+    assert report['expected_captures'] == len(report['captures']) == 97, report
     added = [capture for capture in report['captures'] if capture['stage'].startswith('09w')]
     assert [capture['stage'] for capture in added] == [stage for stage, _, _ in STAGES], added
     names = [capture['stage'] for capture in report['captures']]

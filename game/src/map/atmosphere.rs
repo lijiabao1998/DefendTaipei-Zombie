@@ -478,7 +478,10 @@ fn source_stands(w: &super::WorldData, source: LightSource) -> bool {
         LightSource::Sign { building_id } | LightSource::Arcade { building_id, .. } => {
             !w.is_replaced(building_id)
         }
-        LightSource::Street { .. } => true,
+        LightSource::Street { prop_index } => w
+            .props
+            .get(prop_index)
+            .is_none_or(|p| !super::landmarks::hides(p.p)),
     }
 }
 
@@ -654,7 +657,10 @@ fn rain_positions(center: Vec2, elapsed: f32, amount: f32) -> Vec<[f32; 3]> {
         let y =
             (hash(i, 227) * 13.0 - elapsed * (9.0 + hash(i, 761) * 3.0)).rem_euclid(13.0) + 0.35;
         let p = Vec3::new(center.x + x + y * 0.08, y, center.y + z - y * 0.04);
-        if w.live_bld_at(p.xz()).is_some() || super::temple::under_roof(p.xz()) {
+        if w.live_bld_at(p.xz()).is_some()
+            || super::temple::under_roof(p.xz())
+            || super::landmarks::under_roof(p.xz())
+        {
             continue;
         }
         let tail = p + Vec3::new(0.055, 0.68 + hash(i, 349) * 0.34, -0.025);

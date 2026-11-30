@@ -518,12 +518,13 @@ struct Population<'w> {
     difficulty: Res<'w, OutbreakDifficulty>,
 }
 
-/// Nothing appears inside a building. The walk-in temple stands on open
-/// ground (the planned blocks under it are gone at runtime), so its walls are
-/// named here: hordes may follow the survivor in through the doors, but none
-/// spawns in the halls or the courtyard.
+/// Nothing appears inside a building. The walk-in landmarks stand on open
+/// ground (the planned blocks under them are gone at runtime), so their walls
+/// are named here: hordes may follow the survivor in through the doors, but
+/// none spawns in the temple's halls and courtyard, the Red House or the rooms
+/// of 剝皮寮.
 fn no_spawn(p: Vec2) -> bool {
-    crate::map::temple::inside_walls(p)
+    crate::map::temple::inside_walls(p) || crate::map::landmarks::no_spawn(p)
 }
 
 fn spawn_spot(

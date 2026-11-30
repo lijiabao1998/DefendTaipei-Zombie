@@ -24,11 +24,13 @@ pub mod evac;
 pub mod exterior;
 pub mod fortify;
 pub mod interiors;
+pub mod landmarks;
 pub mod roofs;
 pub mod street;
 pub mod temple;
 pub mod textures;
 pub mod upstairs;
+pub mod walkin;
 pub mod wreckage;
 
 use bevy::prelude::*;

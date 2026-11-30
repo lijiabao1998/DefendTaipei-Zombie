@@ -18,7 +18,7 @@
 //!
 //! Local origin is the temple centre; the front faces +Z.
 
-use bevy::math::{Mat4, Vec2, Vec3, Vec4};
+use bevy::math::{Mat4, Vec2, Vec3};
 
 use super::collide::DynamicCollider;
 use super::data::WorldData;
@@ -34,23 +34,19 @@ pub const REACH: f32 = 42.0;
 /// Inside the walls (or hidden behind them) every temple surface above this
 /// height is cut away (Web `setBuildingCut(landmarkCut(..))` at 1.5 m): low
 /// walls, no roofs, ceilings or lanterns overhead. Furniture is never cut.
-pub const CUT_Y: f32 = 1.5;
+pub const CUT_Y: f32 = super::walkin::CUT_Y;
 
 /// Half the size of the cut's box around the walls (Web `landmarkCut`:
 /// ±16.6 × ±20 around the centre).
 pub const CUT_HALF: Vec2 = Vec2::new(16.6, 20.0);
 
+/// The temple's cut box (see [`super::walkin`]).
+pub const CUT: super::walkin::Cut =
+    super::walkin::Cut::ub(ORIGIN, [-CUT_HALF.x, CUT_HALF.x, -CUT_HALF.y, CUT_HALF.y]);
+
 /// Inside the cut's box (strictly).
 pub fn in_cut_box(p: Vec2) -> bool {
-    let l = (p - ORIGIN).abs();
-    l.x < CUT_HALF.x && l.y < CUT_HALF.y
-}
-
-/// How far a point 1 m up shifts along the ground when it is followed down
-/// the (orthographic) view direction to the floor.
-fn view_shear() -> Vec2 {
-    let c = crate::camera::CAM_OFFSET;
-    Vec2::new(c.x, c.z) / c.y
+    CUT.contains(p)
 }
 
 /// What the Web's cut discards at `p` (`occlusion.ts`, `uCutMe`): above
@@ -58,137 +54,14 @@ fn view_shear() -> Vec2 {
 /// the box from the camera. The second rule also takes the eaves and roofs
 /// between the camera and the courtyard.
 pub fn cut_away(p: Vec3) -> bool {
-    let xz = Vec2::new(p.x, p.z);
-    p.y > CUT_Y && (in_cut_box(xz) || in_cut_box(xz - view_shear() * p.y))
+    CUT.cuts(p)
 }
 
-/// `m` as seen from inside, as the Web draws it: whatever [`cut_away`] says is
-/// gone. Triangles are clipped exactly at the cut height, at the box and at
-/// the box's slanted column toward the camera, so what lies clear of both,
-/// such as the arch and its roof, keeps its shape.
+/// `m` as seen from inside, as the Web draws it (see [`super::walkin::Cut::mesh`]):
+/// what lies clear of the box and its column, such as the arch and its roof,
+/// keeps its shape.
 pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
-    #[derive(Clone, Copy)]
-    struct V {
-        p: Vec3,
-        n: Vec3,
-        uv: Vec2,
-        c: Vec4,
-    }
-    /// The half-space `n · p <= d`.
-    #[derive(Clone, Copy)]
-    struct Half {
-        n: Vec3,
-        d: f32,
-    }
-    /// Sutherland–Hodgman against one half-space (keeps the winding).
-    fn clip(poly: &[V], h: Half) -> Vec<V> {
-        let side = |v: &V| h.n.dot(v.p) - h.d;
-        let mut out = Vec::with_capacity(poly.len() + 1);
-        for k in 0..poly.len() {
-            let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
-            let (sa, sb) = (side(&a), side(&b));
-            if sa <= 0.0 {
-                out.push(a);
-            }
-            if (sa <= 0.0) != (sb <= 0.0) {
-                let f = sa / (sa - sb);
-                out.push(V {
-                    p: a.p.lerp(b.p, f),
-                    n: a.n.lerp(b.n, f).normalize_or_zero(),
-                    uv: a.uv.lerp(b.uv, f),
-                    c: a.c.lerp(b.c, f),
-                });
-            }
-        }
-        out
-    }
-    fn push(out: &mut MeshBuf, v: V) -> u32 {
-        out.pos.push(v.p.into());
-        out.nrm.push(v.n.into());
-        out.uv.push(v.uv.into());
-        out.col.push(v.c.into());
-        (out.pos.len() - 1) as u32
-    }
-    let get = |i: u32| {
-        let i = i as usize;
-        V {
-            p: m.pos[i].into(),
-            n: m.nrm[i].into(),
-            uv: m.uv[i].into(),
-            c: m.col[i].into(),
-        }
-    };
-    let (lo, hi) = (ORIGIN - CUT_HALF, ORIGIN + CUT_HALF);
-    let k = view_shear();
-    let half = |n: Vec3, d: f32| Half { n, d };
-    let below = half(Vec3::Y, CUT_Y);
-    let above = half(-Vec3::Y, -CUT_Y);
-    // Outside the box as four convex pieces: west, east, and north and south
-    // of it between those two. `lean`: how far the box shifts per metre up.
-    let outside = |lean: Vec2| -> [Vec<Half>; 4] {
-        let x = Vec3::new(1.0, -lean.x, 0.0);
-        let z = Vec3::new(0.0, -lean.y, 1.0);
-        [
-            vec![half(x, lo.x)],
-            vec![half(-x, -hi.x)],
-            vec![half(-x, -lo.x), half(x, hi.x), half(z, lo.y)],
-            vec![half(-x, -lo.x), half(x, hi.x), half(-z, -hi.y)],
-        ]
-    };
-    // What stays above the cut: outside the box and outside its column toward
-    // the camera, as (at most) sixteen convex pieces.
-    let mut keep_above: Vec<Vec<Half>> = Vec::new();
-    for a in outside(Vec2::ZERO) {
-        for b in outside(k) {
-            let mut sides = vec![above];
-            sides.extend(&a);
-            sides.extend(&b);
-            keep_above.push(sides);
-        }
-    }
-    let mut out = MeshBuf::default();
-    let mut kept = vec![u32::MAX; m.pos.len()];
-    for t in m.idx.chunks_exact(3) {
-        let vs = [get(t[0]), get(t[1]), get(t[2])];
-        let min = vs[0].p.min(vs[1].p).min(vs[2].p);
-        let max = vs[0].p.max(vs[1].p).max(vs[2].p);
-        // the box and its column reach at most this far toward the camera
-        let reach = hi + k * max.y.max(0.0);
-        let near = max.x > lo.x && min.x < reach.x && max.z > lo.y && min.z < reach.y;
-        if max.y <= CUT_Y || !near {
-            for &i in t {
-                if kept[i as usize] == u32::MAX {
-                    kept[i as usize] = push(&mut out, get(i));
-                }
-                out.idx.push(kept[i as usize]);
-            }
-            continue;
-        }
-        let mut pieces = vec![clip(&vs, below)];
-        for sides in &keep_above {
-            let mut piece = vs.to_vec();
-            for &h in sides {
-                piece = clip(&piece, h);
-                if piece.len() < 3 {
-                    break;
-                }
-            }
-            pieces.push(piece);
-        }
-        for poly in pieces {
-            if poly.len() < 3 {
-                continue;
-            }
-            let base = out.pos.len() as u32;
-            for v in &poly {
-                push(&mut out, *v);
-            }
-            for k in 1..poly.len() as u32 - 1 {
-                out.idx.extend_from_slice(&[base, base + k, base + k + 1]);
-            }
-        }
-    }
-    out
+    CUT.mesh(m)
 }
 
 /// Core buildings whose centre lies on the temple or its square are not placed.
@@ -1519,15 +1392,7 @@ fn fade_banyans(
 /// orthographic view). The temple hides the player when that line of sight
 /// crosses the walls' box below the highest ridge.
 pub fn hides_player(p: Vec2) -> bool {
-    let d = crate::camera::CAM_OFFSET.normalize();
-    let mut q = Vec3::new(p.x, 1.1, p.y);
-    while q.y < 13.5 {
-        if in_cut_box(Vec2::new(q.x, q.z)) {
-            return true;
-        }
-        q += d * 0.5;
-    }
-    false
+    CUT.hides(p, 13.5)
 }
 
 /// Inside the walls, or hidden behind them: the whole temple goes shadow-only
@@ -1598,8 +1463,9 @@ mod tests {
     fn the_temple_replaces_its_buildings_only_at_runtime() {
         let w = super::super::world();
         assert!(!w.replaced.is_empty());
-        assert_eq!(w.replaced, replaced_ids(w));
-        for &id in &w.replaced {
+        // the temple's buildings are among all the landmarks' replaced buildings
+        assert!(replaced_ids(w).iter().all(|id| w.is_replaced(*id)));
+        for id in replaced_ids(w) {
             let b = &w.blds[id as usize];
             // the planned building is untouched (ids, doors and walls stay audited)
             assert_eq!(b.id, id);
@@ -1733,7 +1599,8 @@ mod tests {
         };
         let gone = |p: Vec3| {
             let q = Vec2::new(p.x, p.z);
-            p.y > CUT_Y + 1e-3 && (shrunk(q) || shrunk(q - view_shear() * p.y))
+            p.y > CUT_Y + 1e-3
+                && (shrunk(q) || shrunk(q - super::super::walkin::view_shear() * p.y))
         };
         for (name, whole) in [
             ("tiles", &g.tiles),
