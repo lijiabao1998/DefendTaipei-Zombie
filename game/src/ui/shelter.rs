@@ -939,7 +939,7 @@ fn defense_rows(
                 "Infected batter the door every night at 22:30, 01:30 and 04:00. Each plank repairs 30; a barricade (hammer + plank) and \"Board up the windows\" raise the cap.",
             )
         ),
-        tr(lang, "修門（木板 ×1）", "Repair (plank ×1)"),
+        tr(lang, "修門", "Repair"),
         Action::RepairDoor,
         here && damage > 0.0 && inventory.count("plank") > 0,
     )]
