@@ -207,6 +207,10 @@ pub struct Out {
     pub spotted: bool,
     /// A screamer called the horde this tick.
     pub scream: bool,
+    /// Where it was heading this tick (for the navigation field).
+    pub goal: Option<Vec2>,
+    /// Standing at its siege door (`Soldier::post`) and battering it.
+    pub at_door: bool,
 }
 
 fn rnd(rng: &mut Lcg) -> f32 {
@@ -356,7 +360,27 @@ pub fn tick(s: &mut Soldier, c: &Sense, rng: &mut Lcg) -> Out {
     };
     let mut goal: Option<Vec2> = None;
     let mut sp = spec.wander;
+    // A besieging infected (`post` = the shelter doorstep) goes back to the
+    // door whenever it is not chasing someone.
+    if s.post.is_some() && s.state == SolState::Patrol {
+        s.state = SolState::Investigate;
+        s.timer = s.timer.max(30.0);
+    }
     match s.state {
+        SolState::Investigate if s.post.is_some() => {
+            let door = s.post.unwrap_or(s.pos);
+            sp = chase * 0.7;
+            s.timer = s.timer.max(30.0);
+            if door.distance(s.pos) < 1.1 {
+                out.at_door = true;
+                let d = door - s.pos;
+                if d.length_squared() > 1e-4 {
+                    s.dir = d.y.atan2(d.x);
+                }
+            } else {
+                goal = Some(door);
+            }
+        }
         SolState::Patrol => {
             if s.peek_t > 0.0 {
                 s.peek_t -= dt;
@@ -463,6 +487,7 @@ pub fn tick(s: &mut Soldier, c: &Sense, rng: &mut Lcg) -> Out {
         goal = None;
     }
     s.moved = 0.0;
+    out.goal = goal;
     if let Some(g) = goal {
         let gd = g - s.pos;
         let gl = gd.length();
@@ -636,6 +661,30 @@ mod tests {
         assert_ne!(s.state, SolState::Combat);
         assert!(s.pos.distance(Vec2::new(5.0, 0.0)) < 6.0);
         let _ = w;
+    }
+
+    #[test]
+    fn a_besieging_infected_holds_the_doorstep_until_it_sees_someone() {
+        let w = OpenGround;
+        let mut s = infected(EnemyKind::Walker);
+        let door = Vec2::new(12.0, 0.0);
+        s.post = Some(door);
+        // The survivor is hidden (within thinking range): it walks to the door and stays.
+        let c = sense(Vec2::new(-60.0, 0.0), &Wall);
+        let mut rng = Lcg(8);
+        let mut at_door = 0;
+        for _ in 0..600 {
+            at_door += tick(&mut s, &c, &mut rng).at_door as u32;
+        }
+        assert!(s.pos.distance(door) < 1.2, "{:?}", s.pos);
+        assert!(at_door > 300, "battered for {at_door} ticks");
+        assert_eq!(s.state, SolState::Investigate);
+        // Seen up close, it turns on the survivor; then returns to the door.
+        let c = sense(door + Vec2::new(0.0, 2.0), &w);
+        for _ in 0..20 {
+            tick(&mut s, &c, &mut rng);
+        }
+        assert_eq!(s.state, SolState::Combat);
     }
 
     #[test]

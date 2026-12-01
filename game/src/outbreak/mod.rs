@@ -16,6 +16,8 @@
 //!   it; nothing cures it. At 100 % the survivor turns.
 
 pub mod ai;
+pub mod nav;
+pub mod siege;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -71,6 +73,14 @@ pub struct OutbreakState {
     pub turned: bool,
     /// Story beats already shown (first sighting, first bite, stage notices…).
     pub seen: Vec<String>,
+    /// Wave 4: damage on the shelter door (0 = intact).
+    pub door_damage: f32,
+    /// Siege waves already handled (their game minute).
+    pub siege_waves: Vec<u32>,
+    /// Times the infected have broken into the shelter.
+    pub breaches: u32,
+    /// Companions carrying the infection.
+    pub companions: Vec<siege::CompanionInfection>,
     /// Last game minute the infection clock processed (transient between frames).
     #[serde(skip)]
     pub last_min: Option<f32>,
@@ -169,6 +179,11 @@ impl OutbreakState {
     /// Advances the infection by `minutes` of game time ending at `now`.
     /// Returns the (hp, thirst, fatigue) change for the body.
     pub fn advance(&mut self, minutes: f32, now: f32) -> (f32, f32, f32) {
+        self.advance_at(minutes, now, 1.0)
+    }
+
+    /// [`advance`](Self::advance) with the difficulty's infection speed.
+    pub fn advance_at(&mut self, minutes: f32, now: f32, speed: f32) -> (f32, f32, f32) {
         if minutes <= 0.0 || self.infection <= 0.0 || self.turned {
             return (0.0, 0.0, 0.0);
         }
@@ -177,7 +192,8 @@ impl OutbreakState {
         // The antiviral holds the course of the disease and its symptoms.
         let start = now - minutes;
         let free = (now - self.suppressed_until.max(start)).clamp(0.0, minutes) / 60.0;
-        self.infection = (self.infection + growth_per_hour(self.infection) * free).min(100.0);
+        self.infection =
+            (self.infection + growth_per_hour(self.infection) * speed.max(0.0) * free).min(100.0);
         if self.infection >= 100.0 {
             self.turned = true;
         }
@@ -200,6 +216,63 @@ impl OutbreakState {
             && self.suppressed_until >= 0.0
             && self.seen.len() <= 64
             && self.seen.iter().all(|k| k.len() <= 32)
+            && self.door_damage.is_finite()
+            && (0.0..=1000.0).contains(&self.door_damage)
+            && self.siege_waves.len() <= 64
+            && self.companions.len() <= 8
+            && self
+                .companions
+                .iter()
+                .all(siege::CompanionInfection::is_valid)
+    }
+}
+
+// ── Difficulty ──────────────────────────────────────────────────────────
+
+/// Player-chosen outbreak difficulty (device preference, not saved per run).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutbreakDifficulty {
+    /// Multiplies the street population and siege waves.
+    pub density: f32,
+    /// Multiplies how fast infection grows (survivor and companions).
+    pub infection_speed: f32,
+}
+
+impl Default for OutbreakDifficulty {
+    fn default() -> Self {
+        Self {
+            density: 1.0,
+            infection_speed: 1.0,
+        }
+    }
+}
+
+impl OutbreakDifficulty {
+    pub const DENSITIES: [f32; 4] = [0.6, 1.0, 1.4, 1.8];
+    pub const SPEEDS: [f32; 3] = [0.6, 1.0, 1.5];
+
+    /// Snaps stored values to the offered choices.
+    pub fn sanitize(self) -> Self {
+        let snap = |v: f32, options: &[f32]| {
+            options
+                .iter()
+                .copied()
+                .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+                .unwrap_or(1.0)
+        };
+        Self {
+            density: if self.density.is_finite() {
+                snap(self.density, &Self::DENSITIES)
+            } else {
+                1.0
+            },
+            infection_speed: if self.infection_speed.is_finite() {
+                snap(self.infection_speed, &Self::SPEEDS)
+            } else {
+                1.0
+            },
+        }
     }
 }
 
@@ -365,6 +438,9 @@ impl Plugin for OutbreakPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OutbreakState>()
             .init_resource::<OutbreakDirector>()
+            .init_resource::<OutbreakDifficulty>()
+            .init_resource::<NavFields>()
+            .init_resource::<siege::SiegeRuntime>()
             .add_message::<ItemConsumed>()
             .add_message::<StartGame>()
             .add_message::<LoadCompleted>()
@@ -378,8 +454,12 @@ impl Plugin for OutbreakPlugin {
                 (
                     reset_runs,
                     (
+                        siege::siege_schedule,
                         director,
+                        refresh_nav,
                         infected_think,
+                        siege::siege_doors,
+                        siege::siege_bites,
                         militia_defend,
                         separate_infected,
                         vehicle_ram,
@@ -388,6 +468,7 @@ impl Plugin for OutbreakPlugin {
                         .chain()
                         .run_if(outbreak_running),
                     infection_clock,
+                    siege::companion_clock,
                     treatments,
                     count_down,
                 )
@@ -434,6 +515,7 @@ struct Population<'w> {
     sectors: Option<Res<'w, crate::sectors::SectorStatus>>,
     obstacles: Option<Res<'w, Obstacles>>,
     stance: Res<'w, PlayerStance>,
+    difficulty: Res<'w, OutbreakDifficulty>,
 }
 
 fn spawn_spot(
@@ -468,6 +550,19 @@ pub fn horde_spot(
     home: Option<Vec2>,
     obstacles: &Obstacles,
 ) -> Option<Vec2> {
+    spot_around(rng, here, side, home, obstacles, 46.0, 70.0)
+}
+
+/// An unseen open spot `min..max` m from `here`, preferring the `side` arc.
+pub fn spot_around(
+    rng: &mut Lcg,
+    here: Vec2,
+    side: f32,
+    home: Option<Vec2>,
+    obstacles: &Obstacles,
+    min: f32,
+    max: f32,
+) -> Option<Vec2> {
     for attempt in 0..24 {
         let spread = if attempt < 14 {
             1.6
@@ -475,7 +570,7 @@ pub fn horde_spot(
             std::f32::consts::TAU
         };
         let a = side + (rng.next_f32() - 0.5) * spread;
-        let r = 46.0 + rng.next_f32() * 24.0;
+        let r = min + rng.next_f32() * (max - min);
         let p = here + Vec2::from_angle(a) * r;
         if home.is_some_and(|h| h.distance(p) < HOME_CLEAR)
             || obstacles.blocked(p, 0.6)
@@ -526,7 +621,10 @@ fn director(
     }
     let night = world.env.night;
     let reclaimed_here = world.sectors.as_ref().is_some_and(|s| s.reclaimed_here);
-    let target = target_population(world.shelter.day, night, reclaimed_here, world.env.rain);
+    let target = ((target_population(world.shelter.day, night, reclaimed_here, world.env.rain)
+        as f32
+        * world.difficulty.density) as usize)
+        .min(MAX_INFECTED);
     director.target = target;
     let Some(obstacles) = world.obstacles.as_deref() else {
         return;
@@ -586,6 +684,54 @@ fn director(
     }
 }
 
+/// Navigation fields (runtime only): one around the survivor for hunters,
+/// one around the shelter doorstep for a live siege.
+#[derive(Resource, Default)]
+pub struct NavFields {
+    pub player: Option<nav::FlowField>,
+    pub siege: Option<nav::FlowField>,
+    clock: f32,
+    player_built: f32,
+}
+
+impl NavFields {
+    pub fn set_siege(&mut self, field: nav::FlowField) {
+        self.siege = Some(field);
+    }
+}
+
+/// Rebuilds the survivor's field when someone is hunting them and they have moved.
+fn refresh_nav(
+    time: Res<Time>,
+    mut nav: ResMut<NavFields>,
+    obstacles: Option<Res<Obstacles>>,
+    player: Query<&Transform, With<Player>>,
+    infected: Query<&Enemy, With<Infected>>,
+) {
+    nav.clock += time.delta_secs();
+    let (Some(obstacles), Ok(player)) = (obstacles, player.single()) else {
+        return;
+    };
+    let here = player.translation.xz();
+    let hunted = infected.iter().any(|e| {
+        e.0.alive()
+            && e.0.post.is_none()
+            && matches!(e.0.state, SolState::Combat | SolState::Investigate)
+            && e.0.pos.distance(here) < 42.0
+    });
+    if !hunted {
+        return;
+    }
+    let moved = nav
+        .player
+        .as_ref()
+        .is_none_or(|f| f.target.distance(here) > 2.5);
+    if moved && nav.clock - nav.player_built > 1.0 {
+        nav.player = Some(nav::FlowField::build(&obstacles, here, 40.0, 1.5));
+        nav.player_built = nav.clock;
+    }
+}
+
 #[derive(SystemParam)]
 struct ThinkWorld<'w> {
     time: Res<'w, Time>,
@@ -595,6 +741,7 @@ struct ThinkWorld<'w> {
     obstacles: Option<Res<'w, Obstacles>>,
     vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
     lang: Res<'w, Language>,
+    nav: Res<'w, NavFields>,
 }
 
 #[derive(SystemParam)]
@@ -604,6 +751,7 @@ struct ThinkOut<'w> {
     died: MessageWriter<'w, EnemyDied>,
     sound: MessageWriter<'w, crate::audio::SfxEvent>,
     notice: ResMut<'w, WorldNotice>,
+    siege: ResMut<'w, siege::SiegeRuntime>,
 }
 
 fn infected_think(
@@ -677,6 +825,7 @@ fn infected_think(
     // The nearest audible infected, for the crowd's groans (hunters first).
     let mut voice: Option<(f32, u32)> = None;
     let mut rng = Lcg(director.rng.0 ^ 0x5bd1_e995);
+    out.siege.bangers.clear();
     for (_, mut enemy, mut tf, infected) in &mut enemies {
         if !infected {
             continue;
@@ -734,7 +883,33 @@ fn infected_think(
         let previous = s.pos;
         let result = ai::tick(s, &c, &mut rng);
         if let Some(obstacles) = w.obstacles.as_deref() {
+            // No straight line to the goal: follow the navigation field instead.
+            if let Some(goal) = result.goal {
+                let step = s.pos - previous;
+                let field = if s.post.is_some() {
+                    w.nav
+                        .siege
+                        .as_ref()
+                        .filter(|f| f.target.distance(goal) < 2.0)
+                } else {
+                    w.nav
+                        .player
+                        .as_ref()
+                        .filter(|f| f.target.distance(goal) < 6.0)
+                };
+                if step.length_squared() > 1e-8
+                    && let Some(field) = field
+                    && !obstacles.los(previous, goal)
+                    && let Some(dir) = field.direction(previous, obstacles)
+                {
+                    s.pos = previous + dir * step.length();
+                    s.dir = dir.to_angle();
+                }
+            }
             s.pos = steer_around(obstacles, previous, s.pos, &mut s.slot, &mut s.dir);
+        }
+        if result.at_door {
+            out.siege.bangers.push((s.kind, s.pos));
         }
         tf.translation.x = s.pos.x;
         tf.translation.z = s.pos.y;
@@ -1150,6 +1325,7 @@ fn noise_heat(mut shots: MessageReader<Gunshot>, mut director: ResMut<OutbreakDi
 
 #[derive(SystemParam)]
 struct Body2<'w> {
+    difficulty: Res<'w, OutbreakDifficulty>,
     game: ResMut<'w, GameState>,
     needs: Option<ResMut<'w, PlayerNeeds>>,
     notice: ResMut<'w, WorldNotice>,
@@ -1179,7 +1355,8 @@ fn infection_clock(
         return;
     }
     let stage = outbreak.stage();
-    let (hp, thirst, fatigue) = outbreak.advance(minutes, now);
+    let speed = body.difficulty.infection_speed;
+    let (hp, thirst, fatigue) = outbreak.advance_at(minutes, now, speed);
     if hp != 0.0 {
         body.game.hp = (body.game.hp + hp).max(0.0);
     }

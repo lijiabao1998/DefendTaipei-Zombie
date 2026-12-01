@@ -92,6 +92,12 @@ pub(super) enum Action {
     Barricade,
     /// An option of the open conversation card, by index.
     Talk(usize),
+    /// Wave 4: patch the shelter door with a plank.
+    RepairDoor,
+    /// Give companion (id) an antiviral.
+    Treat(String),
+    /// Isolate / release companion (id).
+    Isolate(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -536,9 +542,20 @@ fn shelter_rows(
     inventory: &Inventory,
     pos: [f32; 2],
     lang: Language,
+    extras: &PanelExtras,
 ) -> Vec<Row> {
     let here = shelter.at_home(pos);
     let mut rows = Vec::new();
+    if let Some(outbreak) = extras.outbreak {
+        rows.extend(defense_rows(
+            shelter,
+            inventory,
+            outbreak,
+            extras.home_barricaded,
+            here,
+            lang,
+        ));
+    }
     if !here {
         let home = shelter.home.map_or_else(
             || tr(lang, "尚未設定住處", "Home not set").to_string(),
@@ -627,12 +644,74 @@ fn shelter_rows(
                 ),
             }
         };
+        let infection = extras
+            .outbreak
+            .and_then(|o| o.companions.iter().find(|c| c.id == survivor.id))
+            .filter(|c| c.infection > 0.0 && survivor.here && !survivor.dead);
+        let status = match infection {
+            Some(c) => format!(
+                "{status}\n{} {:.0}%·{}{}{}",
+                tr(lang, "感染", "Infected"),
+                c.infection.ceil(),
+                crate::outbreak::Stage::of(c.infection).label(lang),
+                if c.isolated {
+                    tr(lang, "·隔離中", " · isolated")
+                } else {
+                    ""
+                },
+                if extras.outbreak.is_some_and(|_| c.held_until > 0.0) {
+                    tr(lang, "·用過藥", " · treated")
+                } else {
+                    ""
+                }
+            ),
+            None => status,
+        };
         rows.push(Row::text(format!(
             "{} · {}\n{}",
             survivor.name(lang),
             survivor.role(lang),
             status
         )));
+        if let Some(c) = infection {
+            let doses = inventory.count("antiviral") + shelter.stash.count("antiviral");
+            rows.push(Row::action(
+                match lang {
+                    Language::ZhTw => format!(
+                        "給{}一劑廣效抗病毒劑（背包＋存糧 ×{doses}）：感染 −40%，十小時內不惡化。",
+                        survivor.name(lang)
+                    ),
+                    Language::En => format!(
+                        "Give {} a broad-spectrum antiviral (pack + stockpile ×{doses}): infection −40 %, held for ten hours.",
+                        survivor.name(lang)
+                    ),
+                },
+                tr(lang, "給藥", "Treat"),
+                Action::Treat(survivor.id.clone()),
+                here && doses > 0,
+            ));
+            rows.push(Row::action(
+                match lang {
+                    Language::ZhTw => format!(
+                        "{}{}。隔離後，屍變時不會咬傷其他人，但心情會變差。",
+                        survivor.name(lang),
+                        if c.isolated { "正在隔離" } else { "沒有隔離" }
+                    ),
+                    Language::En => format!(
+                        "{} is {}. Isolated, a turning companion cannot bite anyone else, but morale suffers.",
+                        survivor.name(lang),
+                        if c.isolated { "isolated" } else { "not isolated" }
+                    ),
+                },
+                if c.isolated {
+                    tr(lang, "解除隔離", "Release")
+                } else {
+                    tr(lang, "隔離", "Isolate")
+                },
+                Action::Isolate(survivor.id.clone()),
+                here,
+            ));
+        }
     }
     let mut stock = shelter
         .stash
@@ -795,6 +874,52 @@ struct PanelExtras<'a> {
     loot: Option<(&'a ScavengeSession, &'a ScavengeState)>,
     door: Option<bool>,
     talk: Option<&'a crate::dialogue::DialogueCard>,
+    /// Wave 4: the outbreak record and whether the shelter door is barricaded.
+    outbreak: Option<&'a crate::outbreak::OutbreakState>,
+    home_barricaded: bool,
+}
+
+/// Wave 4: the shelter door's state and its repair.
+fn defense_rows(
+    shelter: &Shelter,
+    inventory: &Inventory,
+    outbreak: &crate::outbreak::OutbreakState,
+    barricaded: bool,
+    here: bool,
+    lang: Language,
+) -> Vec<Row> {
+    let max = crate::outbreak::siege::shelter_door_max(shelter, barricaded);
+    let damage = outbreak.door_damage.min(max);
+    let broken = damage >= max;
+    let state = format!(
+        "{} {:.0}/{:.0}{}{}",
+        tr(lang, "避難所大門 耐久", "Shelter door"),
+        max - damage,
+        max,
+        if barricaded {
+            tr(lang, " · 已封門", " · barricaded")
+        } else {
+            ""
+        },
+        if broken {
+            tr(lang, " · 已撞壞", " · broken")
+        } else {
+            ""
+        }
+    );
+    vec![Row::action(
+        format!(
+            "{state}\n{}",
+            tr(
+                lang,
+                "每晚 22:30、01:30、04:00 都有感染者來撞門。每塊木板修復 30 點；封門（槌子＋木板）與「釘木板封窗」會提高耐久上限。",
+                "Infected batter the door every night at 22:30, 01:30 and 04:00. Each plank repairs 30; a barricade (hammer + plank) and \"Board up the windows\" raise the cap.",
+            )
+        ),
+        tr(lang, "修門（木板 ×1）", "Repair (plank ×1)"),
+        Action::RepairDoor,
+        here && damage > 0.0 && inventory.count("plank") > 0,
+    )]
 }
 
 fn talk_rows(card: Option<&crate::dialogue::DialogueCard>) -> Vec<Row> {
@@ -1006,7 +1131,7 @@ fn make_frame(
     let available_h = (status_y - y - 4.0).max(42.0);
     let rows = match view {
         View::Inventory => inventory_rows(inventory, campaign, lang, extras.door),
-        View::Shelter => shelter_rows(shelter, inventory, pos, lang),
+        View::Shelter => shelter_rows(shelter, inventory, pos, lang, &extras),
         View::Trade => trade_rows(shelter, inventory, pos, lang),
         View::Moral => moral_rows(inventory, lang),
         View::Talk => talk_rows(extras.talk),
@@ -1131,6 +1256,7 @@ pub(super) struct PanelWorld<'w, 's> {
     scavenge: ResMut<'w, ScavengeSession>,
     progress: Option<Res<'w, ScavengeState>>,
     obstacles: Option<Res<'w, crate::map::Obstacles>>,
+    outbreak: Option<ResMut<'w, crate::outbreak::OutbreakState>>,
 }
 
 pub(super) fn drive_panels(
@@ -1167,7 +1293,11 @@ pub(super) fn drive_panels(
         mut scavenge,
         progress,
         obstacles,
+        mut outbreak,
     } = world;
+    let home_barricaded = obstacles.as_deref().is_some_and(|o| {
+        crate::outbreak::siege::home_door().is_some_and(|(id, _)| o.doors().is_barricaded(id))
+    });
     let previous_view = state.view;
     if flow.get() != &GameFlow::Playing || pause.0 {
         state.view = None;
@@ -1232,6 +1362,8 @@ pub(super) fn drive_panels(
                     .map(|door| obstacles.doors().is_barricaded(door.id))
             }),
             talk: dialogue.0.as_ref(),
+            outbreak: outbreak.as_deref(),
+            home_barricaded,
         },
     );
     apply_interaction_label(&mut frame, hint.as_deref());
@@ -1396,6 +1528,79 @@ pub(super) fn drive_panels(
         Some(Action::Barricade) => {
             world_actions.write(WorldAction::Barricade);
         }
+        Some(Action::RepairDoor) => {
+            if let Some(outbreak) = outbreak.as_deref_mut() {
+                notice.text = if !shelter.at_home(pos) {
+                    tr(
+                        *lang,
+                        "回到避難所才能修門。",
+                        "Return to the shelter to repair the door.",
+                    )
+                    .to_owned()
+                } else {
+                    match crate::outbreak::siege::repair_door(
+                        &mut outbreak.door_damage,
+                        &mut inventory,
+                    ) {
+                        Ok(fixed) => {
+                            sound.write(SfxEvent::Build);
+                            let max =
+                                crate::outbreak::siege::shelter_door_max(&shelter, home_barricaded);
+                            format!(
+                                "{} +{fixed:.0} · {:.0}/{max:.0}",
+                                tr(*lang, "修好了門板", "Door repaired"),
+                                max - outbreak.door_damage.min(max)
+                            )
+                        }
+                        Err(error) => error.message(*lang).to_owned(),
+                    }
+                };
+            }
+        }
+        Some(Action::Treat(id)) => {
+            if let Some(outbreak) = outbreak.as_deref_mut() {
+                let now = campaign.game_min;
+                let shelter = &mut *shelter;
+                notice.text = match crate::outbreak::siege::treat_companion(
+                    &mut outbreak.companions,
+                    &id,
+                    &mut inventory,
+                    &mut shelter.stash,
+                    now,
+                ) {
+                    Ok(left) => {
+                        sound.write(SfxEvent::Heal);
+                        format!(
+                            "{} {left:.0}%",
+                            tr(*lang, "用了抗病毒劑。感染", "Antiviral given. Infection")
+                        )
+                    }
+                    Err(error) => error.message(*lang).to_owned(),
+                };
+            }
+        }
+        Some(Action::Isolate(id)) => {
+            if let Some(outbreak) = outbreak.as_deref_mut()
+                && let Some(isolated) =
+                    crate::outbreak::siege::toggle_isolation(&mut outbreak.companions, &id)
+            {
+                sound.write(SfxEvent::Ui { confirm: true });
+                notice.text = tr(
+                    *lang,
+                    if isolated {
+                        "已隔離。"
+                    } else {
+                        "已解除隔離。"
+                    },
+                    if isolated {
+                        "Isolated."
+                    } else {
+                        "Released from isolation."
+                    },
+                )
+                .to_owned();
+            }
+        }
         None => {}
     }
     if state.view != Some(View::Scavenge) {
@@ -1424,6 +1629,7 @@ pub(super) struct PanelRenderWorld<'w> {
     obstacles: Option<Res<'w, crate::map::Obstacles>>,
     controls: Option<Res<'w, crate::input::ControlPreferences>>,
     dialogue: Option<Res<'w, crate::dialogue::Dialogue>>,
+    outbreak: Option<Res<'w, crate::outbreak::OutbreakState>>,
 }
 
 pub(super) fn render_panels(
@@ -1453,7 +1659,11 @@ pub(super) fn render_panels(
         obstacles,
         controls,
         dialogue,
+        outbreak,
     } = world;
+    let home_barricaded = obstacles.as_deref().is_some_and(|o| {
+        crate::outbreak::siege::home_door().is_some_and(|(id, _)| o.doors().is_barricaded(id))
+    });
     let mut frame =
         if flow.get() == &GameFlow::Playing && !pause.0 && !map.as_ref().is_some_and(|m| m.0) {
             let viewport = windows
@@ -1479,6 +1689,8 @@ pub(super) fn render_panels(
                             .map(|door| obstacles.doors().is_barricaded(door.id))
                     }),
                     talk: dialogue.as_deref().and_then(|d| d.0.as_ref()),
+                    outbreak: outbreak.as_deref(),
+                    home_barricaded,
                 },
             )
         } else {
