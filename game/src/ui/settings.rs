@@ -31,6 +31,8 @@ pub(crate) enum SettingsPage {
     Game,
     Performance,
     Controls,
+    /// Wave 4: outbreak difficulty, opened from the Game page.
+    Outbreak,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PerformanceSection {
@@ -68,6 +70,9 @@ pub(crate) enum SettingsAction {
     Preview(AudioCategory),
     Language(Language),
     DayHours(u8),
+    /// Outbreak difficulty: street/siege density, infection speed.
+    Density(f32),
+    InfectionSpeed(f32),
     ControlsSection(ControlsSection),
     Vibration,
     PreviewHaptic,
@@ -97,6 +102,7 @@ pub(super) enum PerformanceLiveText {
 struct RenderKey {
     viewport: Vec2,
     page: SettingsPage,
+    difficulty: crate::outbreak::OutbreakDifficulty,
     performance_section: PerformanceSection,
     performance: PerformancePreferences,
     controls: ControlPreferences,
@@ -138,6 +144,9 @@ pub(crate) struct SettingsLayout {
     pub languages: [ScreenRect; 2],
     pub durations: [ScreenRect; 3],
     pub controls_open: ScreenRect,
+    pub outbreak_open: ScreenRect,
+    pub densities: [ScreenRect; 4],
+    pub speeds: [ScreenRect; 3],
     pub reset: ScreenRect,
     pub close: ScreenRect,
     status: ScreenRect,
@@ -301,12 +310,22 @@ pub(crate) fn settings_layout(viewport: Vec2) -> SettingsLayout {
         capture.width(),
         action_h,
     );
-    let controls_open = ScreenRect::new(
-        detail.min.x,
-        detail.min.y,
-        detail.width(),
-        if short { 28.0 } else { 38.0 },
-    );
+    // Controls and the outbreak page share the row under the day lengths.
+    let open_w = (detail.width() - 8.0) * 0.5;
+    let open_h = if short { 28.0 } else { 38.0 };
+    let controls_open = ScreenRect::new(detail.min.x, detail.min.y, open_w, open_h);
+    let outbreak_open = ScreenRect::new(detail.min.x + open_w + 8.0, detail.min.y, open_w, open_h);
+    // The outbreak page reuses the language and day-length rows.
+    let density_w = (w - 24.0) / 4.0;
+    let densities = std::array::from_fn(|i| {
+        ScreenRect::new(
+            x + i as f32 * (density_w + 8.0),
+            top + 22.0,
+            density_w,
+            40.0,
+        )
+    });
+    let speeds = durations;
     SettingsLayout {
         frame,
         tabs,
@@ -328,6 +347,9 @@ pub(crate) fn settings_layout(viewport: Vec2) -> SettingsLayout {
         languages,
         durations,
         controls_open,
+        outbreak_open,
+        densities,
+        speeds,
         reset,
         close,
         status,
@@ -690,9 +712,27 @@ fn hit(
                 });
             }
         }
+    } else if page == SettingsPage::Outbreak {
+        for (i, rect) in layout.densities.iter().enumerate() {
+            if rect.contains(point) {
+                return Some(SettingsAction::Density(
+                    crate::outbreak::OutbreakDifficulty::DENSITIES[i],
+                ));
+            }
+        }
+        for (i, rect) in layout.speeds.iter().enumerate() {
+            if rect.contains(point) {
+                return Some(SettingsAction::InfectionSpeed(
+                    crate::outbreak::OutbreakDifficulty::SPEEDS[i],
+                ));
+            }
+        }
     } else if page == SettingsPage::Game {
         if layout.controls_open.contains(point) {
             return Some(SettingsAction::Page(SettingsPage::Controls));
+        }
+        if layout.outbreak_open.contains(point) {
+            return Some(SettingsAction::Page(SettingsPage::Outbreak));
         }
         for (i, rect) in layout.languages.iter().enumerate() {
             if rect.contains(point) {
@@ -948,6 +988,7 @@ pub(super) fn apply_actions(
     mut language: ResMut<Language>,
     mut sfx: MessageWriter<SfxEvent>,
     mut flush: MessageWriter<FlushSettings>,
+    mut difficulty: Option<ResMut<crate::outbreak::OutbreakDifficulty>>,
 ) {
     for event in events.read() {
         if matches!(event, SettingsAction::Open)
@@ -1006,6 +1047,22 @@ pub(super) fn apply_actions(
                 println!("DTSETTINGS action=preview category={category:?}");
             }
             SettingsAction::Language(value) => *language = value,
+            SettingsAction::Density(value) => {
+                if let Some(difficulty) = difficulty.as_deref_mut() {
+                    difficulty.density = value;
+                    *difficulty = difficulty.sanitize();
+                    println!("DTSETTINGS action=density value={value}");
+                    sfx.write(SfxEvent::Ui { confirm: true });
+                }
+            }
+            SettingsAction::InfectionSpeed(value) => {
+                if let Some(difficulty) = difficulty.as_deref_mut() {
+                    difficulty.infection_speed = value;
+                    *difficulty = difficulty.sanitize();
+                    println!("DTSETTINGS action=infection_speed value={value}");
+                    sfx.write(SfxEvent::Ui { confirm: true });
+                }
+            }
             SettingsAction::DayHours(value) if matches!(value, 1 | 2 | 4) => {
                 preferences.day_hours = value;
                 println!("DTSETTINGS action=day_hours value={value}");
@@ -1128,6 +1185,11 @@ pub(super) fn apply_actions(
                     state.binding_capture = None;
                     state.binding_notice.clear();
                 }
+                SettingsPage::Outbreak => {
+                    if let Some(difficulty) = difficulty.as_deref_mut() {
+                        *difficulty = crate::outbreak::OutbreakDifficulty::default();
+                    }
+                }
             },
             _ => {}
         }
@@ -1138,11 +1200,96 @@ const PANEL: Color = Color::srgb(0.06, 0.075, 0.07);
 const GOLD: Color = Color::srgb(0.82, 0.68, 0.4);
 const PAPER: Color = Color::srgb(0.94, 0.91, 0.82);
 const MUTED: Color = Color::srgb(0.64, 0.68, 0.62);
+/// Wave 4: how many infected roam (and besiege the shelter) and how fast infection grows.
+fn render_outbreak(
+    root: &mut ChildSpawnerCommands,
+    l: &SettingsLayout,
+    difficulty: crate::outbreak::OutbreakDifficulty,
+    lang: Language,
+    short: bool,
+    font: &UiFont,
+) {
+    let w = l.frame.width() - 24.0;
+    label(
+        root,
+        ScreenRect::new(l.densities[0].min.x, l.densities[0].min.y - 21.0, w, 18.0),
+        tr(
+            lang,
+            "街上的感染者數量（也影響夜間圍攻）",
+            "Infected on the streets (and night sieges)",
+        ),
+        13.0,
+        PAPER,
+        font,
+    );
+    let densities = [
+        tr(lang, "少", "Few"),
+        tr(lang, "標準", "Standard"),
+        tr(lang, "多", "Many"),
+        tr(lang, "極多", "Swarming"),
+    ];
+    for (i, title) in densities.iter().enumerate() {
+        let chosen =
+            (crate::outbreak::OutbreakDifficulty::DENSITIES[i] - difficulty.density).abs() < 0.01;
+        button(
+            root,
+            l.densities[i],
+            title,
+            if chosen { GOLD } else { MUTED },
+            font,
+        );
+    }
+    label(
+        root,
+        ScreenRect::new(l.speeds[0].min.x, l.speeds[0].min.y - 22.0, w, 20.0),
+        tr(
+            lang,
+            "感染惡化速度（你和同伴）",
+            "Infection speed (you and companions)",
+        ),
+        13.0,
+        PAPER,
+        font,
+    );
+    let speeds = [
+        tr(lang, "慢", "Slow"),
+        tr(lang, "標準", "Standard"),
+        tr(lang, "快", "Fast"),
+    ];
+    for (i, title) in speeds.iter().enumerate() {
+        let chosen = (crate::outbreak::OutbreakDifficulty::SPEEDS[i] - difficulty.infection_speed)
+            .abs()
+            < 0.01;
+        button(
+            root,
+            l.speeds[i],
+            title,
+            if chosen { GOLD } else { MUTED },
+            font,
+        );
+    }
+    bounded_label(
+        root,
+        l.detail,
+        tr(
+            lang,
+            "立即生效並自動儲存。數量影響街上的族群與夜裡來撞門的屍群；速度影響被咬後惡化的快慢。",
+            "Applies now and saves automatically. Numbers set the street population and the crowds at your door at night; speed sets how fast a bite worsens.",
+        ),
+        if short { 10.0 } else { 13.0 },
+        MUTED,
+        font,
+    );
+}
+
 pub(super) fn render(
     mut commands: Commands,
     state: Res<SettingsUi>,
     audio: Res<AudioSettings>,
-    preferences: Res<GamePreferences>,
+    (preferences, difficulty): (
+        Res<GamePreferences>,
+        Option<Res<crate::outbreak::OutbreakDifficulty>>,
+    ),
     performance: Res<PerformancePreferences>,
     controls: Res<ControlPreferences>,
     performance_status: Option<Res<PerformanceStatus>>,
@@ -1169,6 +1316,7 @@ pub(super) fn render(
     let key = RenderKey {
         viewport,
         page: state.page,
+        difficulty: difficulty.as_deref().copied().unwrap_or_default(),
         performance_section: state.performance_section,
         performance: *performance,
         controls: (*controls).clone(),
@@ -1238,7 +1386,7 @@ pub(super) fn render(
     commands.spawn((SettingsRoot,Node{position_type:PositionType::Absolute,width:percent(100.0),height:percent(100.0),..default()},BackgroundColor(Color::srgba(0.01,0.015,0.012,0.96)),GlobalZIndex(90))).with_children(|root|{
         root.spawn((node(l.frame),BackgroundColor(PANEL),BorderColor::all(GOLD)));
         label(root,ScreenRect::new(l.frame.min.x+12.0,l.frame.min.y+4.0,l.frame.width()-24.0,28.0),tr(lang,"設定","Settings"),if short{20.0}else{24.0},PAPER,&font);
-        for(i,title)in [tr(lang,"聲音","Audio"),tr(lang,"遊戲","Game"),tr(lang,"效能","Performance")].iter().enumerate(){button(root,l.tabs[i],title,if [SettingsPage::Audio,SettingsPage::Game,SettingsPage::Performance][i]==state.page || (i==1 && state.page==SettingsPage::Controls){GOLD}else{MUTED},&font);}
+        for(i,title)in [tr(lang,"聲音","Audio"),tr(lang,"遊戲","Game"),tr(lang,"效能","Performance")].iter().enumerate(){button(root,l.tabs[i],title,if [SettingsPage::Audio,SettingsPage::Game,SettingsPage::Performance][i]==state.page || (i==1 && matches!(state.page,SettingsPage::Controls|SettingsPage::Outbreak)){GOLD}else{MUTED},&font);}
         if state.page==SettingsPage::Audio{
             let names=[tr(lang,"總音量","Master"),tr(lang,"音效","Effects"),tr(lang,"音樂／環境","Music / ambience"),tr(lang,"廣播音效","Radio effects")];
             for(i,name)in names.iter().enumerate(){let value=volume(&audio,i);label(root,l.labels[i],&format!("{name}    {:.0}%",value*100.0),13.0,PAPER,&font);button(root,l.minus[i],"−",MUTED,&font);button(root,l.plus[i],"+",MUTED,&font);let bar=l.sliders[i];root.spawn((node(ScreenRect::new(bar.min.x,bar.min.y+15.0,bar.width(),6.0)),BackgroundColor(Color::srgb(0.19,0.23,0.2))));root.spawn((node(ScreenRect::new(bar.min.x,bar.min.y+15.0,bar.width()*value,6.0)),BackgroundColor(GOLD)));root.spawn((node(ScreenRect::new((bar.min.x+bar.width()*value-7.0).clamp(bar.min.x,bar.max.x-14.0),bar.min.y+5.0,14.0,26.0)),BackgroundColor(PAPER)));}
@@ -1251,10 +1399,12 @@ pub(super) fn render(
             for(i,hours)in [1,2,4].iter().enumerate(){button(root,l.durations[i],&format!("{} {}",hours,tr(lang,"小時",if *hours==1{"hour"}else{"hours"})),if preferences.day_hours==*hours{GOLD}else{MUTED},&font);}
             let text=if let Some(hours)=key.active_day_hours {format!("{} {} {}。{}",tr(lang,"本局維持","This run keeps"),hours,tr(lang,"小時",if hours==1{"hour"}else{"hours"}),tr(lang,"下次出發時套用新設定。","The new value applies on your next departure."))}else{tr(lang,"日長只在開始新局時套用，繼續遊戲保留原設定。","Day length applies when starting a new run. Continue keeps the saved value.").to_owned()};
             button(root,l.controls_open,tr(lang,"操作設定","Controls"),GOLD,&font);
+            button(root,l.outbreak_open,tr(lang,"感染者難度","Outbreak"),GOLD,&font);
             let detail=ScreenRect::new(l.detail.min.x,l.controls_open.max.y+4.0,l.detail.width(),(l.detail.max.y-l.controls_open.max.y-4.0).max(0.0));
             bounded_label(root,detail,&text,if short{10.0}else{13.0},MUTED,&font);
         }
         if state.page==SettingsPage::Controls { render_controls(root,&l,viewport,&state,&controls,lang,&font); }
+        if state.page==SettingsPage::Outbreak { render_outbreak(root,&l,key.difficulty,lang,short,&font); }
         if state.page==SettingsPage::Performance {
             render_performance(root, &l, state.performance_section, &performance, performance_status.as_deref(), flow.get()==&GameFlow::Playing, lang, short, &font);
         }

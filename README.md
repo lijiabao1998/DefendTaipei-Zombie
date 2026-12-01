@@ -2,6 +2,12 @@
 
 An **Android-first Rust + Bevy** survival game with a shared desktop development and verification build.
 
+## Wave 4: holding the shelter
+
+The shelter is no longer a safe room. **Every night three waves of infected (22:30, 01:30, 04:00) come for the shelter door** and batter it; the door's integrity comes from the door, the board-up upgrade and the barricade, and planks repair it. Break it and they pour in — and the companions inside can be bitten. A bitten companion carries the same infection as the survivor: give them an antiviral from your pack or the stockpile, or isolate them so that if they turn they take no one with them. Away from home, the night's waves are resolved without you, and you come back to whatever is left.
+
+Infected now navigate streets and open doorways (closed doors seal a building), and Settings → Game → **Outbreak** sets how many infected roam and besiege you and how fast infection grows. See [the Wave 4 design](docs/SHELTER-WAVE4.md).
+
 ## Wave 3: the infected
 
 The streets of Wanhua now hold **a living population of infected**. Walkers shamble in crowds, runners sprint once they have a target, brutes shrug off gunfire and screamers call every infected within 75 m. They wander, follow sound, chase, claw and bite. Gunfire carries much farther for them than for the militia, sprinting is heard through walls and sustained shooting pulls a horde onto the shooter; sneaking, melee and closed doors keep you alive. The crowd grows every day, swells at night and thins in reclaimed districts.

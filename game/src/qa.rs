@@ -6348,7 +6348,7 @@ fn settings_pixels(world: &mut World, size: [u32; 2]) -> Result<Option<SettingsP
     let layout = crate::ui::settings::settings_layout(Vec2::new(size[0] as f32, size[1] as f32));
     let selected = match page {
         SettingsPage::Audio => layout.tabs[0],
-        SettingsPage::Game | SettingsPage::Controls => layout.tabs[1],
+        SettingsPage::Game | SettingsPage::Controls | SettingsPage::Outbreak => layout.tabs[1],
         SettingsPage::Performance if section == PerformanceSection::Diagnostics => {
             layout.performance_sections[1]
         }

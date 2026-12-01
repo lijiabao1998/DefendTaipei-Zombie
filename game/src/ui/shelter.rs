@@ -555,6 +555,7 @@ fn shelter_rows(
             here,
             lang,
         ));
+        rows.extend(companion_rows(shelter, inventory, outbreak, here, lang));
     }
     if !here {
         let home = shelter.home.map_or_else(
@@ -673,45 +674,6 @@ fn shelter_rows(
             survivor.role(lang),
             status
         )));
-        if let Some(c) = infection {
-            let doses = inventory.count("antiviral") + shelter.stash.count("antiviral");
-            rows.push(Row::action(
-                match lang {
-                    Language::ZhTw => format!(
-                        "給{}一劑廣效抗病毒劑（背包＋存糧 ×{doses}）：感染 −40%，十小時內不惡化。",
-                        survivor.name(lang)
-                    ),
-                    Language::En => format!(
-                        "Give {} a broad-spectrum antiviral (pack + stockpile ×{doses}): infection −40 %, held for ten hours.",
-                        survivor.name(lang)
-                    ),
-                },
-                tr(lang, "給藥", "Treat"),
-                Action::Treat(survivor.id.clone()),
-                here && doses > 0,
-            ));
-            rows.push(Row::action(
-                match lang {
-                    Language::ZhTw => format!(
-                        "{}{}。隔離後，屍變時不會咬傷其他人，但心情會變差。",
-                        survivor.name(lang),
-                        if c.isolated { "正在隔離" } else { "沒有隔離" }
-                    ),
-                    Language::En => format!(
-                        "{} is {}. Isolated, a turning companion cannot bite anyone else, but morale suffers.",
-                        survivor.name(lang),
-                        if c.isolated { "isolated" } else { "not isolated" }
-                    ),
-                },
-                if c.isolated {
-                    tr(lang, "解除隔離", "Release")
-                } else {
-                    tr(lang, "隔離", "Isolate")
-                },
-                Action::Isolate(survivor.id.clone()),
-                here,
-            ));
-        }
     }
     let mut stock = shelter
         .stash
@@ -877,6 +839,67 @@ struct PanelExtras<'a> {
     /// Wave 4: the outbreak record and whether the shelter door is barricaded.
     outbreak: Option<&'a crate::outbreak::OutbreakState>,
     home_barricaded: bool,
+}
+
+/// Wave 4: urgent rows for each infected companion (treat / isolate).
+fn companion_rows(
+    shelter: &Shelter,
+    inventory: &Inventory,
+    outbreak: &crate::outbreak::OutbreakState,
+    here: bool,
+    lang: Language,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let doses = inventory.count("antiviral") + shelter.stash.count("antiviral");
+    for survivor in shelter.group.iter().filter(|g| g.here && !g.dead) {
+        let Some(c) = outbreak
+            .companions
+            .iter()
+            .find(|c| c.id == survivor.id && c.infection > 0.0)
+        else {
+            continue;
+        };
+        let stage = crate::outbreak::Stage::of(c.infection).label(lang);
+        rows.push(Row::action(
+            match lang {
+                Language::ZhTw => format!(
+                    "{}被感染了（{:.0}%·{stage}）。給一劑廣效抗病毒劑（背包＋存糧 ×{doses}）：感染 −40%，十小時內不惡化。",
+                    survivor.name(lang),
+                    c.infection.ceil()
+                ),
+                Language::En => format!(
+                    "{} is infected ({:.0}% · {stage}). Give a broad-spectrum antiviral (pack + stockpile ×{doses}): infection −40 %, held for ten hours.",
+                    survivor.name(lang),
+                    c.infection.ceil()
+                ),
+            },
+            tr(lang, "給藥", "Treat"),
+            Action::Treat(survivor.id.clone()),
+            here && doses > 0,
+        ));
+        rows.push(Row::action(
+            match lang {
+                Language::ZhTw => format!(
+                    "{}{}。隔離後，屍變時不會咬傷其他人，但心情會變差。",
+                    survivor.name(lang),
+                    if c.isolated { "正在隔離" } else { "沒有隔離" }
+                ),
+                Language::En => format!(
+                    "{} is {}. Isolated, a turning companion cannot bite anyone else, but morale suffers.",
+                    survivor.name(lang),
+                    if c.isolated { "isolated" } else { "not isolated" }
+                ),
+            },
+            if c.isolated {
+                tr(lang, "解除隔離", "Release")
+            } else {
+                tr(lang, "隔離", "Isolate")
+            },
+            Action::Isolate(survivor.id.clone()),
+            here,
+        ));
+    }
+    rows
 }
 
 /// Wave 4: the shelter door's state and its repair.
