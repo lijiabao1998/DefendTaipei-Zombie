@@ -74,8 +74,11 @@ them) and one around the siege doorstep. It is a Dijkstra flow field on a 1.5 m
 grid within 40–55 m. A cell is free when nothing pushes a 0.3 m circle at its
 centre; neighbours connect only when nothing crosses between them, so open
 doorways are passages and **closed doors seal a building** — which is exactly
-why the siege has to break the door. Wall-turning steering from Wave 3 remains
-the fallback outside the field.
+why the siege has to break the door. The field uses walls, cover and doors
+only; vehicles and other moving hulls are left to collision and steering at
+movement time, which keeps a 60 × 60 rebuild at about 16 ms even in an
+unoptimized build. Wall-turning steering from Wave 3 remains the fallback
+outside the field.
 
 ## Difficulty
 

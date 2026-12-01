@@ -899,7 +899,7 @@ fn infected_think(
                 };
                 if step.length_squared() > 1e-8
                     && let Some(field) = field
-                    && !obstacles.los(previous, goal)
+                    && !obstacles.los_static(previous, goal)
                     && let Some(dir) = field.direction(previous, obstacles)
                 {
                     s.pos = previous + dir * step.length();
