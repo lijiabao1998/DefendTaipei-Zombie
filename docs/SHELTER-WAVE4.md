@@ -49,8 +49,9 @@ exposed companion with a chance of 30 % + 2 % per infected in the wave (up to
 80 %).
 
 A bitten companion's infection grows exactly like the survivor's (same curve,
-same difficulty speed) on the campaign clock. The shelter panel lists infected
-companions first, right under the door:
+same difficulty speed) on the campaign clock. The shelter panel lists the door
+and then each infected companion right after the daily deposit and prayer rows,
+ahead of the upgrades:
 
 - **Treat** — one broad-spectrum antiviral from the pack, or else the shared
   stockpile: −40 and held for ten game hours.

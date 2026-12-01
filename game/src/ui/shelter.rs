@@ -546,17 +546,6 @@ fn shelter_rows(
 ) -> Vec<Row> {
     let here = shelter.at_home(pos);
     let mut rows = Vec::new();
-    if let Some(outbreak) = extras.outbreak {
-        rows.extend(defense_rows(
-            shelter,
-            inventory,
-            outbreak,
-            extras.home_barricaded,
-            here,
-            lang,
-        ));
-        rows.extend(companion_rows(shelter, inventory, outbreak, here, lang));
-    }
     if !here {
         let home = shelter.home.map_or_else(
             || tr(lang, "尚未設定住處", "Home not set").to_string(),
@@ -594,6 +583,19 @@ fn shelter_rows(
         Action::Pray,
         here && shelter.pray_day != shelter.day,
     ));
+    // Wave 4: the door and any infected companions come right after the
+    // daily actions, ahead of the upgrades, so they stay on the first page.
+    if let Some(outbreak) = extras.outbreak {
+        rows.extend(defense_rows(
+            shelter,
+            inventory,
+            outbreak,
+            extras.home_barricaded,
+            here,
+            lang,
+        ));
+        rows.extend(companion_rows(shelter, inventory, outbreak, here, lang));
+    }
     for upgrade in [
         Upgrade::Boards,
         Upgrade::Beds,
