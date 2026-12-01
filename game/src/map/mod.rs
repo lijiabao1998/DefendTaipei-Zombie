@@ -23,6 +23,7 @@ pub mod districts;
 pub mod evac;
 pub mod exterior;
 pub mod fortify;
+pub mod huaxi;
 pub mod interiors;
 pub mod landmarks;
 pub mod roofs;

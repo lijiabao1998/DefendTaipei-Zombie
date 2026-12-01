@@ -15,6 +15,9 @@ use crate::combat::world::CombatWorld;
 const TEMPLE_GROUP: u8 = 5;
 /// Dynamic-collider group of 西門紅樓 and 剝皮寮; also walls to navigation.
 const WALK_IN_GROUP: u8 = 6;
+/// Dynamic-collider group of the 華西街 arcade: columns, shopfront walls,
+/// counters and gate pillars; also walls to navigation.
+const NIGHT_MARKET_GROUP: u8 = 7;
 
 /// The map's collision world. Cheap to clone (shared).
 #[derive(Resource, Clone)]
@@ -99,6 +102,7 @@ impl Obstacles {
         if !obs.0.replaced.is_empty() {
             obs.replace_dynamic(TEMPLE_GROUP, super::temple::colliders());
             obs.replace_dynamic(WALK_IN_GROUP, super::landmarks::colliders());
+            obs.replace_dynamic(NIGHT_MARKET_GROUP, super::huaxi::colliders());
         }
         obs
     }
@@ -347,6 +351,7 @@ impl Obstacles {
         if (p.distance(super::temple::ORIGIN) < super::temple::REACH + r
             && self.landmark_blocks(TEMPLE_GROUP, hits))
             || (super::landmarks::near(p, r) && self.landmark_blocks(WALK_IN_GROUP, hits))
+            || (super::huaxi::near(p, r) && self.landmark_blocks(NIGHT_MARKET_GROUP, hits))
         {
             return false;
         }
@@ -370,10 +375,12 @@ impl Obstacles {
             && (seg_dist(super::temple::ORIGIN, p, q) >= super::temple::REACH
                 || !self.landmark_blocks(TEMPLE_GROUP, crosses))
             && (!super::landmarks::near_line(p, q) || !self.landmark_blocks(WALK_IN_GROUP, crosses))
+            && (!super::huaxi::near_line(p, q)
+                || !self.landmark_blocks(NIGHT_MARKET_GROUP, crosses))
     }
 
-    /// The walk-in landmarks' walls, pillars, counters and trees (groups 5
-    /// and 6) never move, so navigation counts them as walls. Without this a
+    /// The walk-in landmarks' walls, pillars, counters and trees (groups 5,
+    /// 6 and 7) never move, so navigation counts them as walls. Without this a
     /// hunting infected sees a straight line through a landmark's wall and
     /// presses into it instead of going round to a door.
     fn landmark_blocks(&self, group: u8, mut hit: impl FnMut(&DynamicCollider) -> bool) -> bool {

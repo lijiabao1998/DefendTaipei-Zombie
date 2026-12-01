@@ -359,7 +359,7 @@ jobs:
           name: native-qa-workloads
           path: native-qa
 
-      - name: Verify all 97 screenshots and the continuous save flow
+      - name: Verify all 101 screenshots and the continuous save flow
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pil
@@ -369,7 +369,7 @@ jobs:
           import json
           report = json.load(open("native-qa/qa-report.json"))
           assert report["success"] and report["scope"] == "full_sharded", report
-          assert report["expected_captures"] == 97 and len(report["captures"]) == 97, report
+          assert report["expected_captures"] == 101 and len(report["captures"]) == 101, report
           exterior = [capture["exterior"] for capture in report["captures"] if "exterior" in capture]
           assert len(exterior) == 6, report
           assert {capture["scene"] for capture in exterior} == {"Townhouse", "Walkup", "Shophouse", "ServiceStair", "Rooftop", "Cutaway"}, report
@@ -491,7 +491,7 @@ jobs:
           09-barter-portrait
           10-title-with-save
           11-continued""".splitlines()
-          assert [capture["stage"] for capture in report["captures"] if "lighting" not in capture and not any(walk_in in capture["stage"] for walk_in in ("-temple-", "-redhouse-", "-bopiliao-")) and not capture["stage"].startswith(("09w", "12w"))] == original_stages, report
+          assert [capture["stage"] for capture in report["captures"] if "lighting" not in capture and not any(walk_in in capture["stage"] for walk_in in ("-temple-", "-redhouse-", "-bopiliao-", "-huaxi-")) and not capture["stage"].startswith(("09w", "12w"))] == original_stages, report
           # Six captures retain the original camera and world fixture. NoSpillControl is
           # explicitly diagnostic: only the actual six SpotLight intensities are zeroed.
           from pathlib import Path
@@ -510,11 +510,14 @@ jobs:
           assert [capture["stage"] for capture in lighting_captures] == expected_lighting_names, lighting_captures
           lighting_insert = original_stages.index("04e-survivor-map-portrait")
           # The walk-in landmarks: the Longshan Temple by day, inside the walls and at night;
-          # 西門紅樓 and 剝皮寮 from the Web check's spots, and 剝皮寮 at night.
+          # 西門紅樓 and 剝皮寮 from the Web check's spots, and 剝皮寮 at night; 華西街 from
+          # the Web check's spots, and from 廣州街 where nothing is cut.
           expected_walk_in_names = [
               "04d33-temple-day-landscape", "04d34-temple-inside-landscape", "04d35-temple-night-landscape",
               "04d36-redhouse-day-landscape", "04d37-redhouse-inside-landscape",
               "04d38-bopiliao-day-landscape", "04d39-bopiliao-inside-landscape", "04d40-bopiliao-night-landscape",
+              "04d41-huaxi-day-landscape", "04d42-huaxi-gate-landscape", "04d43-huaxi-night-landscape",
+              "04d44-huaxi-street-landscape",
           ]
           assert [capture["stage"] for capture in report["captures"] if capture["stage"] in expected_walk_in_names] == expected_walk_in_names, report
           previous_stages = original_stages[:lighting_insert] + expected_lighting_names + expected_walk_in_names + original_stages[lighting_insert:]

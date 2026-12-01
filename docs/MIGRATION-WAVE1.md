@@ -26,7 +26,7 @@ Vehicle corrections are render-only: source transforms, component sizes, missing
 
 Character corrections include the four original melee shapes, grip rest rotations through animation, cloth family/roughness separation, firearm material values, the original linear-colour decision for shoe detail, and source-compatible lathe/capsule surfaces. See [MODEL-PARITY-WAVE1.md](MODEL-PARITY-WAVE1.md) for exact mappings and remaining gaps.
 
-The separate model gallery renders production model builders for inspection. It does not spawn normal gameplay and must not be reported as an in-game encounter or performance measurement. The inherited native capture suite (97 since the walk-in landmarks) still tests actual gameplay scenes and the continuous save/Continue flow.
+The separate model gallery renders production model builders for inspection. It does not spawn normal gameplay and must not be reported as an in-game encounter or performance measurement. The inherited native capture suite (101 since the walk-in landmarks and 華西街) still tests actual gameplay scenes and the continuous save/Continue flow.
 
 ### Build and delivery checks
 
