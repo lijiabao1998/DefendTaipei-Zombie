@@ -4,12 +4,15 @@ plugins {
 
 android {
     namespace 'tw.lijiabao.defendtaipei.zombie'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "tw.lijiabao.defendtaipei.zombie"
         minSdk 31
-        targetSdk 34
+        // Play requires new app/update targeting API 35 since 2025-08-31.
+        // API 35 also makes 16 KB page-size support mandatory for 16 KB devices:
+        // see docs/ANDROID-SDK-35.md and scripts/verify-so-16kb.py.
+        targetSdk 35
         versionCode 1
         versionName "0.1.0"
         // Default: phone APK is arm64-only. CI emulator smoke passes

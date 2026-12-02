@@ -669,6 +669,38 @@ jobs:
         with:
           shared-key: android
 
+      # Pin the NDK from Google's SDK repository instead of trusting the image:
+      # hosted runners ship an unrequested revision and set ANDROID_NDK_HOME to
+      # it, which silently decides how the shipped .so is linked.
+      - name: Install pinned Android NDK r28c
+        run: |
+          set -eu
+          ndk_version="28.2.13676358"
+          ndk_root="$ANDROID_HOME/ndk/$ndk_version"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -d "$ndk_root" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            for attempt in 1 2 3; do
+              if yes | "$sdkmanager" "ndk;$ndk_version"; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "Could not install Android NDK $ndk_version" >&2
+                exit 1
+              fi
+              sleep $((attempt * 20))
+            done
+          fi
+          echo "ANDROID_NDK_HOME=$ndk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk_root/source.properties")"
+          test -n "$version"
+          echo "Android NDK ${version} at ${ndk_root}"
+          echo "$version" > android-ndk-version.txt
+
       - name: Install cargo-ndk
         id: cargo-ndk
         continue-on-error: true
@@ -693,12 +725,42 @@ jobs:
             android/gradle/wrapper/gradle-wrapper.properties
             android/gradle/libs.versions.toml
 
+      # AGP 8.7 needs platform 35 to compile. Hosted images usually ship it;
+      # installing on demand keeps this job independent of image drift.
+      - name: Ensure Android SDK platform 35
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+            if [ -z "$sdkmanager" ]; then
+              sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            yes | "$sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ls "$ANDROID_HOME/platforms"
+
+      # Resolve the plugin classpath before the long Rust build. A transient
+      # repository failure then costs about a minute instead of a whole job.
+      - name: Preflight Gradle dependency resolution
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh help
+
       - name: Build Rust library (.so) with cargo-ndk
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           echo "Using NDK: $ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs \
             build --locked --release -p defend_taipei_zombie_android
+
+      # Fail before packaging: a 4 KB-aligned library cannot be loaded on a
+      # 16 KB page-size device, so this is a launch failure, not a slowdown.
+      - name: Verify 16 KB page alignment in the arm64 library
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-so-16kb.py \
+            android/app/src/main/jniLibs/arm64-v8a/libdefend_taipei_zombie_android.so \
+            | tee 16kb-so-arm64.txt
 
       - name: Package debug APK with Gradle
         working-directory: android
@@ -706,6 +768,14 @@ jobs:
           chmod +x gradlew
           bash ../scripts/gradle-assemble.sh assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/DefendTaipeiZombie-arm64-debug.apk"
+
+      # The shipped payload, not only the linker output, must be 16 KB aligned.
+      - name: Verify 16 KB page alignment inside the arm64 APK
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-so-16kb.py \
+            --apk DefendTaipeiZombie-arm64-debug.apk --abi arm64-v8a \
+            | tee 16kb-apk-arm64.txt
 
       - name: Verify stable test signature (arm64)
         run: |
@@ -721,6 +791,9 @@ jobs:
             DefendTaipeiZombie-arm64-debug.apk
             apk-test-signature-arm64.txt
             apk-identity-arm64.json
+            16kb-so-arm64.txt
+            16kb-apk-arm64.txt
+            android-ndk-version.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -744,6 +817,38 @@ jobs:
         with:
           shared-key: android-x86_64
 
+      # Pin the NDK from Google's SDK repository instead of trusting the image:
+      # hosted runners ship an unrequested revision and set ANDROID_NDK_HOME to
+      # it, which silently decides how the shipped .so is linked.
+      - name: Install pinned Android NDK r28c
+        run: |
+          set -eu
+          ndk_version="28.2.13676358"
+          ndk_root="$ANDROID_HOME/ndk/$ndk_version"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -d "$ndk_root" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            for attempt in 1 2 3; do
+              if yes | "$sdkmanager" "ndk;$ndk_version"; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "Could not install Android NDK $ndk_version" >&2
+                exit 1
+              fi
+              sleep $((attempt * 20))
+            done
+          fi
+          echo "ANDROID_NDK_HOME=$ndk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk_root/source.properties")"
+          test -n "$version"
+          echo "Android NDK ${version} at ${ndk_root}"
+          echo "$version" > android-ndk-version.txt
+
       - name: Install cargo-ndk
         id: cargo-ndk
         continue-on-error: true
@@ -767,6 +872,20 @@ jobs:
             android/gradle.properties
             android/gradle/wrapper/gradle-wrapper.properties
             android/gradle/libs.versions.toml
+
+      # AGP 8.7 needs platform 35 to compile. Hosted images usually ship it;
+      # installing on demand keeps this job independent of image drift.
+      - name: Ensure Android SDK platform 35
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+            sdkmanager="$(command -v sdkmanager || true)"
+            if [ -z "$sdkmanager" ]; then
+              sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            yes | "$sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ls "$ANDROID_HOME/platforms"
 
       - name: Enable KVM
         run: |
@@ -816,12 +935,28 @@ jobs:
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "QT_QPA_PLATFORM=xcb" >> "$GITHUB_ENV"
 
+      # Resolve the plugin classpath before the long Rust build. A transient
+      # repository failure then costs about a minute instead of a whole job.
+      - name: Preflight Gradle dependency resolution
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh help
+
       - name: Build Rust library (.so) x86_64
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           echo "Using NDK: $ANDROID_NDK_HOME"
           cargo ndk -t x86_64 -P 31 -o android/app/src/main/jniLibs \
             build --locked --release -p defend_taipei_zombie_android
+
+      # Fail before packaging: a 4 KB-aligned library cannot be loaded on a
+      # 16 KB page-size device, so this is a launch failure, not a slowdown.
+      - name: Verify 16 KB page alignment in the x86_64 library
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-so-16kb.py \
+            android/app/src/main/jniLibs/x86_64/libdefend_taipei_zombie_android.so \
+            | tee 16kb-so-x86_64.txt
 
       - name: Package x86_64 debug APK
         working-directory: android
@@ -830,6 +965,14 @@ jobs:
           bash ../scripts/gradle-assemble.sh assembleDebug -PABI_FILTERS=x86_64
           cp app/build/outputs/apk/debug/app-debug.apk \
             "$GITHUB_WORKSPACE/DefendTaipeiZombie-x86_64-debug.apk"
+
+      # The shipped payload, not only the linker output, must be 16 KB aligned.
+      - name: Verify 16 KB page alignment inside the x86_64 APK
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-so-16kb.py \
+            --apk DefendTaipeiZombie-x86_64-debug.apk --abi x86_64 \
+            | tee 16kb-apk-x86_64.txt
 
       - name: Verify stable test signature (x86_64)
         run: |
@@ -845,6 +988,9 @@ jobs:
             DefendTaipeiZombie-x86_64-debug.apk
             apk-test-signature-x86_64.txt
             apk-identity-x86_64.json
+            16kb-so-x86_64.txt
+            16kb-apk-x86_64.txt
+            android-ndk-version.txt
           if-no-files-found: error
           retention-days: 14
 
