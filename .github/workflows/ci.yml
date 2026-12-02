@@ -669,26 +669,36 @@ jobs:
         with:
           shared-key: android
 
-      - name: Install pinned Android NDK (r28c)
-        id: ndk
-        continue-on-error: true
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r28c
-
-      # setup-ndk has failed on new runner images before. The runner's own NDK
-      # stays usable because the 16 KB page-size flag is passed explicitly at
-      # link time; only the toolchain revision would then be unpinned.
-      - name: Select and record the Android NDK
+      # Pin the NDK from Google's SDK repository instead of trusting the image:
+      # hosted runners ship an unrequested revision and set ANDROID_NDK_HOME to
+      # it, which silently decides how the shipped .so is linked.
+      - name: Install pinned Android NDK r28c
         run: |
-          ndk="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          if [ ! -d "$ndk" ]; then
-            echo "No Android NDK is available" >&2
-            exit 1
+          set -eu
+          ndk_version="28.2.13676358"
+          ndk_root="$ANDROID_HOME/ndk/$ndk_version"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
-          echo "Android NDK ${version} at ${ndk}"
+          if [ ! -d "$ndk_root" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            for attempt in 1 2 3; do
+              if yes | "$sdkmanager" "ndk;$ndk_version"; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "Could not install Android NDK $ndk_version" >&2
+                exit 1
+              fi
+              sleep $((attempt * 20))
+            done
+          fi
+          echo "ANDROID_NDK_HOME=$ndk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk_root/source.properties")"
+          test -n "$version"
+          echo "Android NDK ${version} at ${ndk_root}"
           echo "$version" > android-ndk-version.txt
 
       - name: Install cargo-ndk
@@ -807,26 +817,36 @@ jobs:
         with:
           shared-key: android-x86_64
 
-      - name: Install pinned Android NDK (r28c)
-        id: ndk
-        continue-on-error: true
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r28c
-
-      # setup-ndk has failed on new runner images before. The runner's own NDK
-      # stays usable because the 16 KB page-size flag is passed explicitly at
-      # link time; only the toolchain revision would then be unpinned.
-      - name: Select and record the Android NDK
+      # Pin the NDK from Google's SDK repository instead of trusting the image:
+      # hosted runners ship an unrequested revision and set ANDROID_NDK_HOME to
+      # it, which silently decides how the shipped .so is linked.
+      - name: Install pinned Android NDK r28c
         run: |
-          ndk="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          if [ ! -d "$ndk" ]; then
-            echo "No Android NDK is available" >&2
-            exit 1
+          set -eu
+          ndk_version="28.2.13676358"
+          ndk_root="$ANDROID_HOME/ndk/$ndk_version"
+          sdkmanager="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
-          echo "Android NDK ${version} at ${ndk}"
+          if [ ! -d "$ndk_root" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null || true
+            for attempt in 1 2 3; do
+              if yes | "$sdkmanager" "ndk;$ndk_version"; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                echo "Could not install Android NDK $ndk_version" >&2
+                exit 1
+              fi
+              sleep $((attempt * 20))
+            done
+          fi
+          echo "ANDROID_NDK_HOME=$ndk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk_root/source.properties")"
+          test -n "$version"
+          echo "Android NDK ${version} at ${ndk_root}"
           echo "$version" > android-ndk-version.txt
 
       - name: Install cargo-ndk

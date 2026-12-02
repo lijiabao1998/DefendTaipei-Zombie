@@ -33,7 +33,7 @@ relying on a device test.
 | `compileSdk` / `targetSdk` | 34 | 35 |
 | Android Gradle Plugin | 8.4.0 | 8.7.3 (accepts API 35; requires Gradle 8.9) |
 | Gradle wrapper | 8.6 | 8.9 |
-| Android NDK | runner default (`ANDROID_NDK_LATEST_HOME`, unpinned) | r28c (`28.2.13676358`); the runner's own NDK is still accepted if the pinned install fails, because the alignment flag is explicit |
+| Android NDK | runner default (`ANDROID_NDK_LATEST_HOME`, unpinned) | r28c (`28.2.13676358`), installed with `sdkmanager` and exported over the image's own `ANDROID_NDK_HOME` |
 | Linker alignment | none | `-Wl,-z,max-page-size=16384` for `aarch64-linux-android` and `x86_64-linux-android` in [`.cargo/config.toml`](../.cargo/config.toml) |
 | Verification | none | [`scripts/verify-so-16kb.py`](../scripts/verify-so-16kb.py), run on the cargo/NDK output and on the `.so` payload inside both APKs |
 
@@ -113,8 +113,9 @@ the NDK provides it and falls back to reading the ELF program headers directly.
 
 - CI cannot prove how the platform behaves on a 16 KB device; it proves the
   bytes are aligned. A 16 KB AVD or real device run is the remaining evidence.
-- The pinned NDK is a fallback-tolerant pin: if `setup-ndk` cannot install
-  r28c, the job continues on the runner image's NDK and the recorded version in
-  the artifact (`android-ndk-version.txt`) says which one was used.
+- The pinned NDK is installed per job (about 720 MB of download). If that
+  install ever fails the job stops instead of quietly building with the image's
+  revision; `android-ndk-version.txt` in the artifact records the revision that
+  actually linked the shipped library.
 - `targetSdk 35` was not exercised end-to-end by the API 34 emulator; see the
   table above.
