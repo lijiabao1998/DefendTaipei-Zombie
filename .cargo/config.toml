@@ -1,0 +1,16 @@
+# Android 15+ can run with 16 KB memory pages. A shared library whose PT_LOAD
+# segments are still aligned to 4 KB cannot be mapped there: the dynamic linker
+# rejects it at launch, which surfaces as an install-time/startup failure rather
+# than a slowdown. Both ABIs that CI ships therefore get the 16 KB page size at
+# link time, and `scripts/verify-so-16kb.py` proves the packaged result.
+#
+# The flag lives in the repository, not only in the workflow, so a local
+# `cargo ndk` build is aligned in exactly the same way as CI.
+#
+# Reference: https://developer.android.com/guide/practices/page-sizes
+# Note: an RUSTFLAGS environment variable overrides these rustflags entirely.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

@@ -83,7 +83,7 @@ The same game crate supports Windows and macOS. To launch a compiled desktop bin
 
 ## Build Android
 
-Prerequisites: Android SDK platform 34, Android NDK, JDK 17, `cargo-ndk` and the Rust target.
+Prerequisites: Android SDK platform 35, Android NDK r28c or newer (r27 works because the alignment flag is set explicitly), JDK 17, `cargo-ndk` and the Rust target. The build targets API 35 and ships 16 KB page-size aligned native libraries; see [ANDROID-SDK-35.md](docs/ANDROID-SDK-35.md).
 
 ```sh
 rustup target add aarch64-linux-android
@@ -91,6 +91,9 @@ cargo install cargo-ndk
 # Set ANDROID_HOME and ANDROID_NDK_HOME for your installations.
 cargo ndk -t arm64-v8a -P 31 -o android/app/src/main/jniLibs \
   build --locked --release -p defend_taipei_zombie_android
+# The 16 KB page-size gate: every PT_LOAD segment must be aligned to 0x4000.
+python3 scripts/verify-so-16kb.py \
+  android/app/src/main/jniLibs/arm64-v8a/libdefend_taipei_zombie_android.so
 cd android
 bash ../scripts/gradle-assemble.sh assembleDebug
 ```
