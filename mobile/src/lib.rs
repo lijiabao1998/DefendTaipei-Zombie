@@ -15,7 +15,7 @@ mod device_bridge {
     use jni::{
         JNIEnv,
         objects::{JClass, JString},
-        sys::{JNI_FALSE, JNI_TRUE, jboolean, jint},
+        sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong},
     };
 
     #[unsafe(no_mangle)]
@@ -61,6 +61,27 @@ mod device_bridge {
         _class: JClass<'_>,
     ) -> jint {
         defend_taipei_zombie::device::take_haptic_request() as jint
+    }
+
+    /// Linux tid of the thread that runs the Bevy main schedule. `0` until the
+    /// first frame, which lets the Java pump retry instead of creating a
+    /// Performance Hint session for the wrong thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_tw_lijiabao_defendtaipei_zombie_MainActivity_nativeFrameThreadTid(
+        _env: JNIEnv<'_>,
+        _class: JClass<'_>,
+    ) -> jint {
+        defend_taipei_zombie::device::frame_thread_tid()
+    }
+
+    /// Most recent main-schedule work duration, consumed once. The Java side
+    /// reports it to ADPF and never assumes this value is a frame interval.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_tw_lijiabao_defendtaipei_zombie_MainActivity_nativeTakeFrameWorkNs(
+        _env: JNIEnv<'_>,
+        _class: JClass<'_>,
+    ) -> jlong {
+        defend_taipei_zombie::device::take_frame_work_ns() as jlong
     }
 
     #[unsafe(no_mangle)]

@@ -19,5 +19,9 @@ bevy = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[target.'cfg(target_os = "android")'.dependencies]
+# `gettid()` identifies the real frame thread for Android Performance Hints.
+libc = "0.2"
+
 [lints]
 workspace = true
