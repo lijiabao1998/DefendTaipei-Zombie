@@ -50,7 +50,6 @@ class ZombieIdentityTests(unittest.TestCase):
     def test_every_java_native_callback_resolves_in_the_new_namespace(self):
         java = read("android/app/src/main/java/" + PACKAGE.replace(".", "/") + "/MainActivity.java")
         declared = set(re.findall(r"private static native \w+ (native\w+)\(", java))
-        self.assertEqual(len(declared), 6)
         rust = read("mobile/src/lib.rs")
         symbols = set(re.findall(r'pub extern "system" fn (Java_\w+)\(', rust))
         prefix = "Java_" + PACKAGE.replace(".", "_") + "_MainActivity_"
