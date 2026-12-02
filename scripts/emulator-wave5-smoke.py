@@ -54,6 +54,60 @@ def wait_json(prefix: str, predicate=lambda _: True, timeout: float = 90) -> dic
     raise TimeoutError('Missing matching actual Android JSON: ' + prefix)
 
 
+# Bevy's Time<Virtual> advances game time by at most DEFAULT_MAX_DELTA (250 ms)
+# per rendered frame; the game keeps that default outside unit tests. On the
+# software-rendered CI emulator a frame takes about two seconds, so the 105 mm
+# gun's 22 s reload needs about 88 frames: 158 s of wall time at 1.8 s/frame
+# (DefendTaipei-Android run 46534970035) and about 184 s at 2.1 s/frame
+# (DefendTaipei-Android run 46715938232, which this same fixed 180 s wait
+# failed). The wait therefore follows the measured interval.
+MAX_GAME_SECONDS_PER_FRAME = 0.25
+RELOAD_WAIT_FLOOR_SECONDS = 180.0
+RELOAD_WAIT_MARGIN = 1.5
+# Keeps the whole script well inside its 1200 s CI timeout.
+RELOAD_WAIT_CAP_SECONDS = 420.0
+PERF_LINE = re.compile(r'DTPERF fps=\S+ avg_ms=([0-9.]+) .*?\bpaused=([01])')
+
+
+def latest_frame_ms(text: str) -> float:
+    """Average frame interval from the newest unpaused DTPERF line; 0 when none is logged."""
+    values = [float(ms) for ms, paused in PERF_LINE.findall(text) if paused == '0' and float(ms) > 0]
+    return values[-1] if values else 0.0
+
+
+def reload_wait_seconds(reload_remaining: float, frame_ms: float) -> float:
+    """Wall-clock allowance for `reload_remaining` game seconds at a measured frame interval."""
+    frame_s = frame_ms / 1000
+    game_per_frame = min(frame_s, MAX_GAME_SECONDS_PER_FRAME)
+    needed = reload_remaining if game_per_frame <= 0 else reload_remaining / game_per_frame * frame_s
+    return min(RELOAD_WAIT_CAP_SECONDS, max(RELOAD_WAIT_FLOOR_SECONDS, RELOAD_WAIT_MARGIN * needed))
+
+
+def wait_reload_complete(wanted: int, reload_remaining: float) -> dict:
+    """Wait for the actual reload_complete log for as long as the measured frame rate needs.
+
+    The allowance is recomputed from the newest unpaused DTPERF interval on every
+    poll, is never shorter than the former fixed 180 s and never longer than
+    RELOAD_WAIT_CAP_SECONDS. The completion itself is still the game's own log.
+    """
+    pattern = r'DTVEHICLE action=reload_complete state='
+    start = time.monotonic()
+    while True:
+        if not audio.adb('shell', 'pidof', '-s', audio.PKG):
+            raise AssertionError('Android game process exited')
+        text = audio.logs()
+        frame_ms = latest_frame_ms(text)
+        allowed = reload_wait_seconds(reload_remaining, frame_ms)
+        elapsed = time.monotonic() - start
+        if len(re.findall(pattern, text, re.MULTILINE)) >= wanted:
+            return {'reload_remaining_game_seconds': reload_remaining, 'frame_ms': frame_ms,
+                    'allowed_seconds': round(allowed, 1), 'waited_seconds': round(elapsed, 1)}
+        if elapsed >= allowed:
+            raise TimeoutError(f'Missing actual Android action: {pattern} after {elapsed:.0f} s; allowed '
+                               f'{allowed:.0f} s for {reload_remaining} s of game reload at {frame_ms:.0f} ms/frame')
+        time.sleep(0.5)
+
+
 def center(rect: list[float]) -> tuple[int, int]:
     assert len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1], rect
     return round((rect[0] + rect[2]) / 2), round((rect[1] + rect[3]) / 2)
@@ -421,7 +475,7 @@ def armored_check(out: Path, descriptor: dict, prepared: dict, record: dict) -> 
     reloading = wait_json('DTVEHICLE action=reload state=')
     assert reloading['guns'][0]['reload_remaining'] > 0 and reloading['guns'][0]['ready'] == 0
     assert reloading['guns'][0]['reserve'] == before_ammo[0] - 1
-    audio.wait_log(r'DTVEHICLE action=reload_complete state=', completed_count, 180)
+    reload_wait = wait_reload_complete(completed_count, reloading['guns'][0]['reload_remaining'])
     completed = wait_json('DTVEHICLE action=reload_complete state=', lambda value: value['vehicle_id'] == identity)
     expected_ready = vehicle(prepared, identity)['gun']['guns'][0]['ready']
     expected_reserve = before_ammo[0] - 1 - expected_ready
@@ -462,7 +516,7 @@ def armored_check(out: Path, descriptor: dict, prepared: dict, record: dict) -> 
     assert restored['player']['hp'] > 0
     record['armored'] = {'vehicle_id': identity, 'target_id': case['target_id'],
                         'target_hp_after_shot': target[0]['hp'], 'reloading_state': reloading,
-                        'reload_completed_state': completed,
+                        'reload_completed_state': completed, 'reload_wait': reload_wait,
                         'switched_state': switched, 'saved_ammunition': total,
                         'cold_continue_preserves_ammunition_and_selection': True,
                         'checkpoint_sha256': digest(saved_raw), 'final_checkpoint_sha256': digest(restored_raw)}

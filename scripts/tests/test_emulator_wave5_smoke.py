@@ -95,6 +95,27 @@ class Wave5AcceptanceTests(unittest.TestCase):
             with self.subTest(rect=rect), self.assertRaises(AssertionError):
                 smoke.center(rect)
 
+    def test_reload_wait_follows_measured_frame_interval(self):
+        # Fast frames: game time keeps up with wall time, so the former floor applies.
+        self.assertEqual(smoke.reload_wait_seconds(22.0, 16.7), 180.0)
+        self.assertEqual(smoke.reload_wait_seconds(22.0, 0.0), 180.0)
+        # DefendTaipei-Android runs 46534970035 (green, 1.8 s/frame) and 46715938232 (red at a fixed 180 s, 2.09 s/frame).
+        self.assertAlmostEqual(smoke.reload_wait_seconds(22.0, 1800.0), 1.5 * 22.0 / 0.25 * 1.8)
+        self.assertAlmostEqual(smoke.reload_wait_seconds(22.0, 2090.0), 1.5 * 22.0 / 0.25 * 2.09)
+        self.assertGreater(smoke.reload_wait_seconds(22.0, 2090.0), 22.0 / 0.25 * 2.09)
+        # A stalled emulator cannot hold the script past its own CI timeout.
+        self.assertEqual(smoke.reload_wait_seconds(22.0, 10000.0), smoke.RELOAD_WAIT_CAP_SECONDS)
+
+    def test_latest_frame_interval_ignores_paused_and_empty_samples(self):
+        line = ('DTPERF fps={fps} avg_ms={ms} p99_ms=1.00 max_ms=1.00 entities=4807 overlay=1 '
+                'target=30 scale=70 paused={paused} measurement=app_frame_interval')
+        text = '\n'.join([line.format(fps=0.5, ms='2141.95', paused=0),
+                          line.format(fps=0.5, ms='2086.21', paused=0),
+                          line.format(fps=0.4, ms='2500.00', paused=1),
+                          line.format(fps=0.0, ms='0.00', paused=0)])
+        self.assertEqual(smoke.latest_frame_ms(text), 2086.21)
+        self.assertEqual(smoke.latest_frame_ms('no samples'), 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()
