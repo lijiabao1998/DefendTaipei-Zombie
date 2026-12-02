@@ -729,6 +729,14 @@ jobs:
           fi
           ls "$ANDROID_HOME/platforms"
 
+      # Resolve the plugin classpath before the long Rust build. A transient
+      # repository failure then costs about a minute instead of a whole job.
+      - name: Preflight Gradle dependency resolution
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh help
+
       - name: Build Rust library (.so) with cargo-ndk
         run: |
           echo "Using NDK: $ANDROID_NDK_HOME"
@@ -906,6 +914,14 @@ jobs:
           fi
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "QT_QPA_PLATFORM=xcb" >> "$GITHUB_ENV"
+
+      # Resolve the plugin classpath before the long Rust build. A transient
+      # repository failure then costs about a minute instead of a whole job.
+      - name: Preflight Gradle dependency resolution
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          bash ../scripts/gradle-assemble.sh help
 
       - name: Build Rust library (.so) x86_64
         run: |

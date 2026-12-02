@@ -31,7 +31,7 @@ relying on a device test.
 | Item | Before | After |
 | --- | --- | --- |
 | `compileSdk` / `targetSdk` | 34 | 35 |
-| Android Gradle Plugin | 8.4.0 | 8.7.3 (first line that requires Gradle 8.9 and accepts API 35) |
+| Android Gradle Plugin | 8.4.0 | 8.7.3 (accepts API 35; requires Gradle 8.9) |
 | Gradle wrapper | 8.6 | 8.9 |
 | Android NDK | runner default (`ANDROID_NDK_LATEST_HOME`, unpinned) | r28c (`28.2.13676358`); the runner's own NDK is still accepted if the pinned install fails, because the alignment flag is explicit |
 | Linker alignment | none | `-Wl,-z,max-page-size=16384` for `aarch64-linux-android` and `x86_64-linux-android` in [`.cargo/config.toml`](../.cargo/config.toml) |

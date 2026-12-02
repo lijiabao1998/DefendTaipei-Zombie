@@ -1,6 +1,6 @@
 [versions]
-# 8.7.x is the first AGP line that needs Gradle 8.9 (see gradle-wrapper.properties)
-# and it accepts compileSdk 35; 8.6+ is the documented minimum for API 35.
+# AGP 8.6+ is the documented minimum for compileSdk 35; the 8.7 line is also
+# the one that requires Gradle 8.9 (see gradle-wrapper.properties).
 agp = "8.7.3"
 junit = "4.13.2"
 junitVersion = "1.1.5"
