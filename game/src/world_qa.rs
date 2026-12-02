@@ -520,9 +520,9 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         .collect();
     if kind == 0 {
         let marker = if lang == Language::ZhTw {
-            "第三波"
+            "第四波"
         } else {
-            "wave 3"
+            "wave 4"
         };
         if !displayed.to_lowercase().contains(marker)
             || !world.resource::<SaveStatus>().legacy_present

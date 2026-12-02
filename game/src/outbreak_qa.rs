@@ -39,16 +39,22 @@ enum Stage {
     Director,
     Night,
     Horde,
+    Siege,
+    Breach,
+    ShelterPanel,
     Turned,
     Done,
 }
 
-const SHOTS: [(Stage, &str, [u32; 2]); 6] = [
+const SHOTS: [(Stage, &str, [u32; 2]); 9] = [
     (Stage::CloseUp, "infected-day", [1280, 720]),
     (Stage::Bitten, "bitten-hud", [390, 844]),
     (Stage::Director, "director-street", [1280, 720]),
     (Stage::Horde, "horde", [800, 360]),
     (Stage::Night, "infected-night", [1280, 720]),
+    (Stage::Siege, "siege-door", [1280, 720]),
+    (Stage::Breach, "siege-breach", [390, 844]),
+    (Stage::ShelterPanel, "shelter-companion", [1280, 720]),
     (Stage::Turned, "turned-ending", [390, 844]),
 ];
 
@@ -65,6 +71,10 @@ struct Capture {
     hp: f32,
     game_min: f32,
     hordes: u32,
+    door_damage: f32,
+    door_bangers: usize,
+    breaches: u32,
+    companions_infected: usize,
     sampled_colors: usize,
     visible_text: Vec<String>,
 }
@@ -139,7 +149,7 @@ impl Plugin for OutbreakQaPlugin {
                 fixtures: [
                     "Infected placed 5–10 m from the survivor for close-ups; the survivor is moved onto open street 60–110 m from the shelter for the director, night and horde scenes",
                     "Survivor health is restored every frame and infection held at 50 % or less while the crowd attacks, so the run reaches the turning stage (bites, infection and saves are still real)",
-                    "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly",
+                    "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly; for the siege the survivor is placed home with the door barricaded and the clock just before 22:30, then the door is set one blow from breaking",
                     "Infection is set to 99.5 before the final hour so the production clock turns the survivor",
                 ],
                 ..default()
@@ -190,7 +200,10 @@ fn next_stage(stage: Stage) -> Stage {
         Stage::Bitten => Stage::Director,
         Stage::Director => Stage::Horde,
         Stage::Horde => Stage::Night,
-        Stage::Night => Stage::Turned,
+        Stage::Night => Stage::Siege,
+        Stage::Siege => Stage::Breach,
+        Stage::Breach => Stage::ShelterPanel,
+        Stage::ShelterPanel => Stage::Turned,
         Stage::Turned | Stage::Done => Stage::Done,
     }
 }
@@ -285,8 +298,8 @@ fn counts(world: &mut World) -> (usize, usize) {
 }
 
 fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
-    if run.started.elapsed() > Duration::from_secs(2100) {
-        return Err("Outbreak QA exceeded 2100 seconds".into());
+    if run.started.elapsed() > Duration::from_secs(3000) {
+        return Err("Outbreak QA exceeded 3000 seconds".into());
     }
     if run.captured {
         run.captured = false;
@@ -495,6 +508,102 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 return capture(world, run, 4);
             }
         }
+        Stage::Siege => {
+            if !run.placed {
+                // Home, door shut and barricaded, a clean street, and the clock just
+                // before the production schedule's 22:30 wave.
+                let stray: Vec<Entity> = world
+                    .query_filtered::<Entity, With<Infected>>()
+                    .iter(world)
+                    .collect();
+                for e in stray {
+                    world.despawn(e);
+                }
+                let home = world
+                    .resource::<crate::survival::Shelter>()
+                    .home
+                    .map(Vec2::from_array)
+                    .ok_or("Shelter has no home")?;
+                for mut t in world
+                    .query_filtered::<&mut Transform, With<Player>>()
+                    .iter_mut(world)
+                {
+                    t.translation.x = home.x;
+                    t.translation.z = home.y;
+                }
+                let (door_id, _) = crate::outbreak::siege::home_door().ok_or("No shelter door")?;
+                {
+                    let obstacles = world.resource::<crate::map::Obstacles>().clone();
+                    obstacles.doors().set_barricaded(door_id, true);
+                    let mut progress = world.resource_mut::<crate::worldplay::ScavengeState>();
+                    progress.closed_doors = obstacles.doors().closed_ids();
+                    progress.barricaded_doors = obstacles.doors().barricaded_ids();
+                }
+                world.resource_mut::<OutbreakState>().door_damage = 0.0;
+                world.resource_mut::<Campaign>().game_min = 22.5 * 60.0 - 0.2;
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 2.2;
+                world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                    1.0 / 20.0,
+                )));
+                run.placed = true;
+            }
+            let bangers = world
+                .resource::<crate::outbreak::siege::SiegeRuntime>()
+                .bangers
+                .len();
+            if bangers > 0 && world.resource::<OutbreakState>().door_damage > 0.0 && run.frames > 60
+            {
+                return capture(world, run, 5);
+            }
+            if run.frames == 3000 {
+                return Err("No infected reached the shelter door".into());
+            }
+        }
+        Stage::Breach => {
+            if !run.placed {
+                // One more blow breaks it: the breach itself is production behaviour.
+                let barricaded = {
+                    let (door_id, _) = crate::outbreak::siege::home_door().ok_or("No door")?;
+                    world
+                        .resource::<crate::map::Obstacles>()
+                        .doors()
+                        .is_barricaded(door_id)
+                };
+                let max = crate::outbreak::siege::shelter_door_max(
+                    world.resource::<crate::survival::Shelter>(),
+                    barricaded,
+                );
+                world.resource_mut::<OutbreakState>().door_damage = max - 0.5;
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 2.6;
+                run.placed = true;
+            }
+            let outbreak = world.resource::<OutbreakState>();
+            if outbreak.breaches > 0
+                && outbreak.companions.iter().any(|c| c.infection > 0.0)
+                && run.frames > 30
+            {
+                return capture(world, run, 6);
+            }
+            if run.frames == 3500 {
+                return Err(format!(
+                    "No breach bite (breaches {}, infected companions {})",
+                    outbreak.breaches,
+                    outbreak.companions.len()
+                ));
+            }
+        }
+        Stage::ShelterPanel => {
+            if !run.placed {
+                world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                    1.0 / 60.0,
+                )));
+                world.write_message(crate::ui::OpenPanel(crate::ui::PanelKind::Shelter));
+                run.placed = true;
+            }
+            if run.frames == 45 {
+                return capture(world, run, 7);
+            }
+        }
         Stage::Horde => {
             if !run.placed {
                 world.resource_mut::<crate::camera::CameraZoom>().0 = 1.3;
@@ -555,7 +664,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 if run.boot_step < 40 {
                     run.boot_step += 1;
                 } else {
-                    return capture(world, run, 5);
+                    return capture(world, run, 8);
                 }
             }
         }
@@ -606,6 +715,17 @@ fn shoot(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
         hp: world.resource::<GameState>().hp,
         game_min: world.resource::<Campaign>().game_min,
         hordes: outbreak.hordes,
+        door_damage: outbreak.door_damage,
+        door_bangers: world
+            .resource::<crate::outbreak::siege::SiegeRuntime>()
+            .bangers
+            .len(),
+        breaches: outbreak.breaches,
+        companions_infected: outbreak
+            .companions
+            .iter()
+            .filter(|c| c.infection > 0.0)
+            .count(),
         sampled_colors: 0,
         visible_text: texts,
     });

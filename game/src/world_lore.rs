@@ -36,8 +36,8 @@ pub const PREMISE: LocalizedText = LocalizedText {
 };
 
 pub const BUILD_SCOPE: LocalizedText = LocalizedText {
-    zh: "第三波・感染者測試。感染者循聲遊蕩、被咬會感染；封鎖武裝仍控制各街區。",
-    en: "Wave 3 infected test. The infected hunt by sound and bites infect; the Cordon Militia still hold the districts.",
+    zh: "第四波・避難所圍攻測試。夜裡屍群會撞門，同伴可能被咬；封鎖武裝仍控制各街區。",
+    en: "Wave 4 shelter siege test. Infected batter the door at night and companions can be bitten; the militia still hold the districts.",
 };
 
 /// Applied to actual human actors, not a replacement for their existing AI.

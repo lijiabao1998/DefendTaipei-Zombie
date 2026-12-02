@@ -385,7 +385,7 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
     text(
         root,
         l.subtitle,
-        tr(lang, "第三波 · 萬華屍城", "WAVE 3 / WANHUA INFECTED"),
+        tr(lang, "第四波 · 守住避難所", "WAVE 4 / HOLD THE SHELTER"),
         13.0,
         GOLD,
         font,
@@ -461,8 +461,8 @@ fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) 
 fn home_scope(lang: Language) -> &'static str {
     tr(
         lang,
-        "第三波・感染者測試。\n感染者循聲遊蕩、被咬會感染；\n封鎖武裝仍控制各街區。",
-        "Wave 3 infected test.\nThe infected hunt by sound and bites\ninfect. Militia still hold the districts.",
+        "第四波・避難所圍攻測試。\n夜裡屍群會撞門，同伴可能被咬；\n封鎖武裝仍控制各街區。",
+        "Wave 4 shelter siege test.\nInfected batter the door at night;\ncompanions can be bitten.",
     )
 }
 
@@ -496,11 +496,11 @@ fn home_footer(lang: Language, legacy_present: bool) -> &'static str {
     if legacy_present {
         tr(
             lang,
-            "第三波屍城   /   第一波存檔已保留",
-            "WAVE 3   /   Wave 1 save retained",
+            "第四波屍城   /   第一波存檔已保留",
+            "WAVE 4   /   Wave 1 save retained",
         )
     } else {
-        "DEFEND TAIPEI: ZOMBIE   /   WAVE 3"
+        "DEFEND TAIPEI: ZOMBIE   /   WAVE 4"
     }
 }
 

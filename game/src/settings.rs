@@ -45,6 +45,8 @@ struct StoredSettings {
     language: String,
     performance: PerformancePreferences,
     controls: ControlPreferences,
+    /// Wave 4 outbreak difficulty (absent in older preference files).
+    outbreak: crate::outbreak::OutbreakDifficulty,
 }
 impl Default for StoredSettings {
     fn default() -> Self {
@@ -55,6 +57,7 @@ impl Default for StoredSettings {
             language: "zh-TW".into(),
             performance: PerformancePreferences::default(),
             controls: ControlPreferences::default(),
+            outbreak: crate::outbreak::OutbreakDifficulty::default(),
         }
     }
 }
@@ -65,8 +68,10 @@ impl StoredSettings {
         language: Language,
         performance: &PerformancePreferences,
         controls: &ControlPreferences,
+        outbreak: &crate::outbreak::OutbreakDifficulty,
     ) -> Self {
         Self {
+            outbreak: outbreak.sanitize(),
             audio: (*audio).sanitize(),
             performance: (*performance).sanitize(),
             controls: controls.clone().sanitize(),
@@ -88,6 +93,7 @@ impl StoredSettings {
         self.audio = self.audio.sanitize();
         self.performance = self.performance.sanitize();
         self.controls = self.controls.sanitize();
+        self.outbreak = self.outbreak.sanitize();
         if !matches!(self.day_hours, 1 | 2 | 4) {
             self.day_hours = 1;
         }
@@ -114,6 +120,7 @@ impl Plugin for SettingsPlugin {
             .init_resource::<GamePreferences>()
             .init_resource::<PerformancePreferences>()
             .init_resource::<ControlPreferences>()
+            .init_resource::<crate::outbreak::OutbreakDifficulty>()
             .init_resource::<Language>()
             .init_resource::<SettingsStatus>()
             .init_resource::<SaveState>()
@@ -135,6 +142,7 @@ fn load_settings(
     mut language: ResMut<Language>,
     mut status: ResMut<SettingsStatus>,
     mut state: ResMut<SaveState>,
+    mut outbreak: ResMut<crate::outbreak::OutbreakDifficulty>,
 ) {
     match location.0.as_ref().map(|path| read_settings(path)) {
         Some(Ok(Some(value))) => {
@@ -142,6 +150,7 @@ fn load_settings(
             preferences.day_hours = value.day_hours;
             *performance = value.performance;
             *controls = value.controls;
+            *outbreak = value.outbreak;
             *language = if value.language == "en" {
                 Language::En
             } else {
@@ -152,7 +161,14 @@ fn load_settings(
         Some(Err(error)) => status.error = Some(format!("Settings could not be read: {error}")),
         None => status.error = Some("Settings directory is unavailable".into()),
     }
-    let value = StoredSettings::current(&audio, &preferences, *language, &performance, &controls);
+    let value = StoredSettings::current(
+        &audio,
+        &preferences,
+        *language,
+        &performance,
+        &controls,
+        &outbreak,
+    );
     state.observed = Some(value.clone());
     state.written = Some(value);
 }
@@ -163,7 +179,10 @@ fn persist_settings(
     audio: Res<AudioSettings>,
     preferences: Res<GamePreferences>,
     performance: Res<PerformancePreferences>,
-    controls: Res<ControlPreferences>,
+    (controls, outbreak): (
+        Res<ControlPreferences>,
+        Res<crate::outbreak::OutbreakDifficulty>,
+    ),
     language: Res<Language>,
     mut status: ResMut<SettingsStatus>,
     mut state: ResMut<SaveState>,
@@ -182,7 +201,14 @@ fn persist_settings(
     focus.clear();
     exits.clear();
     lifecycle.clear();
-    let current = StoredSettings::current(&audio, &preferences, *language, &performance, &controls);
+    let current = StoredSettings::current(
+        &audio,
+        &preferences,
+        *language,
+        &performance,
+        &controls,
+        &outbreak,
+    );
     if state.observed.as_ref() != Some(&current) {
         state.observed = Some(current.clone());
         state.settled = 0.0;
@@ -459,6 +485,27 @@ mod tests {
         assert_eq!(stored.version, 1);
     }
     #[test]
+    fn outbreak_difficulty_is_snapped_and_older_files_default_it() {
+        let odd = crate::outbreak::OutbreakDifficulty {
+            density: 1.33,
+            infection_speed: f32::NAN,
+        };
+        let value = StoredSettings::current(
+            &AudioSettings::default(),
+            &GamePreferences::default(),
+            Language::ZhTw,
+            &PerformancePreferences::default(),
+            &ControlPreferences::default(),
+            &odd,
+        );
+        assert_eq!(value.outbreak.density, 1.4);
+        assert_eq!(value.outbreak.infection_speed, 1.0);
+        let old: StoredSettings =
+            serde_json::from_str(r#"{"version":1,"day_hours":2,"language":"en"}"#).unwrap();
+        assert_eq!(old.outbreak, crate::outbreak::OutbreakDifficulty::default());
+    }
+
+    #[test]
     fn invalid_performance_values_are_normalized_before_persisting() {
         let dir = Temp::new();
         let raw = PerformancePreferences {
@@ -472,6 +519,7 @@ mod tests {
             Language::ZhTw,
             &raw,
             &ControlPreferences::default(),
+            &crate::outbreak::OutbreakDifficulty::default(),
         );
         write_settings(&dir.path(), &value).unwrap();
         let restored = read_settings(&dir.path()).unwrap().unwrap();

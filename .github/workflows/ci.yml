@@ -257,7 +257,7 @@ jobs:
     name: Outbreak GPU evidence
     needs: desktop-build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - name: Install renderer dependencies
@@ -268,7 +268,7 @@ jobs:
         with:
           name: native-qa-binary
           path: target/debug
-      - name: Capture the infected, a bite, the director, night, a horde and turning
+      - name: Capture the infected, a bite, the director, a horde, night, the siege and turning
         env:
           DEFEND_TAIPEI_ZOMBIE_OUTBREAK_QA: "1"
           DEFEND_TAIPEI_ZOMBIE_QA_OUT: ${{ github.workspace }}/outbreak-qa
@@ -281,7 +281,7 @@ jobs:
           chmod +x target/debug/defend-taipei-zombie
           export VK_ICD_FILENAMES="$(python3 -c 'from pathlib import Path; paths=sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")); print(paths[0] if paths else "")')"
           test -n "$VK_ICD_FILENAMES"
-          timeout 2400s target/debug/defend-taipei-zombie --qa > outbreak-qa.log 2>&1
+          timeout 3300s target/debug/defend-taipei-zombie --qa > outbreak-qa.log 2>&1
       - name: Verify the outbreak report and screenshots
         run: |
           /usr/bin/python3 - <<'PY'
@@ -292,7 +292,7 @@ jobs:
           report = json.load(open(root / "outbreak-qa-report.json"))
           assert report["success"] and report["error"] is None, report.get("error")
           shots = {c["stage"]: c for c in report["captures"]}
-          assert list(shots) == ["infected-day", "bitten-hud", "director-street", "horde", "infected-night", "turned-ending"], list(shots)
+          assert list(shots) == ["infected-day", "bitten-hud", "director-street", "horde", "infected-night", "siege-door", "siege-breach", "shelter-companion", "turned-ending"], list(shots)
           for c in report["captures"]:
               with Image.open(root / c["file"]) as image:
                   assert image.size == tuple(c["size"]), c["file"]
@@ -305,6 +305,12 @@ jobs:
           street = shots["director-street"]
           assert street["infected_alive"] * 10 >= street["director_target"] * 8 > 0, street
           assert shots["horde"]["hordes"] >= 1 and shots["horde"]["infected_hunting"] >= 8, shots["horde"]
+          siege = shots["siege-door"]
+          assert siege["door_bangers"] >= 1 and siege["door_damage"] > 0, siege
+          breach = shots["siege-breach"]
+          assert breach["breaches"] >= 1 and breach["companions_infected"] >= 1, breach
+          panel = "\n".join(shots["shelter-companion"]["visible_text"])
+          assert "被感染了" in panel and "撞壞" in panel and "給藥" in panel, panel
           assert any("你屍變了" in t for t in shots["turned-ending"]["visible_text"]), shots["turned-ending"]["visible_text"]
           assert {"Walker", "Runner", "Brute", "Screamer"} <= set(report["kinds_seen"]), report["kinds_seen"]
           print("outbreak evidence verified")

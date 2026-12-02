@@ -57,8 +57,8 @@ ALL_CLEAR = {
     "en": "Wanhua Mutual Aid: militia checkpoints in all fifteen districts are cleared and the relief corridor is connected again. This all-clear applies to the route, not the infection disaster. Those still in the city need your help.",
 }
 BUILD_SCOPE = {
-    "zh-TW": "第三波・感染者測試。感染者循聲遊蕩、被咬會感染；封鎖武裝仍控制各街區。",
-    "en": "Wave 3 infected test. The infected hunt by sound and bites infect; the Cordon Militia still hold the districts.",
+    "zh-TW": "第四波・避難所圍攻測試。夜裡屍群會撞門，同伴可能被咬；封鎖武裝仍控制各街區。",
+    "en": "Wave 4 shelter siege test. Infected batter the door at night and companions can be bitten; the militia still hold the districts.",
 }
 PREMISE = {
     "zh-TW": "原因未明的感染事件封鎖了萬華。照顧同伴、尋找物資，與街坊接通互助路線。",
@@ -200,10 +200,10 @@ def check_text(capture, kind, language):
         if not zh:
             require(all(text in ("繁中", "繁體中文") or not re.search(r"[\u3400-\u9fff]", text)
                         for text in texts), f"{stage}: English title retained a Chinese notice")
-        critical_text(capture, "第三波" if zh else "Wave 3 infected",
-                      "循聲遊蕩" if zh else "hunt by sound",
-                      "被咬會感染" if zh else "bites",
-                      "封鎖武裝" if zh else "Militia still hold")
+        critical_text(capture, "第四波" if zh else "Wave 4 shelter",
+                      "撞門" if zh else "batter the door",
+                      "同伴可能被咬" if zh else "companions",
+                      "封鎖武裝" if zh else "can be bitten")
         critical_text(capture, "第一波存檔已保留" if zh else "Wave 1 save retained")
     elif kind == "about":
         critical_text(capture, BUILD_SCOPE[language])

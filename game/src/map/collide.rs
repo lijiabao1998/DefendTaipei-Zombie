@@ -302,6 +302,37 @@ impl Obstacles {
             || door
     }
 
+    /// Navigation's free test: walls, doors, outer-district buildings and the
+    /// map edge, but not vehicles or cover hulls (those are handled by
+    /// collision at movement time). Building interiors are open ground here.
+    pub fn static_clear(&self, p: Vec2, r: f32) -> bool {
+        let (min, max) = self.0.play_bounds();
+        if p.x < min.x + r
+            || p.y < min.y + r
+            || p.x > max.x - r
+            || p.y > max.y - r
+            || self.0.districts.is_some_and(|d| d.inside_building(p))
+            || self.nearby_walls(p).any(|s| seg_dist(p, s.a, s.b) < r)
+        {
+            return false;
+        }
+        let mut clear = true;
+        self.1.near(p, r, |s| clear &= seg_dist(p, s.a, s.b) >= r);
+        clear
+    }
+
+    /// [`los`](Self::los) through walls, cover segments and doors only,
+    /// ignoring vehicles and other moving hulls: cheap enough for navigation.
+    pub fn los_static(&self, p: Vec2, q: Vec2) -> bool {
+        let mut clear = true;
+        self.static_segs_along(p, q, |s, _| {
+            if clear && seg_inter(p, q, s.a, s.b).is_some() {
+                clear = false;
+            }
+        });
+        clear
+    }
+
     /// los(): no wall or cover crosses p→q.
     pub fn los(&self, p: Vec2, q: Vec2) -> bool {
         let mut clear = true;
