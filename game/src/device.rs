@@ -59,6 +59,16 @@ pub struct DeviceSnapshot {
     pub sampled_at_elapsed_ms: Option<u64>,
     pub requested_frame_rate: u32,
     pub applied_refresh_hint_hz: Option<f32>,
+    /// Android Performance Hint (ADPF) session state reported by the bridge.
+    /// `None` means unobserved; `session_active` is not proof the OS tuned up.
+    pub adpf_supported: Option<bool>,
+    pub adpf_session_active: Option<bool>,
+    pub adpf_target_ns: Option<u64>,
+    pub adpf_last_actual_ns: Option<u64>,
+    /// Last `Window.setFrameRate` cadence lock requested by the activity.
+    pub frame_rate_lock_hz: Option<f32>,
+    /// Android GameManager mode: `unsupported`, `standard`, `performance` or `battery`.
+    pub game_mode: Option<String>,
     #[serde(skip_deserializing)]
     pub reported: bool,
     #[serde(skip_deserializing)]
@@ -101,6 +111,12 @@ impl Default for DeviceSnapshot {
             sampled_at_elapsed_ms: None,
             requested_frame_rate: 0,
             applied_refresh_hint_hz: None,
+            adpf_supported: None,
+            adpf_session_active: None,
+            adpf_target_ns: None,
+            adpf_last_actual_ns: None,
+            frame_rate_lock_hz: None,
+            game_mode: None,
             reported: false,
             revision: 0,
             sample_age_secs: 0.0,
@@ -195,6 +211,13 @@ impl Plugin for DevicePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DeviceSnapshot>()
             .add_systems(PreUpdate, receive_snapshot.in_set(DeviceSet));
+        // The main schedule runs on the thread Android should schedule for
+        // frame work. Measure PreUpdate..Last, after `pace_frame` slept in
+        // First, so the vsync wait is not reported as CPU work.
+        #[cfg(target_os = "android")]
+        app.init_resource::<FrameWorkClock>()
+            .add_systems(PreUpdate, begin_frame_work)
+            .add_systems(Last, end_frame_work);
     }
 }
 
@@ -298,6 +321,19 @@ fn parse_android_snapshot(json: &str) -> Result<DeviceSnapshot, &'static str> {
         .haptic_last_duration_ms
         .filter(|value| (1..=50).contains(value));
     snapshot.requested_frame_rate = normalize_frame_rate_hint(snapshot.requested_frame_rate);
+    snapshot.adpf_target_ns = snapshot
+        .adpf_target_ns
+        .filter(|v| (1..=MAX_HINT_DURATION_NS).contains(v));
+    snapshot.adpf_last_actual_ns = snapshot
+        .adpf_last_actual_ns
+        .filter(|v| (1..=MAX_HINT_DURATION_NS).contains(v));
+    snapshot.frame_rate_lock_hz = snapshot.frame_rate_lock_hz.filter(valid_refresh);
+    snapshot.game_mode = snapshot.game_mode.filter(|mode| {
+        matches!(
+            mode.as_str(),
+            "unsupported" | "standard" | "performance" | "battery"
+        )
+    });
     Ok(snapshot)
 }
 
@@ -317,6 +353,70 @@ pub fn request_frame_rate_hint(fps: u32) {
 
 pub fn requested_frame_rate_hint() -> u32 {
     REQUESTED_FRAME_RATE.load(Ordering::Relaxed)
+}
+
+/// Upper bound for an ADPF duration: 1 s. Longer observations are treated as
+/// suspended/stalled work, not as useful frame timing.
+pub const MAX_HINT_DURATION_NS: u64 = 1_000_000_000;
+
+/// Linux tid of the thread that runs the Bevy main schedule, captured on its
+/// first frame. Android creates the Performance Hint session with this exact
+/// thread id; `0` means no frame has run yet.
+static FRAME_THREAD_TID: AtomicU32 = AtomicU32::new(0);
+/// Most recent completed main-schedule work duration. The JNI bridge consumes
+/// it once, so a slow Java poll cannot report the same frame twice.
+static FRAME_WORK_NS: AtomicU64 = AtomicU64::new(0);
+
+pub fn frame_thread_tid() -> i32 {
+    FRAME_THREAD_TID.load(Ordering::Relaxed) as i32
+}
+
+/// Records the calling thread as the Android frame thread. Called at the start
+/// of `run()`, before Bevy starts its worker pools and event loop, so the tid
+/// is the thread Android should schedule for frame work.
+pub fn init_android_frame_thread() {
+    #[cfg(target_os = "android")]
+    {
+        if FRAME_THREAD_TID.load(Ordering::Relaxed) == 0 {
+            // SAFETY: gettid has no preconditions and is always available on Android.
+            let tid = unsafe { libc::gettid() };
+            if tid > 0 {
+                FRAME_THREAD_TID.store(tid as u32, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Polled by the Android foreground pump. Returns 0 when no frame completed.
+pub fn take_frame_work_ns() -> u64 {
+    FRAME_WORK_NS.swap(0, Ordering::Relaxed)
+}
+
+/// Wall-clock span of the main schedule's own systems, from PreUpdate to Last.
+#[cfg(target_os = "android")]
+#[derive(Resource, Default)]
+struct FrameWorkClock {
+    started: Option<Instant>,
+}
+
+#[cfg(target_os = "android")]
+fn begin_frame_work(mut clock: ResMut<FrameWorkClock>) {
+    clock.started = Some(Instant::now());
+}
+
+/// Reports main-schedule CPU work, not the vsync interval. ADPF compares that
+/// work against the target duration, so an idle wait between frames must not be
+/// counted as busy time. A suspended or stalled frame is dropped instead of
+/// being reported as a one-second frame.
+#[cfg(target_os = "android")]
+fn end_frame_work(mut clock: ResMut<FrameWorkClock>) {
+    let Some(started) = clock.started.take() else {
+        return;
+    };
+    let ns = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+    if (100_000..=MAX_HINT_DURATION_NS).contains(&ns) {
+        FRAME_WORK_NS.store(ns, Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -454,5 +554,31 @@ mod tests {
         assert_eq!(normalize_frame_rate_hint(60), 60);
         assert_eq!(normalize_frame_rate_hint(120), 120);
         assert_eq!(normalize_frame_rate_hint(u32::MAX), 240);
+    }
+
+    #[test]
+    fn adpf_state_is_bounded_and_unknown_modes_are_dropped() {
+        let value = parse_android_snapshot(
+            r#"{"platform":"android","adpf_supported":true,"adpf_session_active":true,
+                "adpf_target_ns":16666667,"adpf_last_actual_ns":12000000,
+                "frame_rate_lock_hz":60,"game_mode":"performance"}"#,
+        )
+        .unwrap();
+        assert_eq!(value.adpf_supported, Some(true));
+        assert_eq!(value.adpf_session_active, Some(true));
+        assert_eq!(value.adpf_target_ns, Some(16_666_667));
+        assert_eq!(value.adpf_last_actual_ns, Some(12_000_000));
+        assert_eq!(value.frame_rate_lock_hz, Some(60.0));
+        assert_eq!(value.game_mode.as_deref(), Some("performance"));
+
+        let bad = parse_android_snapshot(
+            r#"{"platform":"android","adpf_target_ns":0,"adpf_last_actual_ns":9999999999,
+                "frame_rate_lock_hz":0,"game_mode":"turbo"}"#,
+        )
+        .unwrap();
+        assert_eq!(bad.adpf_target_ns, None);
+        assert_eq!(bad.adpf_last_actual_ns, None);
+        assert_eq!(bad.frame_rate_lock_hz, None);
+        assert_eq!(bad.game_mode, None);
     }
 }

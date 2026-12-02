@@ -59,6 +59,9 @@ pub mod worldplay;
 
 /// Builds and runs the game. Called by the desktop `main` and by the Android entry point.
 pub fn run() {
+    // Capture the thread that will drive the event loop before Bevy's worker
+    // pools exist; the Android Performance Hint session is created for it.
+    device::init_android_frame_thread();
     #[cfg(not(target_os = "android"))]
     if std::env::args().any(|arg| arg == "--model-qa") {
         model_qa::run();

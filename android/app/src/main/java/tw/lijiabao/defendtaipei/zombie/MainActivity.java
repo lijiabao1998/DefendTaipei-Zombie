@@ -1,6 +1,8 @@
 package tw.lijiabao.defendtaipei.zombie;
 
 import android.app.ActivityManager;
+import android.app.GameManager;
+import android.app.GameState;
 import android.content.ClipData;
 import android.content.Intent;
 import android.media.AudioManager;
@@ -11,6 +13,7 @@ import android.os.Debug;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.PerformanceHintManager;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
@@ -18,6 +21,7 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.util.Log;
 import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -44,6 +48,9 @@ public class MainActivity extends GameActivity {
     private static final long HEAVY_SAMPLE_INTERVAL_MS = 10_000;
     private static final long MAX_REPORT_BYTES = 4_194_304;
     private static final String REPORT_NAME = "perf-report.json";
+    // 60 fps fallback before the Rust pacing policy publishes a target rate.
+    private static final long DEFAULT_HINT_TARGET_NS = 16_666_667L;
+    private static final long MAX_HINT_DURATION_NS = 1_000_000_000L;
 
     static {
         System.loadLibrary("defend_taipei_zombie_android");
@@ -55,6 +62,8 @@ public class MainActivity extends GameActivity {
     private static native void nativeClearHapticRequest();
     private static native boolean nativeTakeReportShareRequest();
     private static native void nativeReportShareResult(int result);
+    private static native int nativeFrameThreadTid();
+    private static native long nativeTakeFrameWorkNs();
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private HandlerThread diagnosticsThread;
@@ -71,6 +80,17 @@ public class MainActivity extends GameActivity {
     private volatile boolean destroyed;
     private volatile Integer thermalStatus;
     private volatile float appliedRefreshHint;
+    private PerformanceHintManager hintManager;
+    private PerformanceHintManager.Session hintSession;
+    private GameManager gameManager;
+    private volatile boolean adpfSupported;
+    private volatile boolean hintSessionActive;
+    private volatile long hintTargetNs;
+    private volatile long hintLastActualNs;
+    private volatile float appliedFrameRateLock;
+    private volatile String gameModeLabel = "unsupported";
+    private boolean hintCreateFailed;
+    private boolean hintReportFailureLogged;
     private boolean thermalListenerRegistered;
     // The following samples belong to the diagnostics worker only.
     private long lastHeavySampleMs = -HEAVY_SAMPLE_INTERVAL_MS;
@@ -127,6 +147,136 @@ public class MainActivity extends GameActivity {
         }
     }
 
+    // ADPF: the session belongs to the Rust main-schedule thread (its real Linux
+    // tid), so the platform can size CPU capacity for the thread that produces
+    // frames. The pump reports measured main-schedule work, never vsync waits.
+    private final Runnable hintPump = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !resumed) {
+                closeHintSession();
+                return;
+            }
+            if (!adpfSupported || hintManager == null) {
+                return;
+            }
+            int targetFps = nativeRequestedFrameRate();
+            long targetNs = targetFps > 0 ? 1_000_000_000L / targetFps : DEFAULT_HINT_TARGET_NS;
+            if (hintSession == null) {
+                if (hintCreateFailed) {
+                    return;
+                }
+                int tid = nativeFrameThreadTid();
+                if (tid <= 0) {
+                    // The Rust main schedule has not finished a frame yet.
+                    getWindow().getDecorView().postOnAnimation(this);
+                    return;
+                }
+                try {
+                    hintSession = hintManager.createHintSession(new int[]{tid}, targetNs);
+                    hintTargetNs = targetNs;
+                    hintSessionActive = hintSession != null;
+                    hintCreateFailed = hintSession == null;
+                    Log.i("DTADPF", "session=" + (hintSession != null ? "created" : "unavailable")
+                            + " tid=" + tid + " target_ns=" + targetNs);
+                } catch (RuntimeException unavailable) {
+                    hintSession = null;
+                    hintSessionActive = false;
+                    hintCreateFailed = true;
+                    Log.i("DTADPF", "session=unavailable reason="
+                            + unavailable.getClass().getSimpleName());
+                }
+                if (hintSession == null) {
+                    return;
+                }
+            }
+            if (Math.abs(targetNs - hintTargetNs) > 1_000_000L) {
+                try {
+                    hintSession.updateTargetWorkDuration(targetNs);
+                    hintTargetNs = targetNs;
+                } catch (RuntimeException unavailable) {
+                    Log.i("DTADPF", "target=unavailable reason="
+                            + unavailable.getClass().getSimpleName());
+                }
+            }
+            long actualNs = nativeTakeFrameWorkNs();
+            if (actualNs > 0) {
+                try {
+                    hintSession.reportActualWorkDuration(Math.min(actualNs, MAX_HINT_DURATION_NS));
+                    hintLastActualNs = actualNs;
+                    hintReportFailureLogged = false;
+                } catch (RuntimeException unavailable) {
+                    if (!hintReportFailureLogged) {
+                        hintReportFailureLogged = true;
+                        Log.i("DTADPF", "report=unavailable reason="
+                                + unavailable.getClass().getSimpleName());
+                    }
+                }
+            }
+            getWindow().getDecorView().postOnAnimation(this);
+        }
+    };
+
+    private void syncHintPump() {
+        View view = getWindow().getDecorView();
+        view.removeCallbacks(hintPump);
+        if (!destroyed && resumed) {
+            hintCreateFailed = false;
+            view.postOnAnimation(hintPump);
+        } else {
+            closeHintSession();
+        }
+    }
+
+    private void closeHintSession() {
+        PerformanceHintManager.Session session = hintSession;
+        hintSession = null;
+        hintSessionActive = false;
+        if (session != null) {
+            try {
+                session.close();
+            } catch (RuntimeException ignored) {
+                // Vendor session teardown must not block pause or teardown.
+            }
+        }
+    }
+
+    // Game State API (API 33). `setGameState` takes a GameState, not a mode:
+    // it tells the platform whether the game is actively playing or idle, so
+    // Game Mode/thermal interventions get the right context.
+    private void applyGameState(boolean playing) {
+        if (gameManager == null || Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        try {
+            int mode = playing ? GameState.MODE_GAMEPLAY_INTERRUPTIBLE : GameState.MODE_NONE;
+            gameManager.setGameState(new GameState(false, mode));
+        } catch (RuntimeException unavailable) {
+            Log.i("DTGAMEMODE", "state=unavailable reason=" + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private void refreshGameMode() {
+        if (gameManager == null) {
+            gameModeLabel = "unsupported";
+            return;
+        }
+        try {
+            int mode = gameManager.getGameMode();
+            if (mode == GameManager.GAME_MODE_PERFORMANCE) {
+                gameModeLabel = "performance";
+            } else if (mode == GameManager.GAME_MODE_BATTERY) {
+                gameModeLabel = "battery";
+            } else if (mode == GameManager.GAME_MODE_STANDARD) {
+                gameModeLabel = "standard";
+            } else {
+                gameModeLabel = "unsupported";
+            }
+        } catch (RuntimeException unavailable) {
+            gameModeLabel = "unsupported";
+        }
+    }
+
     private final Runnable monitor = new Runnable() {
         @Override
         public void run() {
@@ -155,6 +305,9 @@ public class MainActivity extends GameActivity {
         powerManager = getSystemService(PowerManager.class);
         activityManager = getSystemService(ActivityManager.class);
         audioManager = getSystemService(AudioManager.class);
+        hintManager = getSystemService(PerformanceHintManager.class);
+        adpfSupported = hintManager != null;
+        gameManager = getSystemService(GameManager.class);
         try {
             VibratorManager manager = getSystemService(VibratorManager.class);
             vibrator = manager == null ? null : manager.getDefaultVibrator();
@@ -183,6 +336,8 @@ public class MainActivity extends GameActivity {
         super.onResume();
         resumed = true;
         syncHapticPump();
+        applyGameState(true);
+        syncHintPump();
         if (diagnosticsHandler != null) {
             diagnosticsHandler.removeCallbacks(monitor);
             diagnosticsHandler.post(monitor);
@@ -193,6 +348,8 @@ public class MainActivity extends GameActivity {
     protected void onPause() {
         resumed = false;
         syncHapticPump();
+        applyGameState(false);
+        syncHintPump();
         if (diagnosticsHandler != null) {
             diagnosticsHandler.removeCallbacks(monitor);
         }
@@ -206,6 +363,7 @@ public class MainActivity extends GameActivity {
         destroyed = true;
         resumed = false;
         syncHapticPump();
+        closeHintSession();
         if (thermalListenerRegistered && powerManager != null) {
             try {
                 powerManager.removeThermalStatusListener(thermalListener);
@@ -372,6 +530,13 @@ public class MainActivity extends GameActivity {
             }
             data.put("requested_frame_rate", nativeRequestedFrameRate());
             put(data, "applied_refresh_hint_hz", appliedRefreshHint > 0 ? appliedRefreshHint : null);
+            data.put("adpf_supported", adpfSupported);
+            data.put("adpf_session_active", hintSessionActive);
+            put(data, "adpf_target_ns", hintTargetNs > 0 ? hintTargetNs : null);
+            put(data, "adpf_last_actual_ns", hintLastActualNs > 0 ? hintLastActualNs : null);
+            put(data, "frame_rate_lock_hz", appliedFrameRateLock > 0 ? appliedFrameRateLock : null);
+            refreshGameMode();
+            data.put("game_mode", gameModeLabel);
             if (audioManager != null) {
                 try {
                     data.put("media_volume", audioManager.getStreamVolume(AudioManager.STREAM_MUSIC));
@@ -452,9 +617,50 @@ public class MainActivity extends GameActivity {
                 getWindow().setAttributes(params);
             }
             appliedRefreshHint = chosen;
+            applyFrameRateLock(desiredFps);
         } catch (RuntimeException unavailable) {
             appliedRefreshHint = 0;
+            appliedFrameRateLock = 0;
         }
+    }
+
+    /** Lock presentation cadence to the app's own frame-rate target. This is
+     * separate from the display-mode preference above: Surface#setFrameRate
+     * tells SurfaceFlinger how to present frames on variable-refresh displays,
+     * the other half of "60 fps but jittery" that ADPF does not cover. */
+    private void applyFrameRateLock(int desiredFps) {
+        Surface surface = activitySurface();
+        if (surface == null) {
+            return;
+        }
+        try {
+            if (desiredFps > 0) {
+                if (Math.abs(appliedFrameRateLock - desiredFps) <= 0.1f) {
+                    return;
+                }
+                surface.setFrameRate(desiredFps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                appliedFrameRateLock = desiredFps;
+            } else if (appliedFrameRateLock != 0) {
+                surface.clearFrameRate();
+                appliedFrameRateLock = 0;
+            }
+        } catch (RuntimeException unsupported) {
+            appliedFrameRateLock = 0;
+        }
+    }
+
+    private Surface activitySurface() {
+        try {
+            if (mSurfaceView != null) {
+                Surface surface = mSurfaceView.getHolder().getSurface();
+                if (surface != null && surface.isValid()) {
+                    return surface;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // The surface may not exist yet during early lifecycle callbacks.
+        }
+        return null;
     }
 
     private void openReportChooser() {
