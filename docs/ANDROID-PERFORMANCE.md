@@ -12,7 +12,7 @@ Open **設定 / Settings → 效能 / Performance** from Home or Pause. **畫面
 
 | Profile | Scene scale when resolution is Auto | Frame-cap behavior | Automatic adjustment |
 | --- | --- | --- | --- |
-| **自動 / Auto** | Android starts at 85%; desktop starts at 100%; low-RAM devices or less than 4 GiB total RAM start at 70% | Uses the supported requested cap; the same memory constraint limits it to 30 FPS | Sustained slow active-gameplay windows can reduce scale, then cap; sustained recovery restores one step at a time |
+| **自動 / Auto** | Android and desktop start at 100%; low-RAM devices or less than 4 GiB total RAM start at 70% | Uses the supported requested cap; the same memory constraint limits it to 30 FPS | Sustained slow active-gameplay windows can reduce scale, then cap; sustained recovery restores one step at a time |
 | **省電 / Battery** | 70% | No more than 30 FPS | Fixed profile; system thermal, battery-saver and memory-pressure protections remain active |
 | **均衡 / Balanced** | 85% | Uses the supported requested cap | Fixed profile; the same system protections remain active |
 | **畫質 / Quality** | 100% | Uses the supported requested cap | Fixed profile; the same system protections remain active |
@@ -42,6 +42,10 @@ The main 3D camera renders into a reusable texture. A separate presentation came
 | 100% | Native window dimensions | 100% |
 | 85% | Each dimension × 0.85, rounded to pixels | 72.25% |
 | 70% | Each dimension × 0.70, rounded to pixels | 49% |
+
+On Android the sun's two shadow cascades follow the same ladder: they are rendered at 100% and 85% and dropped at 70% and 60%, so the constrained tier (limited memory, Battery, battery saver, heat or sustained slow frames) also sheds the shadow passes. When sustained slow frames were the reason, the shadows stay off for the rest of the run until the performance settings change, so a borderline phone does not pop them in and out as the policy recovers. Choosing the 70% scale or the Battery profile turns them off by hand. Desktop always renders them.
+
+The sun turns in steps of six game minutes, about every 15 real seconds at the default day length. Bevy keeps cascaded shadows texel-stable only while the light's rotation is constant; a sun that turned a little every frame made every shadow edge crawl, which showed as flicker on phones.
 
 These percentages describe scene pixels, not measured GPU savings. The full-resolution interface, composition pass, geometry work and gameplay still have costs. A device limited by CPU work may gain little from reducing scene resolution. Text, buttons and touch targets keep their original window coordinates.
 

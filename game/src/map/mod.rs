@@ -433,15 +433,26 @@ fn setup_map(
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.insert_resource(textures::build_materials(&mut images, &mut mats));
-    // Sun. Shadows are off on Android: some GPUs crash with Bevy shadow maps
-    // (bevyengine/bevy#8214), and it saves a lot of fill rate on phones.
+    // Sun with shadows: the Web casts them on phones too, and the long hard
+    // shadows down the lanes are much of its look. Two cascades cover the ±45 m
+    // the iso camera shows, like the Web's 2048 px shadow camera. Phones drop
+    // them on the constrained 70%/60% tier (`atmosphere::sun_shadows`).
+    commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.93, 0.8),
             illuminance: 8_000.0,
-            shadow_maps_enabled: !cfg!(target_os = "android"),
+            shadow_maps_enabled: true,
             ..default()
         },
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: 2,
+            minimum_distance: 1.0,
+            first_cascade_far_bound: 95.0,
+            maximum_distance: 190.0,
+            overlap_proportion: 0.15,
+        }
+        .build(),
         Transform::from_xyz(-40.0, 80.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }

@@ -51,6 +51,8 @@ pub struct LightingProfile {
     pub ambient: f32,
     pub sun: f32,
     pub wetness: f32,
+    /// v24.0 golden hour / blue dawn warmth (`taipeiLight` warm).
+    pub warm: f32,
 }
 
 fn smooth(x: f32) -> f32 {
@@ -58,10 +60,101 @@ fn smooth(x: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
-/// Dawn 05:30–07:00, dusk 17:30–19:30; the simulation still owns its own night rules.
+/// three.js `smoothstep(a, b, x)` (the Web's `sstep`).
+fn sstep(a: f32, b: f32, x: f32) -> f32 {
+    smooth((x - a) / (b - a))
+}
+
+/// v24.0 Taipei daylight (`taipeiLight`): a quick dawn 05:12–06:42, a flat
+/// humid-grey day, golden hour from 16:18 and blue hour until full dark at
+/// 19:42, just before the curfew. Gameplay night is unchanged.
+pub fn taipei_light(hour: f32) -> (f32, f32) {
+    let day = sstep(5.2, 6.7, hour) * (1.0 - sstep(17.4, 19.7, hour));
+    let warm = (sstep(5.2, 6.0, hour) * (1.0 - sstep(6.0, 7.2, hour)) * 0.6)
+        .max(sstep(16.3, 17.8, hour) * (1.0 - sstep(18.4, 19.7, hour)));
+    (day, warm)
+}
+
+/// 18:33, the middle of the Taipei dusk (`taipei_light` day = 0.5).
+pub const HALF_DUSK_MINUTE: f32 = 1113.0;
+
+/// The Web's fog and clear colour for the time of day and rain.
+pub fn fog_color(day: f32, warm: f32, rain: f32) -> Color {
+    let lerp = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t.clamp(0.0, 1.0);
+    let c = |h: u32| {
+        let s = Srgba::hex(format!("{h:06x}")).unwrap();
+        Vec3::new(s.red, s.green, s.blue)
+    };
+    let mut f = lerp(c(0x0c1220), c(0xb3bcc0), day);
+    f = lerp(f, c(0xd99a6c), warm * 0.45);
+    f = lerp(f, c(0x5a6068) * (0.3 + day * 0.7), rain * 0.5);
+    Color::srgb(f.x, f.y, f.z)
+}
+
+/// three.js `Color.setHSL`.
+pub fn hsl(h: f32, s: f32, l: f32) -> Color {
+    Color::hsl(
+        h.rem_euclid(1.0) * 360.0,
+        s.clamp(0.0, 1.0),
+        l.clamp(0.0, 1.0),
+    )
+}
+
+/// Sky light: cool blue at night, near white by day. The Web's darker
+/// HSL(0.6, 0.5, 0.35) night sky crushes the street under ACES on a phone
+/// screen and hides the lamp pools, so the native sky keeps this brighter ramp.
+pub fn ambient_color(p: &LightingProfile) -> Color {
+    Color::srgb(
+        0.55 + 0.26 * p.daylight,
+        0.65 + 0.24 * p.daylight,
+        0.84 + 0.16 * p.daylight,
+    )
+}
+
+/// `sun.color.setHSL(0.09 − 0.04 warm, 0.6 + 0.3 warm, 0.55 + 0.3 day − 0.08 warm)`.
+pub fn sun_color(p: &LightingProfile) -> Color {
+    hsl(
+        0.09 - p.warm * 0.04,
+        0.6 + p.warm * 0.3,
+        0.55 + p.daylight * 0.3 - p.warm * 0.08,
+    )
+}
+
+/// Camera exposure for the night fraction: three.js' ACES input scale by day
+/// (Blender's EV100 9.7 minus log2(1 / 0.6)), opening 1.3 EV towards full night.
+pub fn night_ev100(night: f32) -> f32 {
+    8.96 - 1.3 * night.clamp(0.0, 1.0)
+}
+
+/// Game minutes between steps of the sun: about 15 real seconds at the
+/// default day length, a 1.3° turn the shadows take in one go.
+pub const SUN_STEP_MINUTES: f32 = 6.0;
+
+/// The sun's rotation at `hour`, stepped every [`SUN_STEP_MINUTES`]. A sun that
+/// turns a little every frame defeats the cascade texel snapping and every
+/// shadow edge crawls, which reads as flicker on a phone.
+pub fn sun_rotation(hour: f32, day: f32) -> Quat {
+    let steps = 60.0 / SUN_STEP_MINUTES;
+    let stepped = (hour * steps).floor() / steps;
+    let toward_ground = -sun_offset(stepped, day).normalize();
+    Transform::IDENTITY
+        .looking_to(toward_ground, Vec3::Y)
+        .rotation
+}
+
+/// Where the sun shines from at `hour` (`sun.position` relative to the player).
+pub fn sun_offset(hour: f32, day: f32) -> Vec3 {
+    if day <= 0.0 {
+        return Vec3::new(-30.0, 70.0, 20.0);
+    }
+    let ang = ((hour - 5.6) / 14.0).clamp(0.0, 1.0) * std::f32::consts::PI;
+    Vec3::new(ang.cos() * 60.0, 20.0 + ang.max(0.3).sin() * 60.0, 30.0)
+}
+
+/// Taipei daylight; the simulation still owns its own night rules.
 pub fn lighting_profile(minute: f32, power: bool, rain: f32, wet: f32) -> LightingProfile {
     let minute = minute.rem_euclid(1440.0);
-    let daylight = smooth((minute - 330.0) / 90.0) * (1.0 - smooth((minute - 1050.0) / 120.0));
+    let (daylight, warm) = taipei_light(minute / 60.0);
     let night = 1.0 - daylight;
     let rain = rain.clamp(0.0, 1.0);
     let night_ambient = if power { 260.0 } else { 95.0 };
@@ -70,10 +163,16 @@ pub fn lighting_profile(minute: f32, power: bool, rain: f32, wet: f32) -> Lighti
         night,
         lamp_strength: if power { night } else { 0.0 },
         ambient: (night_ambient + (600.0 - night_ambient) * daylight) * (1.0 - rain * 0.24),
-        sun: (220.0 + 11780.0 * daylight) * (1.0 - rain * 0.65),
+        sun: (220.0 + 11780.0 * daylight) * (1.0 - rain * 0.55),
         wetness: wet.clamp(0.0, 1.0),
+        warm,
     }
 }
+
+/// The warm light thrown back up from the street (the lower half of the Web's
+/// hemisphere light, ground colour 0x4a4030).
+#[derive(Component)]
+pub struct GroundFill;
 
 #[derive(Resource)]
 pub(crate) struct CityLightSites {
@@ -170,6 +269,8 @@ impl Plugin for AtmospherePlugin {
                 Update,
                 (
                     update_materials,
+                    update_sky,
+                    apply_shadow_policy,
                     update_lights,
                     update_rain,
                     super::street::furnishings::update_signals,
@@ -188,6 +289,16 @@ fn setup(
     let sites = plan_city_lights(world());
     let index = LightSiteIndex::new(&sites);
     commands.insert_resource(CityLightSites { sites, index });
+    commands.spawn((
+        GroundFill,
+        DirectionalLight {
+            color: Color::srgb_u8(0x4a, 0x40, 0x30),
+            illuminance: 0.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, -1.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
+    ));
     for slot in 0..CITY_LIGHT_COUNT {
         commands.spawn((
             CitySpill::new(slot),
@@ -236,7 +347,7 @@ fn update_materials(
     rain: Res<RainArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut sun: Query<&mut DirectionalLight>,
+    mut sun: Query<&mut DirectionalLight, Without<GroundFill>>,
     mut evidence: ResMut<AtmosphereState>,
     mut previous: Local<Option<(LightingProfile, bool)>>,
 ) {
@@ -260,18 +371,10 @@ fn update_materials(
     evidence.power = power;
     evidence.wetness = p.wetness;
     ambient.brightness = p.ambient;
-    ambient.color = Color::srgb(
-        0.55 + 0.26 * p.daylight,
-        0.65 + 0.24 * p.daylight,
-        0.84 + 0.16 * p.daylight,
-    );
+    ambient.color = ambient_color(&p);
     for mut light in &mut sun {
         light.illuminance = p.sun;
-        light.color = Color::srgb(
-            0.58 + 0.42 * p.daylight,
-            0.67 + 0.26 * p.daylight,
-            0.9 - 0.1 * p.daylight,
-        );
+        light.color = sun_color(&p);
     }
     for (handle, rgb) in [
         (&city.lamp, [2.4, 1.85, 1.1]),
@@ -309,6 +412,115 @@ fn update_materials(
     if let Some(mut m) = materials.get_mut(&rain.material) {
         let k = 0.35 + 0.65 * p.daylight;
         m.base_color = Color::srgba(0.72 * k, 0.79 * k, 0.82 * k, 0.38);
+    }
+}
+
+/// Sun shadows on a phone follow the resolution ladder: kept while the scene
+/// renders at 85% or more, dropped with it on the constrained tier (low RAM,
+/// Battery, battery saver, heat or sustained slow frames). Desktop always casts.
+pub fn sun_shadows(effective: &crate::performance::EffectivePerformance, android: bool) -> bool {
+    !android || effective.render_scale >= 85
+}
+
+/// Once sustained slow frames have taken a phone to the constrained tier, its
+/// shadows stay off until the player changes the performance settings. Without
+/// this a borderline phone pops its shadows in and out every time the policy
+/// recovers a step and slows down again, which reads as flicker.
+#[derive(Default)]
+pub(crate) struct ShadowLatch {
+    off: bool,
+    preferences: Option<crate::performance::PerformancePreferences>,
+}
+
+pub(crate) fn shadow_state(
+    latch: &mut ShadowLatch,
+    effective: &crate::performance::EffectivePerformance,
+    preferences: &crate::performance::PerformancePreferences,
+    android: bool,
+) -> bool {
+    if latch.preferences != Some(*preferences) {
+        latch.preferences = Some(*preferences);
+        latch.off = false;
+    }
+    let tier = sun_shadows(effective, android);
+    if !tier && effective.reason == "sustained slow frames" {
+        latch.off = true;
+    }
+    tier && !latch.off
+}
+
+fn apply_shadow_policy(
+    effective: Option<Res<crate::performance::EffectivePerformance>>,
+    preferences: Option<Res<crate::performance::PerformancePreferences>>,
+    mut latch: Local<ShadowLatch>,
+    mut sun: Query<&mut DirectionalLight, Without<GroundFill>>,
+) {
+    let Some(effective) = effective else {
+        return;
+    };
+    let preferences = preferences.map_or_else(Default::default, |p| *p);
+    let on = shadow_state(
+        &mut latch,
+        &effective,
+        &preferences,
+        cfg!(target_os = "android"),
+    );
+    for mut light in &mut sun {
+        if light.shadow_maps_enabled != on {
+            light.shadow_maps_enabled = on;
+        }
+    }
+}
+
+/// Fog and clear colour follow the time of day and rain; the sun moves across
+/// the sky with the hour and its shadows follow the player (`dayLight` in main.ts).
+#[allow(clippy::type_complexity)]
+fn update_sky(
+    flow: Res<State<GameFlow>>,
+    campaign: Res<Campaign>,
+    env: Res<ShelterEnvironment>,
+    progress: Res<ScavengeState>,
+    mut clear: ResMut<ClearColor>,
+    mut fog: Query<&mut DistanceFog>,
+    player: Query<&Transform, (With<Player>, Without<DirectionalLight>)>,
+    mut sun: Query<&mut Transform, (With<DirectionalLight>, Without<GroundFill>, Without<Player>)>,
+    mut fill: Query<&mut DirectionalLight, With<GroundFill>>,
+    mut exposure: Query<&mut bevy::camera::Exposure, With<crate::camera::GameCamera>>,
+) {
+    let live = session(flow.get());
+    let minute = if live { campaign.game_min } else { 480.0 };
+    let rain = if live { progress.weather.amount } else { 0.0 };
+    let p = lighting_profile(minute, !live || env.power, rain, 0.0);
+    let hour = minute.rem_euclid(1440.0) / 60.0;
+    let color = fog_color(p.daylight, p.warm, rain);
+    if clear.0 != color {
+        clear.0 = color;
+    }
+    for mut f in &mut fog {
+        f.color = color;
+    }
+    // Only the rotation matters to a directional light. Bevy keeps its shadow
+    // cascades texel-stable only while that rotation is constant, so it comes
+    // from the stepped sun direction alone, never from positions near the player.
+    let rotation = sun_rotation(hour, p.daylight);
+    let target = player.single().map_or(Vec3::ZERO, |t| t.translation);
+    for mut t in &mut sun {
+        if t.rotation != rotation {
+            t.rotation = rotation;
+        }
+        t.translation = target + sun_offset(hour, p.daylight);
+    }
+    // the eye adapts to the dark: up to 1.3 EV more at night, so the lamp pools
+    // and lit windows read on a phone instead of sinking into the ACES toe
+    let ev100 = night_ev100(p.night);
+    for mut e in &mut exposure {
+        if e.ev100 != ev100 {
+            e.ev100 = ev100;
+        }
+    }
+    // ground bounce: the Web hemisphere's intensity 0.25 + 0.75 day, scaled to the sun
+    for mut l in &mut fill {
+        l.illuminance = (0.25 + 0.75 * p.daylight) * 1600.0 * (1.0 - rain * 0.3);
     }
 }
 
@@ -525,6 +737,82 @@ mod tests {
                 "abrupt lighting at {minute}"
             );
         }
+    }
+
+    #[test]
+    fn the_sun_turns_in_steps_and_never_with_the_player() {
+        // within a step the rotation is bit-identical, so cascades stay snapped
+        let a = sun_rotation(9.0, 1.0);
+        assert_eq!(a, sun_rotation(9.0 + 0.09, 1.0));
+        assert_ne!(a, sun_rotation(9.0 + 0.1, 1.0));
+        // it shines down, from the side of the sun
+        let forward = a * Vec3::NEG_Z;
+        assert!(forward.y < -0.3);
+        assert!(forward.dot(-sun_offset(9.0, 1.0).normalize()) > 0.9999);
+        // night keeps one fixed moon direction
+        assert_eq!(sun_rotation(1.0, 0.0), sun_rotation(3.5, 0.0));
+    }
+
+    #[test]
+    fn phones_drop_sun_shadows_with_the_constrained_resolution_tier() {
+        use crate::performance::EffectivePerformance;
+        let at = |render_scale| EffectivePerformance {
+            render_scale,
+            ..Default::default()
+        };
+        assert!(sun_shadows(&at(100), true));
+        assert!(sun_shadows(&at(85), true));
+        assert!(!sun_shadows(&at(70), true));
+        assert!(!sun_shadows(&at(60), true));
+        assert!(sun_shadows(&at(60), false), "desktop always casts");
+
+        // a recovered step does not bring the shadows back while slow frames
+        // were the reason; changing the settings does
+        let prefs = crate::performance::PerformancePreferences::default();
+        let mut latch = ShadowLatch::default();
+        assert!(shadow_state(&mut latch, &at(100), &prefs, true));
+        let slow = EffectivePerformance {
+            render_scale: 70,
+            reason: "sustained slow frames".into(),
+            ..Default::default()
+        };
+        assert!(!shadow_state(&mut latch, &slow, &prefs, true));
+        assert!(!shadow_state(&mut latch, &at(85), &prefs, true));
+        let quality = crate::performance::PerformancePreferences {
+            render_scale: 100,
+            ..prefs
+        };
+        assert!(shadow_state(&mut latch, &at(100), &quality, true));
+        // battery or heat (not slow frames) release with the tier
+        let mut latch = ShadowLatch::default();
+        let hot = EffectivePerformance {
+            render_scale: 70,
+            reason: "thermal protection".into(),
+            ..Default::default()
+        };
+        assert!(!shadow_state(&mut latch, &hot, &prefs, true));
+        assert!(shadow_state(&mut latch, &at(100), &prefs, true));
+        // desktop never latches
+        let mut latch = ShadowLatch::default();
+        assert!(shadow_state(&mut latch, &slow, &prefs, false));
+    }
+
+    #[test]
+    fn taipei_light_has_a_quick_dawn_a_flat_day_and_a_golden_hour() {
+        assert_eq!(taipei_light(3.0), (0.0, 0.0));
+        assert_eq!(taipei_light(12.0).0, 1.0);
+        assert_eq!(taipei_light(12.0).1, 0.0);
+        assert!(taipei_light(7.5).0 > 0.99, "bright by 07:30");
+        assert!(taipei_light(17.5).1 > 0.4, "golden hour");
+        assert_eq!(taipei_light(21.0).0, 0.0);
+        let day = fog_color(1.0, 0.0, 0.0).to_srgba();
+        let night = fog_color(0.0, 0.0, 0.0).to_srgba();
+        assert!(day.red > 0.6 && night.red < 0.1);
+        assert!(sun_offset(8.0, 1.0).y > 20.0 && sun_offset(16.0, 1.0).x < 0.0);
+        assert!((night_ev100(0.0) - 8.96).abs() < 1e-6 && night_ev100(1.0) < 7.7);
+        // the dusk lighting capture sits at half night
+        let dusk = lighting_profile(HALF_DUSK_MINUTE, true, 0.0, 0.0).night;
+        assert!((0.495..=0.505).contains(&dusk), "{dusk}");
     }
 
     #[test]
