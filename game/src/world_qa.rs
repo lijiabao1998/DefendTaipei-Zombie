@@ -57,6 +57,10 @@ const SIZES: [[u32; 2]; 11] = [
     [800, 360],
 ];
 const CAPTURE_COUNT: usize = KINDS.len() * 2;
+/// A capture taken while a software renderer is still compiling pipelines comes
+/// back as the bare clear colour. Wait another settle interval and capture again;
+/// a stage that is still blank after this many retries fails.
+const BLANK_RETRIES: u32 = 20;
 const RETIRED: [&str; 9] = [
     "解放軍",
     "共軍",
@@ -207,6 +211,7 @@ struct Run {
     target: Option<Handle<Image>>,
     waiting: bool,
     captured: bool,
+    blank_retries: u32,
     checkpoint: Option<Campaign>,
     started: Instant,
     finished: bool,
@@ -259,7 +264,7 @@ impl Plugin for WorldQaPlugin {
             .init_resource::<Broadcasts>()
             .insert_resource(Run {
                 output, save_dir, stage: 0, entered: false, phase: false, frames: 0, stable: 0,
-                target: None, waiting: false, captured: false, checkpoint: None,
+                target: None, waiting: false, captured: false, blank_retries: 0, checkpoint: None,
                 started: Instant::now(), finished: false,
                 report: Report {
                     success: false, scope: "world_wave2", build_revision: option_env!("DTP_BUILD_REVISION").unwrap_or("unknown"),
@@ -342,6 +347,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         run.captured = false;
         run.waiting = false;
         run.entered = false;
+        run.blank_retries = 0;
         if run.stage == CAPTURE_COUNT {
             finish(world, run);
             return Ok(());
@@ -700,7 +706,9 @@ fn captured(event: On<ScreenshotCaptured>, tickets: Query<&Ticket>, mut run: Res
             .map(|p| [p[0], p[1], p[2]])
             .collect();
         if colors.len() < 8 {
-            return Err("Blank screenshot".into());
+            let mut sample: Vec<_> = colors.into_iter().collect();
+            sample.sort_unstable();
+            return Err(format!("Blank screenshot (sampled colors {sample:?})"));
         }
         image.save(&ticket.1).map_err(|e| e.to_string())?;
         let mut observation = ticket.0.clone();
@@ -713,6 +721,22 @@ fn captured(event: On<ScreenshotCaptured>, tickets: Query<&Ticket>, mut run: Res
             run.report.captures.push(observation);
             run.captured = true;
         }
-        Err(error) => run.report.error = Some(error),
+        Err(error)
+            if error.starts_with("Blank screenshot") && run.blank_retries < BLANK_RETRIES =>
+        {
+            run.blank_retries += 1;
+            println!(
+                "DTWORLDQA {} {error}; capturing again after it settles ({}/{BLANK_RETRIES})",
+                ticket.0.stage, run.blank_retries
+            );
+            run.stable = 0;
+            run.waiting = false;
+        }
+        Err(error) => {
+            run.report.error = Some(match run.blank_retries {
+                0 => error,
+                n => format!("{error} after {n} retries"),
+            })
+        }
     }
 }
