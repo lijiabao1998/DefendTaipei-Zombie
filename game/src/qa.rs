@@ -159,7 +159,8 @@ impl LightingScene {
     fn minute(self) -> f32 {
         match self {
             Self::Day => 720.0,
-            Self::Dusk => 1110.0,
+            // half night on the Taipei daylight curve (18:33)
+            Self::Dusk => crate::map::atmosphere::HALF_DUSK_MINUTE,
             _ => 1320.0,
         }
     }
@@ -3834,22 +3835,15 @@ fn lighting_evidence(
     }) {
         return Err("Lighting emission does not follow power/daylight".into());
     }
+    // the sun only: the ground fill is the lower half of the Web hemisphere light
     let sun = world
-        .query::<&DirectionalLight>()
+        .query_filtered::<&DirectionalLight, Without<crate::map::atmosphere::GroundFill>>()
         .iter(world)
         .map(|light| (light.illuminance, lighting_color(light.color)))
         .collect::<Vec<_>>();
     let ambient = world.resource::<GlobalAmbientLight>();
-    let expected_sun_color = [
-        0.58 + 0.42 * profile.daylight,
-        0.67 + 0.26 * profile.daylight,
-        0.9 - 0.1 * profile.daylight,
-    ];
-    let expected_ambient_color = [
-        0.55 + 0.26 * profile.daylight,
-        0.65 + 0.24 * profile.daylight,
-        0.84 + 0.16 * profile.daylight,
-    ];
+    let expected_sun_color = lighting_color(crate::map::atmosphere::sun_color(&profile));
+    let expected_ambient_color = lighting_color(crate::map::atmosphere::ambient_color(&profile));
     if (ambient.brightness - profile.ambient).abs() > 1.0
         || sun.len() != 1
         || sun.iter().any(|(illuminance, color)| {
@@ -3864,7 +3858,7 @@ fn lighting_evidence(
             .zip(expected_ambient_color)
             .any(|(actual, expected)| (actual - expected).abs() > 0.002)
     {
-        return Err("Lighting actual ambient/sun does not follow the unchanged curve".into());
+        return Err("Lighting actual ambient/sun does not follow the Taipei daylight curve".into());
     }
     Ok(LightingEvidence {
         measurement: "actual_shadowless_spot_components_source_geometry_and_paired_gpu_pixels_not_full_occlusion",

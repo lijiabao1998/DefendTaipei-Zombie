@@ -8,6 +8,17 @@ The shelter is no longer a safe room. **Every night three waves of infected (22:
 
 Infected now navigate streets and open doorways (closed doors seal a building), and Settings → Game → **Outbreak** sets how many infected roam and besiege you and how fast infection grows. See [the Wave 4 design](docs/SHELTER-WAVE4.md).
 
+## Light, fog and shadows
+
+The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31)):
+- **Tone and daylight:** ACES tone mapping and the Web's Taipei daylight curve, with a quick dawn, a flat humid day, a golden hour and a blue hour.
+- **Sun and sky:** the sun's colour and direction move with the hour. Distance fog and the sky colour follow the time of day and rain.
+- **Night:** a warm fill rises from the street, and the exposure opens by up to 1.3 EV, so lamp pools and lit windows still read on a phone screen.
+- **On phones:** two-cascade 2048 px sun shadows and FXAA. MSAA stays off on phones because it can panic on some GPUs (bevy#8229); desktop uses 4× MSAA. Auto now starts the scene at 100%.
+- **Keeping phone shadows steady:** shadows drop with the constrained 70%/60% performance tier. If sustained slow frames caused that drop, they stay off until the performance settings change. The sun turns in six-game-minute steps, so shadow edges do not crawl.
+
+Only the picture changes. Gameplay night, curfew, the infected's night behaviour and the siege times are unchanged. See [Android performance](docs/ANDROID-PERFORMANCE.md).
+
 ## Wave 3: the infected
 
 The streets of Wanhua now hold **a living population of infected**. Walkers shamble in crowds, runners sprint once they have a target, brutes shrug off gunfire and screamers call every infected within 75 m. They wander, follow sound, chase, claw and bite. Gunfire carries much farther for them than for the militia, sprinting is heard through walls and sustained shooting pulls a horde onto the shooter; sneaking, melee and closed doors keep you alive. The crowd grows every day, swells at night and thins in reclaimed districts.
@@ -122,9 +133,10 @@ Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zomb
 | Source | Pinned revision |
 | --- | --- |
 | Native foundation | `lijiabao1998/DefendTaipei-Android@6dbfd691cd5c82ffd375da20711533596cd52102` |
+| Lighting import | `lijiabao1998/DefendTaipei-Android@3e36ffbf18cc052bb0a70d8091d0f3be57c64d8c` (#29), plus the shadow parts of `322c190` (#30) and `f4bf145` (#31) |
 | Web geometry/game reference | `lijiabao1998/defendtaipei@b9b0a2736642b37dd45925a4719dfef08b8f36b4` · v24.42.0 |
 | Vehicle fixture geometry runtime | three.js `0.170.0` |
 
-The native baseline is the one selected in V76. Later upstream changes are not automatically imported. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
+The native baseline is the one selected in V76. Later upstream changes are not automatically imported; the lighting import above is the only one so far. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
 
 Map data: © OpenStreetMap contributors, ODbL. Font notices remain in [assets/LICENSES.md](assets/LICENSES.md) and [assets/fonts/OFL.txt](assets/fonts/OFL.txt). Original audio attribution/checksums remain in [assets/audio/CREDITS.md](assets/audio/CREDITS.md). No original provenance or asset notices were removed.

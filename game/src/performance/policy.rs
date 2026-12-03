@@ -59,7 +59,7 @@ pub fn resolve(
     let p = preferences.sanitize();
     let mut cap = supported_cap(p.frame_cap, device);
     let mut scale = match p.profile {
-        PerformanceProfile::Auto if android => 85,
+        // phones render the 3D scene at full resolution unless heat or power says otherwise
         PerformanceProfile::Auto | PerformanceProfile::Quality => 100,
         PerformanceProfile::Balanced => 85,
         PerformanceProfile::Battery => 70,
@@ -307,7 +307,7 @@ mod tests {
             ..default()
         };
         let actual = resolve(p, &DeviceSnapshot::default(), 0, true);
-        assert_eq!((actual.target_fps, actual.render_scale), (60, 85));
+        assert_eq!((actual.target_fps, actual.render_scale), (60, 100));
         let d = DeviceSnapshot {
             supported_refresh_hz: vec![60.0, 120.0],
             ..default()
@@ -527,7 +527,7 @@ mod tests {
         let device = DeviceSnapshot::default();
         let initial = resolve(PerformancePreferences::default(), &device, 0, true);
         let pressured = resolve(PerformancePreferences::default(), &device, 1, true);
-        assert_eq!(initial.render_scale, 85);
-        assert_eq!(pressured.render_scale, 70);
+        assert_eq!(initial.render_scale, 100);
+        assert_eq!(pressured.render_scale, 85);
     }
 }

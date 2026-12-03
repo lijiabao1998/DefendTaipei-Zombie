@@ -57,9 +57,30 @@ fn spawn_camera(mut commands: Commands) {
             ..OrthographicProjection::default_3d()
         }),
         Transform::from_translation(target + CAM_OFFSET).looking_at(target, Vec3::Y),
-        // MSAA panics on some Android GPUs (bevyengine/bevy#8229)
+        // the Web renderer: ACES filmic tone mapping, antialiasing, and a linear
+        // fog 60–160 m whose colour follows the time of day (atmosphere.rs).
+        // MSAA can panic on some Android GPUs (bevyengine/bevy#8229), so phones
+        // smooth edges with FXAA, a post pass with no multisampled targets.
+        bevy::core_pipeline::tonemapping::Tonemapping::AcesFitted,
+        // three.js scales the input of its ACES curve by 1 / 0.6 (atmosphere.rs
+        // opens it further at night)
+        bevy::camera::Exposure {
+            ev100: crate::map::atmosphere::night_ev100(0.0),
+        },
+        #[cfg(not(target_os = "android"))]
+        Msaa::Sample4,
         #[cfg(target_os = "android")]
         Msaa::Off,
+        #[cfg(target_os = "android")]
+        bevy::anti_alias::fxaa::Fxaa::default(),
+        DistanceFog {
+            color: Color::srgb_u8(0x9a, 0xa4, 0xac),
+            falloff: FogFalloff::Linear {
+                start: 60.0,
+                end: 160.0,
+            },
+            ..default()
+        },
     ));
 }
 
