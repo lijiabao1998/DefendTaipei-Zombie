@@ -1842,6 +1842,14 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             world
                 .resource_mut::<crate::survival::ShelterEnvironment>()
                 .power = true;
+            // The scenery shard runs scene after scene and each one moves the
+            // clock, so by the last landmark the survivor had starved (CI saw a
+            // death at 04d40). Start every landmark fed, rested and whole, as the
+            // shelter scene does.
+            *world.resource_mut::<crate::worldplay::PlayerNeeds>() = default();
+            let mut game = world.resource_mut::<crate::combat::GameState>();
+            game.bleed = false;
+            game.hp = 100.0;
             let mut progress = world.resource_mut::<crate::worldplay::ScavengeState>();
             progress.weather.next = 5000.0;
             progress.weather.until = 0.0;
