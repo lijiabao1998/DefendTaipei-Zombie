@@ -46,11 +46,26 @@ pub fn in_cut_box(p: Vec2) -> bool {
     l.x < CUT_HALF.x && l.y < CUT_HALF.y
 }
 
-/// `m` as seen from inside, as the Web draws it: whatever lies in the cut box
-/// above [`CUT_Y`] is gone (the Web discards those fragments in its shader).
-/// Triangles are clipped exactly at the cut height and at the box's sides, so
-/// an eave reaching out over the square keeps its outer part. Everything
-/// clear of the box, such as the arch and its roof, stays whole.
+/// How far a point 1 m up shifts along the ground when it is followed down
+/// the (orthographic) view direction to the floor.
+fn view_shear() -> Vec2 {
+    let c = crate::camera::CAM_OFFSET;
+    Vec2::new(c.x, c.z) / c.y
+}
+
+/// What the Web's cut discards at `p` (`occlusion.ts`, `uCutMe`): above
+/// [`CUT_Y`], a fragment inside the box, or one that hides a floor point of
+/// the box from the camera. The second rule also takes the eaves and roofs
+/// between the camera and the courtyard.
+pub fn cut_away(p: Vec3) -> bool {
+    let xz = Vec2::new(p.x, p.z);
+    p.y > CUT_Y && (in_cut_box(xz) || in_cut_box(xz - view_shear() * p.y))
+}
+
+/// `m` as seen from inside, as the Web draws it: whatever [`cut_away`] says is
+/// gone. Triangles are clipped exactly at the cut height, at the box and at
+/// the box's slanted column toward the camera, so what lies clear of both,
+/// such as the arch and its roof, keeps its shape.
 pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
     #[derive(Clone, Copy)]
     struct V {
@@ -59,32 +74,24 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
         uv: Vec2,
         c: Vec4,
     }
-    /// One side of an axis plane: keeps `p[axis] <= at`, or `>= at` when
-    /// `!below`.
+    /// The half-space `n · p <= d`.
     #[derive(Clone, Copy)]
-    struct Side {
-        axis: usize,
-        at: f32,
-        below: bool,
+    struct Half {
+        n: Vec3,
+        d: f32,
     }
-    /// Sutherland–Hodgman against one side (keeps the winding).
-    fn clip(poly: &[V], s: Side) -> Vec<V> {
-        let keeps = |v: &V| {
-            if s.below {
-                v.p[s.axis] <= s.at
-            } else {
-                v.p[s.axis] >= s.at
-            }
-        };
+    /// Sutherland–Hodgman against one half-space (keeps the winding).
+    fn clip(poly: &[V], h: Half) -> Vec<V> {
+        let side = |v: &V| h.n.dot(v.p) - h.d;
         let mut out = Vec::with_capacity(poly.len() + 1);
         for k in 0..poly.len() {
             let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
-            let (ka, kb) = (keeps(&a), keeps(&b));
-            if ka {
+            let (sa, sb) = (side(&a), side(&b));
+            if sa <= 0.0 {
                 out.push(a);
             }
-            if ka != kb {
-                let f = (s.at - a.p[s.axis]) / (b.p[s.axis] - a.p[s.axis]);
+            if (sa <= 0.0) != (sb <= 0.0) {
+                let f = sa / (sa - sb);
                 out.push(V {
                     p: a.p.lerp(b.p, f),
                     n: a.n.lerp(b.n, f).normalize_or_zero(),
@@ -112,33 +119,43 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
         }
     };
     let (lo, hi) = (ORIGIN - CUT_HALF, ORIGIN + CUT_HALF);
-    let side = |axis, at, below| Side { axis, at, below };
-    let low = side(1, CUT_Y, true);
-    let high = side(1, CUT_Y, false);
-    // outside the box as four convex pieces: west, east, and north and south
-    // of the box between those two
-    let outside: [&[Side]; 4] = [
-        &[side(0, lo.x, true)],
-        &[side(0, hi.x, false)],
-        &[
-            side(0, lo.x, false),
-            side(0, hi.x, true),
-            side(2, lo.y, true),
-        ],
-        &[
-            side(0, lo.x, false),
-            side(0, hi.x, true),
-            side(2, hi.y, false),
-        ],
-    ];
+    let k = view_shear();
+    let half = |n: Vec3, d: f32| Half { n, d };
+    let below = half(Vec3::Y, CUT_Y);
+    let above = half(-Vec3::Y, -CUT_Y);
+    // Outside the box as four convex pieces: west, east, and north and south
+    // of it between those two. `lean`: how far the box shifts per metre up.
+    let outside = |lean: Vec2| -> [Vec<Half>; 4] {
+        let x = Vec3::new(1.0, -lean.x, 0.0);
+        let z = Vec3::new(0.0, -lean.y, 1.0);
+        [
+            vec![half(x, lo.x)],
+            vec![half(-x, -hi.x)],
+            vec![half(-x, -lo.x), half(x, hi.x), half(z, lo.y)],
+            vec![half(-x, -lo.x), half(x, hi.x), half(-z, -hi.y)],
+        ]
+    };
+    // What stays above the cut: outside the box and outside its column toward
+    // the camera, as (at most) sixteen convex pieces.
+    let mut keep_above: Vec<Vec<Half>> = Vec::new();
+    for a in outside(Vec2::ZERO) {
+        for b in outside(k) {
+            let mut sides = vec![above];
+            sides.extend(&a);
+            sides.extend(&b);
+            keep_above.push(sides);
+        }
+    }
     let mut out = MeshBuf::default();
     let mut kept = vec![u32::MAX; m.pos.len()];
     for t in m.idx.chunks_exact(3) {
         let vs = [get(t[0]), get(t[1]), get(t[2])];
         let min = vs[0].p.min(vs[1].p).min(vs[2].p);
         let max = vs[0].p.max(vs[1].p).max(vs[2].p);
-        let meets_box = max.x > lo.x && min.x < hi.x && max.z > lo.y && min.z < hi.y;
-        if max.y <= CUT_Y || !meets_box {
+        // the box and its column reach at most this far toward the camera
+        let reach = hi + k * max.y.max(0.0);
+        let near = max.x > lo.x && min.x < reach.x && max.z > lo.y && min.z < reach.y;
+        if max.y <= CUT_Y || !near {
             for &i in t {
                 if kept[i as usize] == u32::MAX {
                     kept[i as usize] = push(&mut out, get(i));
@@ -147,20 +164,16 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
             }
             continue;
         }
-        // below the cut everywhere, and above it only outside the box
-        let mut pieces = vec![clip(&vs, low)];
-        let above = clip(&vs, high);
-        if above.len() >= 3 {
-            for sides in outside {
-                let mut piece = above.clone();
-                for &s in sides {
-                    piece = clip(&piece, s);
-                    if piece.len() < 3 {
-                        break;
-                    }
+        let mut pieces = vec![clip(&vs, below)];
+        for sides in &keep_above {
+            let mut piece = vs.to_vec();
+            for &h in sides {
+                piece = clip(&piece, h);
+                if piece.len() < 3 {
+                    break;
                 }
-                pieces.push(piece);
             }
+            pieces.push(piece);
         }
         for poly in pieces {
             if poly.len() < 3 {
@@ -1187,6 +1200,81 @@ pub const BANYANS: [Vec2; 3] = [
     Vec2::new(19.0, 34.0),
 ];
 
+/// Each banyan's turn, size and tint, drawn as the Web draws them (its own
+/// Park–Miller stream seeded with 11: turn, then scale, then tint per tree).
+pub fn banyan_looks() -> [(f32, f32, f32); 3] {
+    let mut sd: u64 = 11;
+    let mut rr = || {
+        sd = sd * 16807 % 2_147_483_647;
+        sd as f32 / 2_147_483_647.0
+    };
+    std::array::from_fn(|_| {
+        let turn = rr() * 6.0;
+        let scale = 1.2 + rr() * 0.3;
+        let tint = 0.9 + rr() * 0.2;
+        (turn, scale, tint)
+    })
+}
+
+/// Banyan `k`, placed, turned, sized and tinted as the Web does it.
+fn banyan_parts(k: usize) -> super::build::Parts {
+    let (turn, scale, tint) = banyan_looks()[k];
+    let c = ORIGIN + BANYANS[k];
+    let t = Mat4::from_scale_rotation_translation(
+        Vec3::splat(scale),
+        bevy::math::Quat::from_rotation_y(turn),
+        Vec3::new(c.x, 0.0, c.y),
+    );
+    let mut parts = super::build::Parts::default();
+    super::street::banyan(&mut parts, t, tint);
+    parts
+}
+
+/// The three crowns in world space, each with a bounding sphere.
+fn banyan_crowns() -> &'static [(MeshBuf, Vec3, f32); 3] {
+    static CROWNS: std::sync::OnceLock<[(MeshBuf, Vec3, f32); 3]> = std::sync::OnceLock::new();
+    CROWNS.get_or_init(|| {
+        std::array::from_fn(|k| {
+            let crown = banyan_parts(k)
+                .0
+                .remove(&super::build::Mat::Foliage)
+                .unwrap_or_default();
+            let (lo, hi) = crown.aabb();
+            let centre = (lo + hi) / 2.0;
+            let r = (hi - lo).length() / 2.0;
+            (crown, centre, r)
+        })
+    })
+}
+
+/// Whether banyan `k`'s crown stands between the camera and the player at
+/// `p`: the line from the player's chest toward the camera meets its leaves.
+pub fn banyan_hides(k: usize, p: Vec2) -> bool {
+    let (crown, centre, r) = &banyan_crowns()[k];
+    let o = Vec3::new(p.x, 1.1, p.y);
+    let d = crate::camera::CAM_OFFSET.normalize();
+    let along = (*centre - o).dot(d).max(0.0);
+    if (o + d * along).distance(*centre) > *r {
+        return false;
+    }
+    crown.idx.chunks_exact(3).any(|t| {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(crown.pos[i as usize]));
+        // Möller–Trumbore, in front of the player only
+        let (e1, e2) = (b - a, c - a);
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-7 {
+            return false;
+        }
+        let f = 1.0 / det;
+        let s = o - a;
+        let u = f * s.dot(h);
+        let q = s.cross(e1);
+        let v = f * d.dot(q);
+        (0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && f * e2.dot(q) > 0.0
+    })
+}
+
 /// The temple's meshes, and the cut that lowers its walls when the player is
 /// inside them or behind them.
 pub struct TemplePlugin;
@@ -1202,6 +1290,14 @@ struct TempleWhole {
 #[derive(bevy::prelude::Component)]
 struct TempleCutaway;
 
+/// A banyan's crown. `faded`: the see-through copy drawn while it hides the
+/// player; the solid one then only shades the square ([`SHADOW_ONLY_LAYER`]).
+#[derive(bevy::prelude::Component)]
+struct BanyanCrown {
+    tree: usize,
+    faded: bool,
+}
+
 /// Render layer of the whole temple while it is cut: no camera draws it, the
 /// sun still does. The Web cuts only the colour pass, so its roofs keep
 /// shading the halls and the courtyard you are standing in; this does the same.
@@ -1213,7 +1309,7 @@ impl bevy::prelude::Plugin for TemplePlugin {
         app.add_systems(Startup, spawn_temple)
             // the map materials exist once Startup has run
             .add_systems(PostStartup, spawn_banyans)
-            .add_systems(PostUpdate, cut_temple);
+            .add_systems(PostUpdate, (cut_temple, fade_banyans));
     }
 }
 
@@ -1306,39 +1402,116 @@ fn spawn_temple(
     ));
 }
 
-/// The old banyans on the square, drawn like the street trees (they are not
-/// planned props: the planned city keeps its own prop list).
+/// The old banyans on the square (Web `trees.ts` `banyan`, at the Web's own
+/// sizes). Each crown has a see-through twin for when it hides the player:
+/// the Web cuts a hole round the player instead (`occlusion.ts`).
 fn spawn_banyans(
     mut commands: bevy::prelude::Commands,
     mut meshes: bevy::prelude::ResMut<bevy::prelude::Assets<bevy::prelude::Mesh>>,
+    mut materials: bevy::prelude::ResMut<bevy::prelude::Assets<bevy::prelude::StandardMaterial>>,
     mats: Option<bevy::prelude::Res<super::textures::MapMaterials>>,
 ) {
+    use super::build::Mat;
     use bevy::prelude::*;
     let Some(mats) = mats else {
         return;
     };
-    for (k, b) in BANYANS.iter().enumerate() {
-        let prop = super::street::Prop {
-            kind: super::street::PropKind::Tree(1),
-            p: ORIGIN + *b,
-            ang: k as f32 * 2.1,
-            seed: 7 + k as u32,
-        };
-        let mut parts: Vec<_> = super::street::prop_geometry(&prop)
+    let leaves = super::material(&mats, Mat::Foliage);
+    let faded = materials.get(&leaves).cloned().map(|mut m| {
+        m.base_color = m.base_color.with_alpha(0.32);
+        m.alpha_mode = AlphaMode::Blend;
+        materials.add(m)
+    });
+    for k in 0..BANYANS.len() {
+        let mut parts: Vec<_> = banyan_parts(k)
             .0
             .into_iter()
             .filter(|(_, m)| !m.is_empty())
             .collect();
         parts.sort_by_key(|(m, _)| *m);
         for (m, g) in parts {
+            let mesh = meshes.add(g.into_mesh());
+            if m != Mat::Foliage {
+                commands.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(super::material(&mats, m)),
+                    Transform::default(),
+                    Visibility::default(),
+                ));
+                continue;
+            }
             commands.spawn((
-                Mesh3d(meshes.add(g.into_mesh())),
-                MeshMaterial3d(super::material(&mats, m)),
+                BanyanCrown {
+                    tree: k,
+                    faded: false,
+                },
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(leaves.clone()),
                 Transform::default(),
                 Visibility::default(),
             ));
+            if let Some(faded) = &faded {
+                commands.spawn((
+                    BanyanCrown {
+                        tree: k,
+                        faded: true,
+                    },
+                    Mesh3d(mesh),
+                    MeshMaterial3d(faded.clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    bevy::light::NotShadowCaster,
+                ));
+            }
         }
     }
+}
+
+/// A crown that hides the player turns see-through and keeps its shadow. (The
+/// Web dithers a 6 m hole round the player instead; its crowns cover the same
+/// ground, and on the square in front of the door they do cover the player.)
+fn fade_banyans(
+    mut commands: bevy::prelude::Commands,
+    player: bevy::prelude::Query<
+        &bevy::prelude::Transform,
+        bevy::prelude::With<crate::player::Player>,
+    >,
+    mut crowns: bevy::prelude::Query<(
+        bevy::prelude::Entity,
+        &BanyanCrown,
+        &mut bevy::prelude::Visibility,
+    )>,
+    mut was: bevy::prelude::Local<[bool; 3]>,
+) {
+    use bevy::camera::visibility::RenderLayers;
+    use bevy::prelude::*;
+    let Ok(p) = player.single().map(|t| t.translation.xz()) else {
+        return;
+    };
+    let hidden: [bool; 3] = std::array::from_fn(|k| banyan_hides(k, p));
+    if hidden == *was {
+        return;
+    }
+    for (e, crown, mut v) in &mut crowns {
+        let fade = hidden[crown.tree];
+        if fade == was[crown.tree] {
+            continue;
+        }
+        if crown.faded {
+            v.set_if_neq(if fade {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        } else if fade {
+            commands
+                .entity(e)
+                .insert(RenderLayers::layer(SHADOW_ONLY_LAYER));
+        } else {
+            commands.entity(e).remove::<RenderLayers>();
+        }
+    }
+    *was = hidden;
 }
 
 /// Walking in lifts the roofs off, as in every other building (`landmarkCut`).
@@ -1553,6 +1726,15 @@ mod tests {
     #[test]
     fn walking_in_cuts_everything_above_the_cut_inside_the_walls_only() {
         let g = build(ORIGIN);
+        // a hair inside what the Web discards
+        let shrunk = |q: Vec2| {
+            let l = (q - ORIGIN).abs();
+            l.x < CUT_HALF.x - 1e-3 && l.y < CUT_HALF.y - 1e-3
+        };
+        let gone = |p: Vec3| {
+            let q = Vec2::new(p.x, p.z);
+            p.y > CUT_Y + 1e-3 && (shrunk(q) || shrunk(q - view_shear() * p.y))
+        };
         for (name, whole) in [
             ("tiles", &g.tiles),
             ("trim", &g.trim),
@@ -1560,37 +1742,29 @@ mod tests {
             ("lamps", &g.lamps),
         ] {
             let cut = cut_mesh(whole);
+            assert!(
+                !cut.pos.iter().any(|&p| gone(Vec3::from(p))),
+                "{name} keeps what the Web cuts"
+            );
+            // what is left above the cut lies beside it, not across it
             for t in cut.idx.chunks_exact(3) {
                 let c = t
                     .iter()
                     .map(|&i| Vec3::from(cut.pos[i as usize]))
                     .sum::<Vec3>()
                     / 3.0;
-                if in_cut_box(Vec2::new(c.x, c.z)) {
-                    for &i in t {
-                        assert!(cut.pos[i as usize][1] <= CUT_Y + 1e-4, "{name} keeps {c:?}");
-                    }
-                }
+                assert!(!gone(c), "{name} keeps {c:?}");
             }
             assert_eq!(cut.pos.len(), cut.nrm.len());
             assert_eq!(cut.pos.len(), cut.uv.len());
             assert_eq!(cut.pos.len(), cut.col.len());
         }
-        // nothing pokes into the box above the cut, not even the inner end of
-        // an eave that reaches out over the square
-        let well_inside = |p: &[f32; 3]| {
-            let l = (Vec2::new(p[0], p[2]) - ORIGIN).abs();
-            l.x < CUT_HALF.x - 1e-3 && l.y < CUT_HALF.y - 1e-3
-        };
-        for whole in [&g.tiles, &g.trim, &g.body, &g.lamps] {
-            let cut = cut_mesh(whole);
-            assert!(
-                cut.pos
-                    .iter()
-                    .all(|p| !well_inside(p) || p[1] <= CUT_Y + 1e-4)
-            );
-        }
-        // the arch's roof on the square stays; the halls' roofs go
+        // the eaves over the square in front go; the arch's roof and the rear
+        // hall's roof (it hides nothing) stay
+        assert!(cut_away(Vec3::new(ORIGIN.x, 5.0, ORIGIN.y + 21.0)));
+        assert!(cut_away(Vec3::new(ORIGIN.x + 17.5, 4.0, ORIGIN.y)));
+        assert!(!cut_away(Vec3::new(ORIGIN.x + 4.0, 6.0, ORIGIN.y + 30.0)));
+        assert!(!cut_away(Vec3::new(ORIGIN.x, 8.0, ORIGIN.y - 21.0)));
         let tiles = cut_mesh(&g.tiles);
         assert!(
             tiles
@@ -1632,6 +1806,32 @@ mod tests {
             !hides_player(ORIGIN + Vec2::new(0.0, -40.0)),
             "well behind it"
         );
+    }
+
+    #[test]
+    fn the_banyans_are_the_webs_old_trees_and_fade_over_the_player() {
+        // the Web's stream: turn in [0, 6), scale 1.2..1.5, tint 0.9..1.1
+        let looks = banyan_looks();
+        for (turn, scale, tint) in looks {
+            assert!((0.0..6.0).contains(&turn));
+            assert!((1.2..=1.5).contains(&scale));
+            assert!((0.9..=1.1).contains(&tint));
+        }
+        assert_ne!(looks[0], looks[1]);
+        // crowns wider than a street tree is tall
+        for (k, (_, centre, r)) in banyan_crowns().iter().enumerate() {
+            assert!(*r > 7.0 && centre.y > 5.0, "{k}: {centre:?} {r}");
+            let trunk = ORIGIN + BANYANS[k];
+            // behind the trunk the player is hidden; on the camera side, or
+            // trading at the stall, not
+            assert!(banyan_hides(k, trunk - Vec2::new(1.0, 1.0)), "{k}");
+            assert!(!banyan_hides(k, trunk + Vec2::new(8.0, 8.0)), "{k}");
+            assert!(!banyan_hides(k, ORIGIN + STALL), "{k}");
+        }
+        let mut parts = super::super::build::Parts::default();
+        super::super::street::banyan(&mut parts, Mat4::IDENTITY, 1.0);
+        assert!(parts.0.contains_key(&super::super::build::Mat::Foliage));
+        assert!(parts.0.contains_key(&super::super::build::Mat::VCol));
     }
 
     #[test]

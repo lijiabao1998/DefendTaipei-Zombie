@@ -14,11 +14,15 @@ References: [Web `src/map/temple.ts`](https://github.com/lijiabao1998/defendtaip
 
 This build imports the temple from [DefendTaipei-Android #30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and then follows the Web more closely and fits it to the outbreak.
 
-- **The cut, as on the Web.** On the Web, `setBuildingCut(landmarkCut(...))` discards every temple fragment above 1.5 m inside the walls' box (±16.6 × ±20 m). Furniture is not cut. Android only hid the roofs and kept the 5.4 m walls and pillars standing between you and the camera. Here [`cut_mesh`](../game/src/map/temple.rs) clips the tiles, trim, body and lanterns to y ≤ 1.5 m inside that box when the temple is built. The arch and its roof on the square stay whole.
+- **The cut, as on the Web.** On the Web, `setBuildingCut(landmarkCut(...))` discards temple fragments above 1.5 m that are either inside the walls' box (±16.6 × ±20 m) or hide a floor point of that box from the camera (`occlusion.ts` follows the view ray down to the ground). The second rule also takes the front hall's and the side corridors' eaves between the camera and the courtyard. Furniture is not cut. Android only hid the roofs and kept the 5.4 m walls and pillars standing between you and the camera.
+  - Here [`cut_mesh`](../game/src/map/temple.rs) clips the tiles, trim, body and lanterns once, when the temple is built, against the same region (`cut_away`). That region is the box plus its column leaning toward the camera (the camera offset is fixed).
+  - The arch, its roof and the rear hall's roof stay whole.
   - The cut version is drawn while you are inside the walls, or while the temple stands between the iso camera and you (`hides_player`). That second case is the native stand-in for the Web's occlusion cylinder.
   - While cut, the whole meshes move to render layer 1. The sun renders that layer but no camera does. The Web cuts only the colour pass, so its roofs keep shading the halls; this does the same.
 - **Infected navigation.** The temple's walls are overlay colliders (group 5), but the infected's flow field and straight-line test (`static_clear`, `los_static`) only read planned walls. Without the overlay, a hunter would see a straight line through the front hall's wall and press into it. Both queries now include group 5, skipped beyond `REACH` (42 m) from the temple. The director and horde spawns skip the walled area (`no_spawn`), as they skip every building. Hordes still follow you in through the doors.
 - **A refuge in the first days.** The side corridors have sleeping mats, rolled blankets, bags and water jugs. A board of missing-person notes stands in the front hall, and candles on the altars glow with the lanterns. Only the board blocks movement.
+- **The old banyans, at the Web's size.** The three banyans are the Web's `trees.ts` `banyan`: a buttressed grey trunk, three limbs, aerial roots and a crown 5.8 m in radius. Each one has the turn, scale (1.2–1.5) and tint of the Web's own random stream. Android drew them as small street camphors.
+  - A crown that stands between the camera and you (checked against its triangles) turns see-through and keeps its shadow on the square. The Web instead dithers a 6 m hole round the player.
 - **The barter stall.** `TRADE_SPOTS[0]` (龍山寺廟埕・以物易物) is at the stall on the square, `ORIGIN + STALL`. The Web keeps that trading spot 55 m away at (−260, 392), with nothing to see. The stall is a table under a blue-and-white tarp, with goods, crates, a jerrycan and a work lamp. Its table blocks movement, and the way from the arch to the front door stays clear.
 - **Captures.** The scenery shard has three new stages (`04d33`–`04d35`). They use the Web check's own spots and times: the square at 11:00, the courtyard at 11:00 and the square at 21:00, all at 1280 × 800. `DEFEND_TAIPEI_ZOMBIE_QA_TEMPLE_ONLY=1` runs only those.
 
@@ -39,7 +43,7 @@ Saves need no migration. A closed or barricaded door saved for one of the four b
 
 ## Boundaries
 
-The temple is four merged meshes plus their cut versions, and three banyans drawn like the street trees. Parts of the old footprints outside the temple walls become open ground. Two neighbouring buildings whose footprints edge into the square (their centres are outside it) stay standing.
+The temple is four merged meshes plus their cut versions, and three banyans (each a trunk, a crown and the crown's see-through copy). Parts of the old footprints outside the temple walls become open ground. Two neighbouring buildings whose footprints edge into the square (their centres are outside it) stay standing.
 
 ## Checks
 

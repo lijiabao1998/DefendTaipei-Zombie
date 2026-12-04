@@ -5364,6 +5364,7 @@ fn finish(world: &mut World, run: &mut QaRun) {
                 | "commercial_subset"
                 | "streets_subset"
                 | "lighting_subset"
+                | "temple_subset"
                 | "scenery"
         ) || run.continuation_checked);
     let report_path = run.output.join("qa-report.json");

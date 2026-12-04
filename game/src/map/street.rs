@@ -966,6 +966,58 @@ fn tree(out: &mut Parts, t: Mat4, kind: u8) {
     out.add(Mat::Foliage, &fol, t, WHITE);
 }
 
+/// trees.ts `banyan` (榕樹), the old ones on the temple square: a thick grey
+/// trunk with a buttressed foot, three spreading limbs, a wide flat crown and
+/// aerial roots, a few of them long enough to reach the ground. `t` places
+/// and scales it, `tint` darkens or lightens it like the Web's instance colour.
+pub(crate) fn banyan(out: &mut Parts, t: Mat4, tint: f32) {
+    let limb = |r0: f32, r1: f32, h: f32, seg: usize| {
+        geom::cylinder_ex(r1, r0, h, seg, true, 0.0, std::f32::consts::TAU)
+    };
+    let grey = scale_col(hex(0x77706a), tint);
+    out.add(
+        Mat::VCol,
+        &limb(0.75, 0.46, 3.4, 8),
+        t * geom::at(0.0, 1.7, 0.0),
+        grey,
+    );
+    for a in [0.3_f32, 1.9, 3.6, 5.2] {
+        out.add(
+            Mat::VCol,
+            &limb(0.3, 0.1, 1.4, 4),
+            t * geom::at(0.0, 0.45, 0.0) * Mat4::from_rotation_y(a) * Mat4::from_rotation_z(0.7),
+            grey,
+        );
+    }
+    for a in [0.6_f32, 2.6, 4.4] {
+        out.add(
+            Mat::VCol,
+            &limb(0.24, 0.13, 3.2, 5),
+            t * geom::at(0.0, 3.8, 0.0) * Mat4::from_rotation_y(a) * Mat4::from_rotation_z(0.85),
+            grey,
+        );
+    }
+    let root = scale_col(hex(0x5d544a), tint);
+    for k in 0..18 {
+        let a = k as f32 * 2.39;
+        let r = 1.2 + (k % 5) as f32 * 0.62;
+        let l = if k % 5 == 0 {
+            4.5
+        } else {
+            1.3 + (k % 3) as f32 * 0.7
+        };
+        out.add(
+            Mat::VCol,
+            &limb(0.06, 0.04, l, 3),
+            t * geom::at(a.cos() * r, 4.5 - l / 2.0, a.sin() * r),
+            root,
+        );
+    }
+    let mut fol = MeshBuf::default();
+    crown(&mut fol, Vec3::new(0.0, 5.5, 0.0), 5.8, 0.34, 30, 0x31602c);
+    out.add(Mat::Foliage, &fol, t, [tint, tint, tint, 1.0]);
+}
+
 /// Full original prop at its real world transform. Native QA regenerates these
 /// exact batched parts instead of spawning an independent display-only model.
 pub fn prop_geometry(prop: &Prop) -> Parts {
