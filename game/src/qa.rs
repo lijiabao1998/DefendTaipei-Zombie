@@ -60,6 +60,7 @@ enum Action {
     Commercial(CommercialScene),
     Streets(StreetScene),
     Lighting(LightingScene),
+    Temple(TempleScene),
     Wave5(wave5::Scene),
     StreetDetail(wave5_exterior::Scene),
     ChooseSurvivor,
@@ -141,6 +142,32 @@ enum StreetScene {
     Scooters,
     Taxi,
     Truck,
+}
+
+/// The walk-in Longshan Temple, captured where the Web's temple check stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TempleScene {
+    Day,
+    Inside,
+    Night,
+}
+
+impl TempleScene {
+    /// The Web's own temple check (`v2415temple.mjs`): 11:00 on the square
+    /// 23 m in front, 11:00 in the courtyard, 21:00 on the square.
+    fn minute(self) -> f32 {
+        match self {
+            Self::Day | Self::Inside => 660.0,
+            Self::Night => 1260.0,
+        }
+    }
+    fn position(self) -> Vec2 {
+        let o = crate::map::temple::ORIGIN;
+        match self {
+            Self::Day | Self::Night => o + Vec2::new(0.0, 23.0),
+            Self::Inside => o + Vec2::new(3.0, 8.4),
+        }
+    }
 }
 
 /// Same real arcade/street camera across normal lighting states and one explicitly
@@ -225,9 +252,11 @@ fn capture_group(index: usize, stage: &Stage) -> &'static str {
         Action::ChooseSurvivor | Action::ReviewDeparture | Action::Depart | Action::Skip => {
             "shared"
         }
-        Action::Exterior(_) | Action::Commercial(_) | Action::Streets(_) | Action::Lighting(_) => {
-            "scenery"
-        }
+        Action::Exterior(_)
+        | Action::Commercial(_)
+        | Action::Streets(_)
+        | Action::Lighting(_)
+        | Action::Temple(_) => "scenery",
         Action::Remnant
         | Action::RemnantTalk
         | Action::Reclaim
@@ -552,6 +581,24 @@ const STAGES: &[Stage] = &[
         name: "04d32-lighting-restored-landscape",
         size: [1280, 720],
         action: Action::Lighting(LightingScene::Restored),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d33-temple-day-landscape",
+        size: [1280, 800],
+        action: Action::Temple(TempleScene::Day),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d34-temple-inside-landscape",
+        size: [1280, 800],
+        action: Action::Temple(TempleScene::Inside),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d35-temple-night-landscape",
+        size: [1280, 800],
+        action: Action::Temple(TempleScene::Night),
         flow: ExpectedFlow::Playing,
     },
     Stage {
@@ -1185,6 +1232,8 @@ impl Plugin for QaPlugin {
             .is_some_and(|value| value == "1");
         let wave5_only = std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_WAVE5_ONLY")
             .is_some_and(|value| value == "1");
+        let temple_only = std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_TEMPLE_ONLY")
+            .is_some_and(|value| value == "1");
         let ci_shard = std::env::var("DEFEND_TAIPEI_ZOMBIE_QA_SHARD")
             .ok()
             .map(|name| match name.as_str() {
@@ -1206,7 +1255,8 @@ impl Plugin for QaPlugin {
                     && !commercial_only
                     && !streets_only
                     && !lighting_only
-                    && !wave5_only)
+                    && !wave5_only
+                    && !temple_only)
                     || index == 0
                     || matches!(
                         stage.action,
@@ -1224,6 +1274,7 @@ impl Plugin for QaPlugin {
                                 | Action::Continue
                         ))
                     || (lighting_only && matches!(stage.action, Action::Lighting(_)))
+                    || (temple_only && matches!(stage.action, Action::Temple(_)))
                     || (!lighting_only
                         && streets_only
                         && matches!(stage.action, Action::Streets(_)))
@@ -1243,6 +1294,8 @@ impl Plugin for QaPlugin {
             shard
         } else if wave5_only {
             "wave5_subset"
+        } else if temple_only {
+            "temple_subset"
         } else if lighting_only {
             "lighting_subset"
         } else if streets_only {
@@ -1721,6 +1774,25 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             world
                 .resource_mut::<crate::survival::ShelterEnvironment>()
                 .power = scene != LightingScene::Blackout;
+            let mut progress = world.resource_mut::<crate::worldplay::ScavengeState>();
+            progress.weather.next = 5000.0;
+            progress.weather.until = 0.0;
+            progress.weather.amount = 0.0;
+            progress.weather.intensity = 0.0;
+            progress.weather.wet = 0.0;
+        }
+        Action::Temple(scene) => {
+            // The walk-in temple from the Web check's own spots, at its times.
+            let position = scene.position();
+            println!("DTQA temple scene={scene:?} player={position:?}");
+            move_view(world, position, 1.0)?;
+            run.scene_chunk = Some(crate::map::ChunkKey::of(position));
+            world.write_message(OpenPanel(PanelKind::Close));
+            world.resource_mut::<crate::ui::PauseOpen>().0 = false;
+            world.resource_mut::<Campaign>().game_min = scene.minute();
+            world
+                .resource_mut::<crate::survival::ShelterEnvironment>()
+                .power = true;
             let mut progress = world.resource_mut::<crate::worldplay::ScavengeState>();
             progress.weather.next = 5000.0;
             progress.weather.until = 0.0;
@@ -5292,6 +5364,7 @@ fn finish(world: &mut World, run: &mut QaRun) {
                 | "commercial_subset"
                 | "streets_subset"
                 | "lighting_subset"
+                | "temple_subset"
                 | "scenery"
         ) || run.continuation_checked);
     let report_path = run.output.join("qa-report.json");
@@ -6625,7 +6698,7 @@ mod exterior_tests {
                 .count(),
             6
         );
-        assert_eq!(STAGES.len(), 89);
+        assert_eq!(STAGES.len(), 92);
         eprintln!(
             "Lighting fixture lot={} player={:?} zoom={} selected={slots:?}",
             day.building, day.position, day.zoom

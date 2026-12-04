@@ -566,7 +566,7 @@ pub fn surface_at(position: Vec2, metro: bool) -> Surface {
         return Surface::Metro;
     }
     let world = crate::map::world();
-    if let Some(building) = world.bld_at(position) {
+    if let Some(building) = world.live_bld_at(position) {
         if building.kind == "home" {
             Surface::Wood
         } else {

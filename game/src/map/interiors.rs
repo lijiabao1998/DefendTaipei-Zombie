@@ -1243,6 +1243,8 @@ fn stream(
     let mut nearest: Vec<_> = world
         .interiors
         .iter()
+        // v24.15 no rooms are left in the buildings under the temple
+        .filter(|f| !world.is_replaced(f.building))
         .map(|f| (f.building, f.pos.distance_squared(pos)))
         .filter(|(_, d)| *d < LIVE_RANGE * LIVE_RANGE)
         .collect();

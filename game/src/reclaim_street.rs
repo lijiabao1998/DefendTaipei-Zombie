@@ -139,7 +139,8 @@ fn plan_all(stats: &mut StreetStats) -> Vec<Plan> {
     let mut r = Lcg(0x7e11a);
     // ---- walls: vertical order banners while occupied, window flags once reclaimed
     for b in &w.blds {
-        if b.h < 6.5 {
+        // v24.15 nothing hangs from the buildings under the walk-in temple
+        if b.h < 6.5 || w.is_replaced(b.id) {
             continue;
         }
         let sec = sector_of(b.c);

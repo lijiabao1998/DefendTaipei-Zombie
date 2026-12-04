@@ -119,7 +119,7 @@ pub fn find_posts(max: usize) -> Vec<Post> {
         let Some(b) = w
             .blds
             .iter()
-            .filter(|b| b.h >= 9.0 && !used.contains(&b.id))
+            .filter(|b| b.h >= 9.0 && !used.contains(&b.id) && !w.is_replaced(b.id))
             .filter(|b| (12.0..50.0).contains(&b.c.distance(j)))
             .min_by(|p, q| {
                 q.h.total_cmp(&p.h)
@@ -281,7 +281,7 @@ pub(crate) fn sees(
     obstacles: &crate::map::Obstacles,
 ) -> bool {
     let w = crate::map::world();
-    if upstairs || w.bld_at(p).is_some() {
+    if upstairs || w.live_bld_at(p).is_some() {
         return false;
     }
     if w.wrecks

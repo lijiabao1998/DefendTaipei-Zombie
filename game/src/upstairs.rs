@@ -278,7 +278,7 @@ fn publish_stairs(
         }
         None => {
             let w = crate::map::world();
-            if let Some(b) = w.bld_at(p)
+            if let Some(b) = w.live_bld_at(p)
                 && let Some(s) = stair_of(w, b.id)
             {
                 list.push(spot(
@@ -320,7 +320,7 @@ fn climb(
         let (stair, to, arrive) = match (*key, upstairs.at) {
             (NpcKey::StairsUp, None) => {
                 let w = crate::map::world();
-                let Some(s) = w.bld_at(p).and_then(|b| stair_of(w, b.id)).copied() else {
+                let Some(s) = w.live_bld_at(p).and_then(|b| stair_of(w, b.id)).copied() else {
                     continue;
                 };
                 (s, 2, s.landing)

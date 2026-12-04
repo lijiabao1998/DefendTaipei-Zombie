@@ -601,7 +601,7 @@ fn spawn_patrols(
 }
 
 fn roof_at(p: Vec2) -> f32 {
-    crate::map::world().bld_at(p).map_or(0.0, |b| b.h)
+    crate::map::world().live_bld_at(p).map_or(0.0, |b| b.h)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -440,7 +440,8 @@ fn draw_paper(
             c.line(a.x, a.y, b.x, b.y, 0.7, css("#ded4bc"));
         }
     }
-    for b in &data.blds {
+    // v24.15 the walk-in temple stands where the replaced buildings were
+    for b in data.blds.iter().filter(|b| !data.is_replaced(b.id)) {
         if b.max.x < world_min.x
             || b.min.x > world_max.x
             || b.max.y < world_min.y

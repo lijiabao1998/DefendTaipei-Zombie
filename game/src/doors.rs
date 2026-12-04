@@ -52,7 +52,8 @@ impl DoorRuntime {
     pub fn new(world: &WorldData) -> Self {
         let mut grid: HashMap<(i32, i32), Vec<Seg>> = HashMap::new();
         let mut ids = BTreeSet::new();
-        for b in &world.blds {
+        // v24.15 the buildings under the walk-in temple have no door to meet
+        for b in world.blds.iter().filter(|b| !world.is_replaced(b.id)) {
             let Some(door) = b.door else { continue };
             let seg = door_segment(b.id, door);
             // Expand the index by one sampling interval so a diagonal ray that
@@ -232,7 +233,7 @@ pub struct DoorPrompt(pub Option<DoorTarget>);
 pub fn nearest_door(pos: Vec2, obstacles: &Obstacles) -> Option<DoorTarget> {
     obstacles
         .world()
-        .blds_in(pos - INTERACT_RANGE, pos + INTERACT_RANGE)
+        .live_blds_in(pos - INTERACT_RANGE, pos + INTERACT_RANGE)
         .into_iter()
         .filter_map(|id| {
             let door = obstacles.world().blds[id as usize].door?;
@@ -663,9 +664,9 @@ fn show_doors(
         .filter(|chunk| chunk.lod != crate::map::Lod::Far)
         .map(|chunk| chunk.key)
         .collect();
-    let inside = world.bld_at(pos).map(|b| b.id);
+    let inside = world.live_bld_at(pos).map(|b| b.id);
     let mut close: Vec<_> = world
-        .blds_in(pos - LIVE_RANGE, pos + LIVE_RANGE)
+        .live_blds_in(pos - LIVE_RANGE, pos + LIVE_RANGE)
         .into_iter()
         .filter_map(|id| {
             let b = &world.blds[id as usize];
@@ -768,7 +769,7 @@ fn show_barricades(
     >,
 ) {
     let world = obstacles.world();
-    let inside = world.bld_at(player.translation.xz()).map(|b| b.id);
+    let inside = world.live_bld_at(player.translation.xz()).map(|b| b.id);
     let faded: HashSet<_> = walls.iter().filter(|w| w.faded).map(|w| w.id).collect();
     let wanted: HashSet<_> = doors
         .0

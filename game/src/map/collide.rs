@@ -10,6 +10,10 @@ use super::data::{CELL, Seg, WorldData, seg_dist};
 use crate::combat::squad::Footprint;
 use crate::combat::world::CombatWorld;
 
+/// Dynamic-collider group of the walk-in temple. Its hulls stand still, so
+/// navigation treats them as walls (the other groups move or are low cover).
+const LANDMARK_GROUP: u8 = 5;
+
 /// The map's collision world. Cheap to clone (shared).
 #[derive(Resource, Clone)]
 pub struct Obstacles(
@@ -90,7 +94,22 @@ impl Obstacles {
         let obs = Self(world, doors, Arc::default());
         obs.replace_dynamic(3, super::fortify::colliders(&obs.0));
         obs.replace_dynamic(4, super::wreckage::colliders(&obs.0.wrecks));
+        if !obs.0.replaced.is_empty() {
+            obs.replace_dynamic(LANDMARK_GROUP, super::temple::colliders());
+        }
         obs
+    }
+
+    /// A planned wall or piece of furniture that still stands: the walls and the
+    /// ownerless furniture of buildings the temple replaced are gone.
+    fn live_seg(&self, s: &Seg) -> bool {
+        if self.0.replaced.is_empty() {
+            return true;
+        }
+        match s.bld {
+            Some(id) => !self.0.is_replaced(id),
+            None => !self.0.in_replaced((s.a + s.b) * 0.5),
+        }
     }
 
     pub fn replace_dynamic(&self, group: u8, colliders: Vec<DynamicCollider>) {
@@ -155,7 +174,7 @@ impl Obstacles {
     /// Runtime collisions span both maps. Core architectural planning queries
     /// WorldData directly so an added district cannot rearrange existing shops.
     fn nearby_walls(&self, p: Vec2) -> impl Iterator<Item = &Seg> {
-        self.0.near_segs(p).chain(
+        self.0.near_segs(p).filter(|s| self.live_seg(s)).chain(
             self.0
                 .districts
                 .into_iter()
@@ -179,7 +198,7 @@ impl Obstacles {
                 }
             }
             for &s in self.0.segs_in_cell(k) {
-                if seen.insert(s) {
+                if seen.insert(s) && self.live_seg(&self.0.segs[s as usize]) {
                     f(
                         &self.0.segs[s as usize],
                         s as usize >= self.0.interior_seg_start,
@@ -298,7 +317,7 @@ impl Obstacles {
             || p.y > max.y - r
             || self.0.districts.is_some_and(|d| d.inside_building(p))
             || self.nearby_walls(p).any(|s| seg_dist(p, s.a, s.b) < r)
-            || self.0.bld_at(p).is_some()
+            || self.0.live_bld_at(p).is_some()
             || door
     }
 
@@ -313,6 +332,13 @@ impl Obstacles {
             || p.y > max.y - r
             || self.0.districts.is_some_and(|d| d.inside_building(p))
             || self.nearby_walls(p).any(|s| seg_dist(p, s.a, s.b) < r)
+        {
+            return false;
+        }
+        if p.distance(super::temple::ORIGIN) < super::temple::REACH + r
+            && self.landmark_blocks(|h| {
+                h.contains(p) || h.segments().any(|s| seg_dist(p, s.a, s.b) < r)
+            })
         {
             return false;
         }
@@ -331,6 +357,22 @@ impl Obstacles {
             }
         });
         clear
+            && (seg_dist(super::temple::ORIGIN, p, q) >= super::temple::REACH
+                || !self
+                    .landmark_blocks(|h| h.segments().any(|s| seg_inter(p, q, s.a, s.b).is_some())))
+    }
+
+    /// The walk-in temple's walls, pillars and trees (group 5) never move, so
+    /// navigation counts them as walls. Without this a hunting infected sees a
+    /// straight line through the temple wall and presses into it instead of
+    /// going round to a door.
+    fn landmark_blocks(&self, mut hit: impl FnMut(&DynamicCollider) -> bool) -> bool {
+        let Ok(shared) = self.2.read() else {
+            return false;
+        };
+        shared
+            .get(&LANDMARK_GROUP)
+            .is_some_and(|hulls| hulls.iter().any(&mut hit))
     }
 
     /// los(): no wall or cover crosses p→q.
@@ -451,7 +493,7 @@ impl Obstacles {
             }
             let c = m + tv / tl * 0.7;
             let d = c.distance(from);
-            if d < bd && self.0.bld_at(c).is_none() && self.los(from, c) {
+            if d < bd && self.0.live_bld_at(c).is_none() && self.los(from, c) {
                 best = Some(c);
                 bd = d;
             }
@@ -486,7 +528,7 @@ impl Obstacles {
     }
 
     pub fn building_at(&self, p: Vec2) -> Option<Footprint> {
-        self.0.bld_at(p).map(|b| Footprint {
+        self.0.live_bld_at(p).map(|b| Footprint {
             min: b.min,
             max: b.max,
         })

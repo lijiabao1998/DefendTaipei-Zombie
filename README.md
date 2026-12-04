@@ -8,6 +8,19 @@ The shelter is no longer a safe room. **Every night three waves of infected (22:
 
 Infected now navigate streets and open doorways (closed doors seal a building), and Settings → Game → **Outbreak** sets how many infected roam and besiege you and how fast infection grows. See [the Wave 4 design](docs/SHELTER-WAVE4.md).
 
+## The walk-in Longshan Temple
+
+The solid block at 艋舺龍山寺 is now the temple of the [Web game](https://github.com/lijiabao1998/defendtaipei) (v24.15), by way of [DefendTaipei-Android #30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30). It has a granite square with stone lions, banyans and an arch, and a front hall with dragon pillars. Side corridors run round a courtyard with bell and drum towers, an incense burner and lanterns. The main and rear halls stand under curved swallowtail roofs. You can search four offering tables and two donation boxes.
+
+Compared with that version:
+- **Walking in looks like the Web.** Inside the walls everything above 1.5 m is cut away: walls, pillars, roofs, ceilings, lanterns and the eaves between the camera and the courtyard. Furniture stays. The roofs still cast their shadows on the halls. The same cut is used when the temple stands between the camera and you. Android only hid the roofs and kept 5 m walls between you and the camera.
+- **The Web's old banyans.** The three banyans on the square have the Web's size and shape: wide dark crowns, aerial roots and buttressed trunks. A crown that hides you turns see-through. Android drew small street trees.
+- **The infected know the walls.** Their pathing counts the temple's walls, so a horde chasing you comes in through the doors instead of pressing into the brick. No infected appears inside the walls.
+- **It was a refuge.** Sleeping mats, bags and water jugs line the side corridors. A board of missing-person notes stands in the front hall, and candles burn on the altars.
+- **Barter at the temple.** 龍山寺廟埕・以物易物 is now a real stall on the square, with a striped tarp, goods, crates and a work lamp. The Web keeps that trading spot 55 m away on the street, with nothing there.
+
+See [the temple](docs/TEMPLE-PARITY.md).
+
 ## Light, fog and shadows
 
 The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31)):
@@ -122,7 +135,7 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked -p defend_taipei_zombie --lib
 cargo run --locked -p defend_taipei_zombie -- --model-qa
 ```
 
-The full workflow retains all 89 native gameplay/visual captures, the four model galleries, audio and Android emulator gates. A separate world gate renders 22 actual game views: eleven stages in both languages, including the outbreak alert in portrait, short landscape and the smallest supported 320×568 layout, About at 800×360 and the title/briefing at 320×640. It drives the production story dispatcher, saves and reloads the campaign, records rendered glyphs and inherited clipping, and preserves the original save bytes. The final-ending view uses an explicit fourteen-district setup plus the real last-district event; separate combat checks still exercise fourteen-to-fifteen completion.
+The full workflow retains all 92 native gameplay/visual captures, the four model galleries, audio and Android emulator gates. A separate world gate renders 22 actual game views: eleven stages in both languages, including the outbreak alert in portrait, short landscape and the smallest supported 320×568 layout, About at 800×360 and the title/briefing at 320×640. It drives the production story dispatcher, saves and reloads the campaign, records rendered glyphs and inherited clipping, and preserves the original save bytes. The final-ending view uses an explicit fourteen-district setup plus the real last-district event; separate combat checks still exercise fourteen-to-fifteen completion.
 
 Storage tests perform real save and preference writes in isolated subprocesses and verify rejection before live-state mutation. Android update evidence checks both progress files across signer transitions. Package/JNI/linkage checks and built-APK identity verification remain required.
 
@@ -134,9 +147,10 @@ Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zomb
 | --- | --- |
 | Native foundation | `lijiabao1998/DefendTaipei-Android@6dbfd691cd5c82ffd375da20711533596cd52102` |
 | Lighting import | `lijiabao1998/DefendTaipei-Android@3e36ffbf18cc052bb0a70d8091d0f3be57c64d8c` (#29), plus the shadow parts of `322c190` (#30) and `f4bf145` (#31) |
+| Temple import | `lijiabao1998/DefendTaipei-Android@322c1903f46eeaa114c5840398442b876f8d2bb4` (#30), a port of Web `src/map/temple.ts` (v24.15) |
 | Web geometry/game reference | `lijiabao1998/defendtaipei@b9b0a2736642b37dd45925a4719dfef08b8f36b4` · v24.42.0 |
 | Vehicle fixture geometry runtime | three.js `0.170.0` |
 
-The native baseline is the one selected in V76. Later upstream changes are not automatically imported; the lighting import above is the only one so far. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
+The native baseline is the one selected in V76. Later upstream changes are not automatically imported; the lighting and temple imports above are the only ones so far. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
 
 Map data: © OpenStreetMap contributors, ODbL. Font notices remain in [assets/LICENSES.md](assets/LICENSES.md) and [assets/fonts/OFL.txt](assets/fonts/OFL.txt). Original audio attribution/checksums remain in [assets/audio/CREDITS.md](assets/audio/CREDITS.md). No original provenance or asset notices were removed.
