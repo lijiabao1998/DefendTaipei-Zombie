@@ -511,7 +511,7 @@ jobs:
           lighting_insert = original_stages.index("04e-survivor-map-portrait")
           # The walk-in Longshan Temple: day and night on the square, inside the walls.
           expected_temple_names = ["04d33-temple-day-landscape", "04d34-temple-inside-landscape", "04d35-temple-night-landscape"]
-          assert [capture["stage"] for capture in report["captures"] if "-temple-" in capture["stage"]] == expected_temple_names, report
+          assert [capture["stage"] for capture in report["captures"] if "-temple-" in capture["stage"] and not capture["stage"].startswith(("09w", "12w"))] == expected_temple_names, report
           previous_stages = original_stages[:lighting_insert] + expected_lighting_names + expected_temple_names + original_stages[lighting_insert:]
           assert [capture["stage"] for capture in report["captures"] if not capture["stage"].startswith(("09w", "12w"))] == previous_stages, report
           workload = json.load(open("native-qa/lighting-workload.json"))
