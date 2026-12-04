@@ -37,6 +37,17 @@ Compared with Android:
 
 See [西門紅樓 and 剝皮寮](docs/LANDMARK-PARITY.md).
 
+## 華西街觀光夜市
+
+The pedestrian stretch of 華西街 is now the Web game's covered night market (v24.16), by way of [DefendTaipei-Android #32](https://github.com/lijiabao1998/DefendTaipei-Android/pull/32). A steel-truss arcade with a glazed barrel roof runs 184 m from 桂林路 to 廣州街, with shopfronts, boards and blade signs on both sides, red lanterns down the middle and a red and gold gate at each end. A stall stands out front on every other bay, and you can search each one for food.
+
+Compared with Android:
+- **Walking in looks like the Web.** On the covered street, both shopfront rows, the roof, the tubes and the lanterns are cut away above 1.5 m, as the Web cuts them. The boards and the floor stay. From behind the arcade only the part between the camera and you is cut. Android shrank the near row and hid the roof.
+- **The infected know the arcade.** Columns, shopfronts, counters and gate pillars are walls to them, so a horde comes in through the gates and side lanes.
+- **The market shut in the middle of an evening.** Stools are knocked over and lanterns are down. Cardboard on some counters says 小聲！牠們聽得到, and notes on others say 每攤留一份給後來的人. Shops with no stall are sprayed 已搜 ╳. At the 廣州街 gate, carts, a table and stools close both sides, leaving the middle open, under a 夜市暫停營業 banner.
+
+See [華西街觀光夜市](docs/HUAXI-PARITY.md).
+
 ## Light, fog and shadows
 
 The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31)):
@@ -151,7 +162,7 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked -p defend_taipei_zombie --lib
 cargo run --locked -p defend_taipei_zombie -- --model-qa
 ```
 
-The full workflow retains all 97 native gameplay/visual captures, the four model galleries, audio and Android emulator gates. A separate world gate renders 22 actual game views: eleven stages in both languages, including the outbreak alert in portrait, short landscape and the smallest supported 320×568 layout, About at 800×360 and the title/briefing at 320×640. It drives the production story dispatcher, saves and reloads the campaign, records rendered glyphs and inherited clipping, and preserves the original save bytes. The final-ending view uses an explicit fourteen-district setup plus the real last-district event; separate combat checks still exercise fourteen-to-fifteen completion.
+The full workflow retains all 101 native gameplay/visual captures, the four model galleries, audio and Android emulator gates. A separate world gate renders 22 actual game views: eleven stages in both languages, including the outbreak alert in portrait, short landscape and the smallest supported 320×568 layout, About at 800×360 and the title/briefing at 320×640. It drives the production story dispatcher, saves and reloads the campaign, records rendered glyphs and inherited clipping, and preserves the original save bytes. The final-ending view uses an explicit fourteen-district setup plus the real last-district event; separate combat checks still exercise fourteen-to-fifteen completion.
 
 Storage tests perform real save and preference writes in isolated subprocesses and verify rejection before live-state mutation. Android update evidence checks both progress files across signer transitions. Package/JNI/linkage checks and built-APK identity verification remain required.
 
@@ -165,9 +176,10 @@ Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zomb
 | Lighting import | `lijiabao1998/DefendTaipei-Android@3e36ffbf18cc052bb0a70d8091d0f3be57c64d8c` (#29), plus the shadow parts of `322c190` (#30) and `f4bf145` (#31) |
 | Temple import | `lijiabao1998/DefendTaipei-Android@322c1903f46eeaa114c5840398442b876f8d2bb4` (#30), a port of Web `src/map/temple.ts` (v24.15) |
 | Red House and 剝皮寮 import | `lijiabao1998/DefendTaipei-Android@f4bf1452b94076b8bb527f1682cb3f3bedaf028b` (#31), a port of Web `src/map/landmarks.ts` (v24.17) |
+| 華西街 import | `lijiabao1998/DefendTaipei-Android@8c51b3113a38f24072dd30fe428238bac68a1e9a` (#32), a port of Web `src/map/huaxi.ts` (v24.16) |
 | Web geometry/game reference | `lijiabao1998/defendtaipei@b9b0a2736642b37dd45925a4719dfef08b8f36b4` · v24.42.0 |
 | Vehicle fixture geometry runtime | three.js `0.170.0` |
 
-The native baseline is the one selected in V76. Later upstream changes are not automatically imported; the lighting, temple and landmark imports above are the only ones so far. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
+The native baseline is the one selected in V76. Later upstream changes are not automatically imported; the lighting, temple, landmark and 華西街 imports above are the only ones so far. Historical parity documents and [the original Android README](docs/UPSTREAM-ANDROID-README.md) describe that upstream work and may contain old identifiers or earlier milestone limits; this README and the current [world contract](docs/WORLD-WAVE2.md) define the playable Zombie build.
 
 Map data: © OpenStreetMap contributors, ODbL. Font notices remain in [assets/LICENSES.md](assets/LICENSES.md) and [assets/fonts/OFL.txt](assets/fonts/OFL.txt). Original audio attribution/checksums remain in [assets/audio/CREDITS.md](assets/audio/CREDITS.md). No original provenance or asset notices were removed.

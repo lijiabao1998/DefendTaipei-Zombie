@@ -1,6 +1,6 @@
 //! The Web's building cut for the walk-in landmarks (`occlusion.ts`, `uCutMe`,
-//! driven by `District.landmarkCut`), shared by the Longshan Temple, 西門紅樓
-//! and 剝皮寮.
+//! driven by `District.landmarkCut` and `huaxi.cut`), shared by the Longshan
+//! Temple, 西門紅樓, 剝皮寮 and the 華西街 night market.
 //!
 //! While the player is inside a landmark's cut box, the Web discards every
 //! fragment of its cut materials above 1.5 m that either lies inside that box
@@ -10,7 +10,7 @@
 //! never cut. The camera's offset is fixed, so here the same region is
 //! clipped out of each mesh once, when it is built ([`Cut::mesh`]).
 
-use bevy::math::{Vec2, Vec3, Vec4};
+use bevy::math::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::geom::MeshBuf;
 
@@ -27,7 +27,7 @@ pub fn view_shear() -> Vec2 {
 
 /// A cut box on the ground, axis-aligned (Web `ub` with `U = (1, 0)`): `lo`
 /// and `hi` corners in the coordinates of the meshes it cuts.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Cut {
     pub lo: Vec2,
     pub hi: Vec2,
@@ -82,6 +82,12 @@ impl Cut {
     /// box and at the box's slanted column toward the camera, so what lies
     /// clear of both keeps its shape.
     pub fn mesh(&self, m: &MeshBuf) -> MeshBuf {
+        self.mesh_along(m, view_shear())
+    }
+
+    /// [`Cut::mesh`] for a view ray that shifts by `k` along the ground per
+    /// metre down, in the mesh's own coordinates.
+    fn mesh_along(&self, m: &MeshBuf, k: Vec2) -> MeshBuf {
         #[derive(Clone, Copy)]
         struct V {
             p: Vec3,
@@ -134,7 +140,6 @@ impl Cut {
             }
         };
         let (lo, hi) = (self.lo, self.hi);
-        let k = view_shear();
         let half = |n: Vec3, d: f32| Half { n, d };
         let below = half(Vec3::Y, CUT_Y);
         let above = half(-Vec3::Y, -CUT_Y);
@@ -167,9 +172,10 @@ impl Cut {
             let vs = [get(t[0]), get(t[1]), get(t[2])];
             let min = vs[0].p.min(vs[1].p).min(vs[2].p);
             let max = vs[0].p.max(vs[1].p).max(vs[2].p);
-            // the box and its column reach at most this far toward the camera
-            let reach = hi + k * max.y.max(0.0);
-            let near = max.x > lo.x && min.x < reach.x && max.z > lo.y && min.z < reach.y;
+            // the box and its column reach at most this far (the column leans by k)
+            let lean = k * max.y.max(0.0);
+            let (rlo, rhi) = (lo + lean.min(Vec2::ZERO), hi + lean.max(Vec2::ZERO));
+            let near = max.x > rlo.x && min.x < rhi.x && max.z > rlo.y && min.z < rhi.y;
             if max.y <= CUT_Y || !near {
                 for &i in t {
                     if kept[i as usize] == u32::MAX {
@@ -203,6 +209,80 @@ impl Cut {
                 }
             }
         }
+        out
+    }
+}
+
+/// A cut box turned on the ground: the Web's `{ O, U, ub }` for any `U`, with
+/// `v` along `(-U.z, U.x)` as in the shader (`cutV = dot(q, vec2(-U.y, U.x))`).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct TurnedCut {
+    pub o: Vec2,
+    pub u: Vec2,
+    /// `[umin, umax] × [vmin, vmax]` in the box's own coordinates.
+    pub ub: Cut,
+}
+
+impl TurnedCut {
+    pub fn new(o: Vec2, u: Vec2, ub: [f32; 4]) -> Self {
+        Self {
+            o,
+            u: u.normalize(),
+            ub: Cut::ub(Vec2::ZERO, ub),
+        }
+    }
+
+    fn v(&self) -> Vec2 {
+        Vec2::new(-self.u.y, self.u.x)
+    }
+
+    /// A ground point in the box's coordinates (`u`, `v`).
+    pub fn local(&self, p: Vec2) -> Vec2 {
+        let d = p - self.o;
+        Vec2::new(d.dot(self.u), d.dot(self.v()))
+    }
+
+    pub fn contains(&self, p: Vec2) -> bool {
+        self.ub.contains(self.local(p))
+    }
+
+    /// See [`Cut::cuts`].
+    pub fn cuts(&self, p: Vec3) -> bool {
+        let xz = Vec2::new(p.x, p.z);
+        p.y > CUT_Y && (self.contains(xz) || self.contains(xz - view_shear() * p.y))
+    }
+
+    /// Where the line from a player at `p` toward the camera first crosses the
+    /// box below `top`, in the box's coordinates (see [`Cut::hides`]).
+    pub fn hides(&self, p: Vec2, top: f32) -> Option<Vec2> {
+        let d = crate::camera::CAM_OFFSET.normalize();
+        let mut q = Vec3::new(p.x, 1.1, p.y);
+        while q.y < top {
+            let l = self.local(Vec2::new(q.x, q.z));
+            if self.ub.contains(l) {
+                return Some(l);
+            }
+            q += d * 0.5;
+        }
+        None
+    }
+
+    /// See [`Cut::mesh`]: the mesh is turned into the box's frame (`u` → +x,
+    /// `v` → +z), clipped there, and turned back.
+    pub fn mesh(&self, m: &MeshBuf) -> MeshBuf {
+        let (u, v) = (self.u, self.v());
+        let into = Mat4::from_cols(
+            Vec4::new(u.x, 0.0, v.x, 0.0),
+            Vec4::new(0.0, 1.0, 0.0, 0.0),
+            Vec4::new(u.y, 0.0, v.y, 0.0),
+            Vec4::new(-self.o.dot(u), 0.0, -self.o.dot(v), 1.0),
+        );
+        let mut local = MeshBuf::default();
+        local.add(m, into, [1.0; 4]);
+        let k = view_shear();
+        let cut = self.ub.mesh_along(&local, Vec2::new(k.dot(u), k.dot(v)));
+        let mut out = MeshBuf::default();
+        out.add(&cut, into.inverse(), [1.0; 4]);
         out
     }
 }
@@ -246,5 +326,58 @@ mod tests {
         assert!(cut.hides(Vec2::new(0.0, -6.0), 8.0));
         assert!(!cut.hides(Vec2::new(0.0, 9.0), 8.0));
         assert!(cut.contains(Vec2::ZERO) && !cut.contains(Vec2::new(5.0, 0.0)));
+    }
+
+    #[test]
+    fn a_turned_cut_takes_the_same_region_as_the_web_shader() {
+        // a box 30 m along a street running north-north-east, off the origin
+        let u = Vec2::new(0.35, 1.0).normalize();
+        let cut = TurnedCut::new(Vec2::new(40.0, -12.0), u, [-2.5, 32.5, -3.6, 5.2]);
+        let mut m = MeshBuf::default();
+        // a 2 m grid of tall posts around the box
+        for i in -6..22 {
+            for j in -8..8 {
+                let p = Vec2::new(40.0, -12.0) + u * (i as f32 * 2.0) + cut.v() * (j as f32 * 1.3);
+                m.add(
+                    &crate::geom::cuboid(0.3, 8.0, 0.3),
+                    crate::geom::at(p.x, 4.0, p.y),
+                    [1.0; 4],
+                );
+            }
+        }
+        let out = cut.mesh(&m);
+        assert!(out.pos.len() > m.pos.len() / 2);
+        let shrunk = TurnedCut {
+            ub: Cut {
+                lo: cut.ub.lo + 0.02,
+                hi: cut.ub.hi - 0.02,
+            },
+            ..cut
+        };
+        let mut low = 0;
+        for t in out.idx.chunks_exact(3) {
+            let c = t
+                .iter()
+                .map(|&i| Vec3::from(out.pos[i as usize]))
+                .sum::<Vec3>()
+                / 3.0;
+            assert!(!(c.y > CUT_Y + 0.02 && shrunk.cuts(c)), "{c:?} survived");
+            low += usize::from(c.y < CUT_Y);
+        }
+        assert!(low > 0);
+        // a post well clear of the box and its column keeps its full height
+        assert!(out.pos.iter().any(|p| p[1] == 8.0));
+        // the winding survives the turn there and back: normals still face out
+        for t in out.idx.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(out.pos[t[k] as usize]));
+            let n = (b - a).cross(c - a);
+            if n.length() > 1e-6 {
+                assert!(n.dot(Vec3::from(out.nrm[t[0] as usize])) > 0.0);
+            }
+        }
+        // behind the box (away from the camera) it hides you; in front it does not
+        let o = Vec2::new(40.0, -12.0) + u * 10.0;
+        assert!(cut.hides(o + cut.v() * 8.0, 9.0).is_some());
+        assert!(cut.hides(o - cut.v() * 8.0, 9.0).is_none());
     }
 }

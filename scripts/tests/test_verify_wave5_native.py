@@ -67,8 +67,8 @@ class NativeWave5EvidenceTests(unittest.TestCase):
     def test_wave5_cannot_pass_with_only_earlier_captures_or_missing_added_scene(self):
         for captures in [[{'stage': 'previous'}] * 68,
                          [{'stage': 'previous'}] * 80,
-                         [{'stage': 'previous'}] * 97,
-                         [{'stage': stage} for stage, _, _ in verify.STAGES[:-1]] + [{'stage': 'previous'}] * 86]:
+                         [{'stage': 'previous'}] * 101,
+                         [{'stage': stage} for stage, _, _ in verify.STAGES[:-1]] + [{'stage': 'previous'}] * 90]:
             with self.subTest(count=len(captures)), self.assertRaises(AssertionError):
                 verify.verify_report({'success': True, 'scope': 'full', 'expected_captures': len(captures), 'captures': captures}, Path('/unused'), {})
 

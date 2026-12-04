@@ -155,6 +155,10 @@ enum WalkInScene {
     Bopiliao,
     BopiliaoInside,
     BopiliaoNight,
+    HuaxiDay,
+    HuaxiGate,
+    HuaxiNight,
+    HuaxiStreet,
 }
 
 impl WalkInScene {
@@ -162,10 +166,13 @@ impl WalkInScene {
     /// front, 11:00 in the courtyard, 21:00 on the square. Its Red House and
     /// 剝皮寮 check (`v2417walkin.mjs`): 11:00 in front of the octagon, in the
     /// hall, on the street before the arcade and in a shop; and 剝皮寮 from the
-    /// street at 21:00, when its two lit upper rooms show.
+    /// street at 21:00, when its two lit upper rooms show. Its 華西街 check
+    /// (`v2416huaxi.mjs`): 11:00 in the middle of the market, 4 m past the
+    /// 廣州街 gate, and the middle at 21:00 with power; and the market from
+    /// 廣州街, 12 m out, where nothing is cut.
     fn minute(self) -> f32 {
         match self {
-            Self::TempleNight | Self::BopiliaoNight => 1260.0,
+            Self::TempleNight | Self::BopiliaoNight | Self::HuaxiNight => 1260.0,
             _ => 660.0,
         }
     }
@@ -180,6 +187,17 @@ impl WalkInScene {
             Self::RedHouseInside => red + Vec2::new(2.0, 3.0),
             Self::Bopiliao | Self::BopiliaoNight => bop + Vec2::new(0.0, 11.0),
             Self::BopiliaoInside => bop + Vec2::new(0.0, -0.6),
+            Self::HuaxiDay | Self::HuaxiNight | Self::HuaxiGate | Self::HuaxiStreet => {
+                let Some(h) = crate::map::huaxi::plan() else {
+                    return temple;
+                };
+                let (mid, end) = (h.frames[h.frames.len() / 2], h.frames[h.frames.len() - 1]);
+                match self {
+                    Self::HuaxiGate => end.p + Vec2::new(0.0, 4.0),
+                    Self::HuaxiStreet => end.p + end.u * 12.0,
+                    _ => mid.p,
+                }
+            }
         }
     }
 }
@@ -643,6 +661,30 @@ const STAGES: &[Stage] = &[
         name: "04d40-bopiliao-night-landscape",
         size: [1280, 800],
         action: Action::WalkIn(WalkInScene::BopiliaoNight),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d41-huaxi-day-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::HuaxiDay),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d42-huaxi-gate-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::HuaxiGate),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d43-huaxi-night-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::HuaxiNight),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d44-huaxi-street-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::HuaxiStreet),
         flow: ExpectedFlow::Playing,
     },
     Stage {
@@ -6755,7 +6797,7 @@ mod exterior_tests {
                 .count(),
             6
         );
-        assert_eq!(STAGES.len(), 97);
+        assert_eq!(STAGES.len(), 101);
         eprintln!(
             "Lighting fixture lot={} player={:?} zoom={} selected={slots:?}",
             day.building, day.position, day.zoom

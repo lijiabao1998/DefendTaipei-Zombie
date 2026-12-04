@@ -118,9 +118,15 @@ pub fn keep_out(p: Vec2) -> bool {
         .any(|s| in_rect(p - s.origin, s.footprint, 1.2))
 }
 
-/// A planned street object (prop, wreck, ownerless cover) that a walk-in landmark or
-/// the temple square has taken the place of.
+/// A planned street object (prop, wreck, ownerless cover) that a walk-in landmark,
+/// the temple square or the 華西街 arcade has taken the place of.
 pub fn hides(p: Vec2) -> bool {
+    solid(p) || super::huaxi::on_walkway(p)
+}
+
+/// Inside a walk-in landmark's walls or on the temple square: nobody walks a
+/// planned route through here (the 華西街 arcade is open to walk down).
+fn solid(p: Vec2) -> bool {
     keep_out(p) || super::temple::keep_out(p)
 }
 
@@ -198,13 +204,13 @@ pub fn clear_route(route: Vec<Vec2>) -> Vec<Vec2> {
     let Some(&first) = route.first() else {
         return route;
     };
-    if hides(first) {
+    if solid(first) {
         return route;
     }
     let mut out = vec![first];
     for ab in route.windows(2) {
         let steps = (ab[0].distance(ab[1]) / 0.5).ceil().max(1.0) as usize;
-        if (1..=steps).any(|k| hides(ab[0].lerp(ab[1], k as f32 / steps as f32))) {
+        if (1..=steps).any(|k| solid(ab[0].lerp(ab[1], k as f32 / steps as f32))) {
             break;
         }
         out.push(ab[1]);
@@ -543,12 +549,9 @@ impl Parts {
         self.signs.add(&g, place(x, y, z, ry), [1.0; 4]);
     }
 
-    /// A hand-painted board or banner from [`PAINTED`] cell `cell` (2 × 2
-    /// cells; row 0 at the top), placed by `t`.
+    /// A hand-painted board or banner from [`PAINTED`] cell `cell`, placed by `t`.
     fn paint(&mut self, cell: usize, w: f32, h: f32, t: Mat4) {
-        let (col, row) = ((cell % 2) as f32, (cell / 2) as f32);
-        let g = geom::plane(w, h).map_uv(|[u, v], _| [(col + u) / 2.0, (row + 1.0 - v) / 2.0]);
-        self.paint.add(&g, t, [1.0; 4]);
+        self.paint.add(&painted(cell, w, h), t, [1.0; 4]);
     }
 
     /// A plank `l` long nailed across a window, turned `a` about the wall's normal.
@@ -591,17 +594,50 @@ impl Parts {
 }
 
 /// The hand-painted texts of the outbreak, cells of `assets/textures/outbreak_signs.png`
-/// (`tools/generate_landmark_signs.py` reads them from here).
-pub const PAINTED: [&str; 4] = [
+/// (`tools/generate_landmark_signs.py` reads them from here; two cells a row).
+pub const PAINTED: [&str; 8] = [
     "萬華互助網\n物資站",
     "← 往龍山寺",
     "有人住 勿入",
     "每戶一份",
+    "夜市暫停營業",
+    "小聲！\n牠們聽得到",
+    "已搜 ╳",
+    "每攤留一份\n給後來的人",
 ];
 const PAINT_MUTUAL_AID: usize = 0;
 const PAINT_TO_TEMPLE: usize = 1;
 const PAINT_OCCUPIED: usize = 2;
 const PAINT_ONE_SHARE: usize = 3;
+pub(crate) const PAINT_MARKET_CLOSED: usize = 4;
+pub(crate) const PAINT_QUIET: usize = 5;
+pub(crate) const PAINT_SEARCHED: usize = 6;
+pub(crate) const PAINT_LEAVE_ONE: usize = 7;
+const PAINT_ROWS: usize = PAINTED.len().div_ceil(2);
+
+/// A `w × h` plane facing +z showing [`PAINTED`] cell `cell` (row 0 at the top).
+pub(crate) fn painted(cell: usize, w: f32, h: f32) -> MeshBuf {
+    let (col, row) = ((cell % 2) as f32, (cell / 2) as f32);
+    let rows = PAINT_ROWS as f32;
+    geom::plane(w, h).map_uv(|[u, v], _| [(col + u) / 2.0, (row + 1.0 - v) / rows])
+}
+
+/// The material of the hand-painted boards (`outbreak_signs.png`): paint on
+/// cloth, plywood, cardboard, paper and a shutter, never lit.
+pub(crate) fn paint_material(
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(super::textures::embedded(include_bytes!(
+            "../../../assets/textures/outbreak_signs.png"
+        )))),
+        perceptual_roughness: 0.85,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    })
+}
 
 /// 剝皮寮 units whose shop windows are boarded up.
 const BOARDED: [usize; 3] = [2, 5, 7];
@@ -1329,15 +1365,7 @@ fn spawn_landmarks(
         cull_mode: None,
         ..default()
     });
-    let paint = materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(super::textures::embedded(include_bytes!(
-            "../../../assets/textures/outbreak_signs.png"
-        )))),
-        perceptual_roughness: 0.85,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
+    let paint = paint_material(&mut images, &mut materials);
     let lamps = materials.add(StandardMaterial {
         base_color: Color::srgb(1.0, 0.93, 0.78),
         emissive: LinearRgba::rgb(1.0, 0.78, 0.45) * 1.6,
@@ -1570,7 +1598,7 @@ mod tests {
         ];
         let cut = clear_route(route.clone());
         assert_eq!(cut, route[..2].to_vec());
-        assert!(cut.iter().all(|p| !hides(*p)));
+        assert!(cut.iter().all(|p| !solid(*p)));
         let free = vec![bop + Vec2::new(0.0, 40.0), bop + Vec2::new(10.0, 40.0)];
         assert_eq!(clear_route(free.clone()), free);
     }
@@ -1728,8 +1756,11 @@ mod tests {
             let (a, b) = (red + Vec2::new(x, -6.0), red + Vec2::new(x, -9.0));
             assert!(!obstacles.los(a, b), "nothing stacked at {x}");
         }
-        // four painted cells, one per text
-        assert_eq!(PAINTED.len(), 4);
+        // one painted cell per text: the baked atlas is two cells wide and as
+        // many rows tall as the texts need (its PNG header says so)
+        let png = include_bytes!("../../../assets/textures/outbreak_signs.png");
+        let dim = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!((dim(16), dim(20)), (512, 128 * PAINT_ROWS as u32));
         let p = build(&SITES[1]);
         assert!(!p.paint.is_empty() && !build(&SITES[0]).lamps.is_empty());
         assert_eq!(lit_windows().pos.len(), LIT.len() * 2 * 4);

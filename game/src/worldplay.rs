@@ -390,6 +390,18 @@ pub(crate) fn plan_world(mut commands: Commands) {
             label_en: c.label_en,
         });
     }
+    // v24.16 the food stalls of 華西街 (fixed food)
+    for c in crate::map::huaxi::containers() {
+        containers.push(Container {
+            id: c.id,
+            pos: c.p,
+            kind: "food",
+            cabinet: false,
+            furnished: true,
+            label_zh: c.label_zh,
+            label_en: c.label_en,
+        });
+    }
     // A visible water fixture retains the original refill rule: one bottle
     // every 90 game minutes while the water supply is running.
     containers.push(Container {
@@ -1111,8 +1123,9 @@ fn update_interaction_hint(
 
 fn roll_loot(id: &str, kind: &str, minute: f32) -> Stash {
     // the offerings and stock of the walk-in landmarks are set, not rolled
-    if let Some(items) =
-        crate::map::temple::fixed_loot(id).or_else(|| crate::map::landmarks::fixed_loot(id))
+    if let Some(items) = crate::map::temple::fixed_loot(id)
+        .or_else(|| crate::map::landmarks::fixed_loot(id))
+        .or_else(|| crate::map::huaxi::fixed_loot(id))
     {
         let mut stock = Stash::default();
         for (key, n) in items {

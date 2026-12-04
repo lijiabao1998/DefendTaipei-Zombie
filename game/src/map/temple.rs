@@ -530,6 +530,28 @@ impl B<'_> {
     }
 }
 
+/// The temple's curved hall roof (`hallRoof`) as stand-alone tile and trim meshes
+/// around the origin, for other builders (the gates of 華西街).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hall_roof_parts(
+    x: f32,
+    z: f32,
+    w: f32,
+    d: f32,
+    y: f32,
+    h: f32,
+    lift: f32,
+    rich: bool,
+) -> (MeshBuf, MeshBuf) {
+    let mut g = TempleGeo::default();
+    B {
+        g: &mut g,
+        o: Vec3::ZERO,
+    }
+    .hall_roof(x, z, w, d, y, h, lift, false, rich);
+    (g.tiles, g.trim)
+}
+
 /// A Catmull-Rom tube through `pts` (the ridge dragons), as short cylinders.
 fn tube(out: &mut MeshBuf, place: Mat4, pts: &[Vec3], r: f32, c: u32) {
     let cr = |p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32| {

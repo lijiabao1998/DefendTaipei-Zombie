@@ -10,9 +10,9 @@ SIL OFL 1.1) and the PNG is embedded in the game binary.
 
     python3 tools/generate_landmark_signs.py   # writes assets/textures/landmark_signs.png
 
-The Zombie build adds `assets/textures/outbreak_signs.png` (512 x 256, four
-256 x 128 cells): the hand-painted boards and banners of the outbreak, whose
-texts are `PAINTED` in `game/src/map/landmarks.rs`. They are drawn with the
+The Zombie build adds `assets/textures/outbreak_signs.png` (512 wide, two
+256 x 128 cells a row): the hand-painted boards, banners and spray marks of the
+outbreak, whose texts are `PAINTED` in `game/src/map/landmarks.rs`. They are drawn with the
 game's own bundled UI font (`assets/fonts/DefendTaipeiUI.otf`, the Noto Sans CJK
 TC subset, SIL OFL 1.1), so rebuild that subset first when a text changes:
 
@@ -64,6 +64,11 @@ SURFACES = [
     ("#b89a6a", "#9a1e12", "plywood"),
     ("#b08a5a", "#1c1a18", "cardboard"),
     ("#f1eee5", "#1c1a18", "paper"),
+    # 華西街
+    ("#e9e2cf", "#a3241a", "cloth"),
+    ("#b08a5a", "#1c1a18", "cardboard"),
+    ("#5a5f63", "#c42a1c", "shutter"),
+    ("#f1eee5", "#1c1a18", "paper"),
 ]
 
 
@@ -80,7 +85,8 @@ def outbreak():
     texts = painted_texts()
     assert len(texts) == len(SURFACES), texts
     rng = random.Random(20261204)
-    img = Image.new("RGBA", (512, 256), (0, 0, 0, 255))
+    rows = (len(texts) + 1) // 2
+    img = Image.new("RGBA", (512, 128 * rows), (0, 0, 0, 255))
     draw = ImageDraw.Draw(img)
     for i, (text, (surface, paint, kind)) in enumerate(zip(texts, SURFACES)):
         x, y = (i % 2) * 256, (i // 2) * 128
@@ -96,6 +102,14 @@ def outbreak():
             elif kind == "cardboard":
                 v = y + rng.randrange(128)
                 draw.line([x, v, x + 255, v], fill=(168, 128, 82), width=1)
+        if kind == "shutter":
+            # the slats of a rolling shutter, and grime
+            for v in range(y + 6, y + 128, 11):
+                draw.line([x, v, x + 255, v], fill=(70, 75, 79), width=2)
+                draw.line([x, v + 2, x + 255, v + 2], fill=(112, 118, 122), width=1)
+            for _ in range(30):
+                u, v = x + rng.randrange(250), y + rng.randrange(120)
+                draw.rectangle([u, v, u + rng.randrange(2, 9), v + rng.randrange(1, 4)], fill=(64, 60, 54))
         if kind == "cardboard":
             draw.line([x, y + 64, x + 255, y + 64], fill=(140, 104, 64), width=3)
         lines = text.split("\n")
@@ -111,7 +125,7 @@ def outbreak():
             # painted by hand: heavy strokes, a little crooked
             draw.text((x + 128 + rng.randrange(-3, 4), cy), t, font=f, fill=paint, anchor="mm",
                       stroke_width=2, stroke_fill=paint)
-        if kind == "plywood":
+        if kind in ("plywood", "shutter"):
             # paint that ran
             for _ in range(5):
                 u = x + 40 + rng.randrange(176)

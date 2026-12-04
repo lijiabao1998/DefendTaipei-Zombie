@@ -660,6 +660,7 @@ fn rain_positions(center: Vec2, elapsed: f32, amount: f32) -> Vec<[f32; 3]> {
         if w.live_bld_at(p.xz()).is_some()
             || super::temple::under_roof(p.xz())
             || super::landmarks::under_roof(p.xz())
+            || super::huaxi::on_walkway(p.xz())
         {
             continue;
         }
