@@ -48,6 +48,16 @@ Compared with Android:
 
 See [華西街觀光夜市](docs/HUAXI-PARITY.md).
 
+## Menus and screens
+
+The menus follow the [Web game](https://github.com/lijiabao1998/defendtaipei)'s:
+- **Title:** the Web's centred title, with a shield, a spaced gold 保衛台北：屍城 and a story that ends 死亡即永久結束. The menu is 繼續遊戲 (only with a save), 新遊戲, 設定, then 操作說明, 結局 and 製作名單. A big desktop window adds the Web's key hint.
+- **結局:** the endings you have reached, with the day and how many times. Locked ones show ？？？ and a hint. The record is kept in `endings.json` beside the settings, so dying or starting a new run does not clear it, as on the Web.
+- **Pause (Esc):** 繼續 and 儲存並返回主選單 as before, then the Web's 存檔, 地圖, 背包, 避難所, 日誌 and 操作說明, which shows the controls pages inside the menu. Tapping outside the menu resumes.
+- **Panels:** long lists scroll. Drag them, use the wheel or PageUp/PageDown, or tap ↑ ↓. Shelter and journal rows have section headings, and every button label is centred. On a small phone on its side the panel packs its buttons into one row.
+- **Copy:** the build notes, test wording and invented role traits are gone. The survivor page shows the Web's blurb and only the perks this build plays.
+- **Phones:** the toolbar shows words without key letters. A large desktop window hides the stick until a finger touches the screen.
+
 ## Light, fog and shadows
 
 The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31)):

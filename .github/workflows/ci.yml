@@ -359,7 +359,7 @@ jobs:
           name: native-qa-workloads
           path: native-qa
 
-      - name: Verify all 101 screenshots and the continuous save flow
+      - name: Verify all 104 screenshots and the continuous save flow
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pil
@@ -369,7 +369,7 @@ jobs:
           import json
           report = json.load(open("native-qa/qa-report.json"))
           assert report["success"] and report["scope"] == "full_sharded", report
-          assert report["expected_captures"] == 101 and len(report["captures"]) == 101, report
+          assert report["expected_captures"] == 104 and len(report["captures"]) == 104, report
           exterior = [capture["exterior"] for capture in report["captures"] if "exterior" in capture]
           assert len(exterior) == 6, report
           assert {capture["scene"] for capture in exterior} == {"Townhouse", "Walkup", "Shophouse", "ServiceStair", "Rooftop", "Cutaway"}, report
@@ -438,6 +438,9 @@ jobs:
           02-settings-performance-small-landscape
           02-settings-diagnostics-portrait
           02a-title-small-portrait
+          02a1-endings-portrait
+          02a2-about-small-landscape
+          02a3-controls-portrait
           02b-survivor-portrait
           02c-survivor-small-landscape
           02d-briefing-small-landscape

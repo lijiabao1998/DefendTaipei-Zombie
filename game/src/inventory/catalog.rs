@@ -629,8 +629,8 @@ pub const ITEMS: &[ItemDef] = &[
         name_en: "Cordon Militia Kevlar helmet",
         kind: ItemKind::Tool,
         weight: 1.4,
-        desc_zh: "可防破片（防護功能尚未開放）",
-        desc_en: "Protects against fragments (armor protection is not yet available).",
+        desc_zh: "可防破片。現在只能帶著，穿上還沒有效果。",
+        desc_en: "Stops fragments. For now you can only carry it; wearing it does nothing yet.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -639,8 +639,8 @@ pub const ITEMS: &[ItemDef] = &[
         name_en: "Cordon Militia ballistic vest",
         kind: ItemKind::Tool,
         weight: 4.5,
-        desc_zh: "插板式防彈背心（防護功能尚未開放）",
-        desc_en: "Plate-carrier vest (armor protection is not yet available).",
+        desc_zh: "插板式防彈背心。現在只能帶著，穿上還沒有效果。",
+        desc_en: "Plate-carrier vest. For now you can only carry it; wearing it does nothing yet.",
         ..ItemDef::DEFAULT
     },
     ItemDef {

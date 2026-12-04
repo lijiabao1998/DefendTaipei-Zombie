@@ -1523,7 +1523,7 @@ fn render_performance(
             layout.performance_help,
             tr(
                 lang,
-                "自動依裝置與幀時間調整。過熱或省電模式會限制目標。\n90／120 FPS 依螢幕支援套用，並非保證幀率。\n解析度只調整 3D 世界，介面保持清晰。",
+                "「自動」看裝置和幀時間調整；手機發燙或省電時會降下來。\n90／120 FPS 要螢幕支援才有，實際可能更低。\n解析度只影響 3D 畫面，文字不會變糊。",
                 "Auto adapts to device and frame times. Heat and power saving can limit targets.\n90/120 FPS require display support; actual FPS can be lower.\nResolution scales the 3D world; UI stays sharp.",
             ),
             if short { 10.0 } else { 12.0 },
@@ -1977,6 +1977,10 @@ mod tests {
                     .add_message::<crate::save::ContinueGame>()
                     .add_message::<crate::save::SaveAndMenu>()
                     .add_message::<super::super::TogglePause>()
+                    .init_resource::<super::super::pause::PauseView>()
+                    .add_message::<crate::save::SaveGame>()
+                    .add_message::<crate::worldmap::ToggleMap>()
+                    .add_message::<super::super::OpenPanel>()
                     .add_systems(
                         Update,
                         (

@@ -13,7 +13,54 @@ use crate::save::{SaveAndMenu, SaveStatus};
 use crate::survival::Shelter;
 
 use super::layout::pause_layout;
+use super::shelter::{OpenPanel, PanelKind};
 use super::{ConsumedPresses, PauseOpen, StateScoped, TogglePause};
+use crate::save::SaveGame;
+use crate::worldmap::ToggleMap;
+
+/// The Web pause menu's entries under Resume (`main.ts` `togglePause`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PauseItem {
+    Save,
+    Map,
+    Inventory,
+    Shelter,
+    Journal,
+    Help,
+}
+
+pub(super) const PAUSE_ITEMS: [PauseItem; 6] = [
+    PauseItem::Save,
+    PauseItem::Map,
+    PauseItem::Inventory,
+    PauseItem::Shelter,
+    PauseItem::Journal,
+    PauseItem::Help,
+];
+
+impl PauseItem {
+    fn label(self, lang: Language) -> &'static str {
+        match self {
+            PauseItem::Save => tr(lang, "存檔", "Save"),
+            PauseItem::Map => tr(lang, "地圖", "Map"),
+            PauseItem::Inventory => tr(lang, "背包", "Inventory"),
+            PauseItem::Shelter => tr(lang, "避難所", "Shelter"),
+            PauseItem::Journal => tr(lang, "日誌", "Journal"),
+            PauseItem::Help => tr(lang, "操作說明", "Controls"),
+        }
+    }
+}
+
+/// Which controls page the pause frame shows, if any, and what the
+/// pause screen was last built for.
+#[derive(Resource, Default)]
+pub(super) struct PauseView {
+    pub help: Option<usize>,
+    built: Option<(Vec2, Language, Option<usize>)>,
+}
+
+#[derive(Component)]
+pub(super) struct PauseItemButton;
 
 #[derive(Component)]
 pub(super) struct PauseRoot;
@@ -51,9 +98,17 @@ pub(super) fn drive_pause(
     existing: Query<Entity, With<PauseRoot>>,
     mut settings: ResMut<super::settings::SettingsUi>,
     mut flush: MessageWriter<crate::settings::FlushSettings>,
+    mut view: ResMut<PauseView>,
+    mut out: (
+        MessageWriter<SaveGame>,
+        MessageWriter<ToggleMap>,
+        MessageWriter<OpenPanel>,
+    ),
 ) {
     if !matches!(flow.get(), GameFlow::Playing) {
         toggles.clear();
+        view.help = None;
+        view.built = None;
         close(&mut commands, &mut pause, &existing);
         return;
     }
@@ -73,33 +128,69 @@ pub(super) fn drive_pause(
         .map(|window| Vec2::new(window.width(), window.height()))
         .unwrap_or(Vec2::new(1280.0, 720.0));
     let layout = pause_layout(viewport);
-    let on_resume = consumed
-        .points
-        .iter()
-        .any(|point| layout.resume.contains(*point));
-    let on_menu = consumed
-        .points
-        .iter()
-        .any(|point| layout.menu.contains(*point));
-    let on_settings = consumed
-        .points
-        .iter()
-        .any(|point| layout.settings.contains(*point));
+    let hit = |rect: ScreenRect| consumed.points.iter().any(|p| rect.contains(*p));
+    let was_open = pause.0;
     let mut open = pause.0;
     for _ in toggles.read() {
-        open = !open;
+        // Esc on a controls page goes back to the menu, as the Web's
+        // Esc closes the top window first.
+        if open && view.help.is_some() {
+            view.help = None;
+        } else {
+            open = !open;
+        }
     }
-    if open && on_resume {
-        open = false;
-    } else if open && on_menu {
-        println!("DTUI action=SaveMenu");
-        save_menu.write(SaveAndMenu);
+    if was_open && open {
+        if let Some(page) = view.help {
+            if hit(layout.help_back) {
+                view.help = page.checked_sub(1);
+                sfx.write(SfxEvent::Ui { confirm: false });
+            } else if hit(layout.help_next) {
+                view.help = (page < 2).then_some(page + 1);
+                sfx.write(SfxEvent::Ui { confirm: false });
+            }
+        } else if hit(layout.resume) {
+            open = false;
+        } else if hit(layout.menu) {
+            println!("DTUI action=SaveMenu");
+            save_menu.write(SaveAndMenu);
+        } else if hit(layout.settings) {
+            settings.open = true;
+            settings.captured = true;
+            sfx.write(SfxEvent::Ui { confirm: false });
+            println!("DTUI action=SettingsOpen");
+        } else if let Some(item) = PAUSE_ITEMS
+            .iter()
+            .zip(layout.items)
+            .find_map(|(item, rect)| hit(rect).then_some(*item))
+        {
+            println!("DTUI action=Pause{item:?}");
+            sfx.write(SfxEvent::Ui { confirm: false });
+            match item {
+                PauseItem::Save => {
+                    out.0.write(SaveGame);
+                }
+                PauseItem::Help => view.help = Some(0),
+                PauseItem::Map => {
+                    open = false;
+                    out.1.write(ToggleMap);
+                }
+                PauseItem::Inventory | PauseItem::Shelter | PauseItem::Journal => {
+                    open = false;
+                    out.2.write(OpenPanel(match item {
+                        PauseItem::Inventory => PanelKind::Inventory,
+                        PauseItem::Shelter => PanelKind::Shelter,
+                        _ => PanelKind::Journal,
+                    }));
+                }
+            }
+        } else if consumed.points.iter().any(|p| !layout.frame.contains(*p)) {
+            // The Web resumes on a tap on the dimmed backdrop.
+            open = false;
+        }
     }
-    if open && on_settings {
-        settings.open = true;
-        settings.captured = true;
-        sfx.write(SfxEvent::Ui { confirm: false });
-        println!("DTUI action=SettingsOpen");
+    if !open {
+        view.help = None;
     }
     let changed = open != pause.0;
     pause.0 = open;
@@ -107,12 +198,18 @@ pub(super) fn drive_pause(
         println!("DTUI pause={open}");
         sfx.write(SfxEvent::Ui { confirm: false });
     }
-    if open && existing.is_empty() {
-        spawn_pause(&mut commands, viewport, &font, *lang);
+    let key = (viewport, *lang, view.help);
+    if open && (existing.is_empty() || view.built != Some(key)) {
+        for entity in &existing {
+            commands.entity(entity).despawn();
+        }
+        spawn_pause(&mut commands, viewport, &font, *lang, view.help);
+        view.built = Some(key);
     } else if !open {
         for entity in &existing {
             commands.entity(entity).despawn();
         }
+        view.built = None;
     }
 }
 
@@ -211,15 +308,18 @@ pub(super) fn place_pause(
     let minute = campaign.as_ref().map_or(0, |c| c.game_min.max(0.0) as u32);
     let day = shelter.as_ref().map_or(1, |s| s.day);
     let hp = game.as_ref().map_or(100.0, |g| g.hp);
-    let copy = format!(
-        "{} · {} {} · {:02}:{:02} · HP {:.0}",
-        tr(*lang, "萬華", "Wanhua"),
-        tr(*lang, "第", "Day"),
-        day,
-        minute / 60 % 24,
-        minute % 60,
-        hp
-    );
+    let copy = match *lang {
+        Language::ZhTw => format!(
+            "第 {day} 天 · {:02}:{:02} · 生命 {hp:.0}",
+            minute / 60 % 24,
+            minute % 60
+        ),
+        Language::En => format!(
+            "Day {day} · {:02}:{:02} · Health {hp:.0}",
+            minute / 60 % 24,
+            minute % 60
+        ),
+    };
     for mut text in &mut summary {
         if text.0 != copy {
             text.0 = copy.clone();
@@ -227,7 +327,7 @@ pub(super) fn place_pause(
     }
     for (mut node, mut text) in &mut heading {
         place(&mut node, layout.heading);
-        let next = tr(*lang, "暫停", "Paused");
+        let next = tr(*lang, "已暫停", "Paused");
         if text.0 != next {
             text.0 = next.to_string();
         }
@@ -258,11 +358,7 @@ pub(super) fn place_pause(
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| {
                 if save.notice.is_empty() {
-                    tr(
-                        *lang,
-                        "時間已暫停。離開前儲存，才能從這裡繼續。",
-                        "Time is paused. Save before leaving to continue from here.",
-                    )
+                    ""
                 } else {
                     &save.notice
                 }
@@ -284,7 +380,13 @@ fn close(
     }
 }
 
-fn spawn_pause(commands: &mut Commands, viewport: Vec2, font: &UiFont, lang: Language) {
+fn spawn_pause(
+    commands: &mut Commands,
+    viewport: Vec2,
+    font: &UiFont,
+    lang: Language,
+    help: Option<usize>,
+) {
     let layout = pause_layout(viewport);
     commands
         .spawn((
@@ -298,7 +400,7 @@ fn spawn_pause(commands: &mut Commands, viewport: Vec2, font: &UiFont, lang: Lan
                 height: percent(100.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.025, 0.03, 0.80)),
+            BackgroundColor(Color::srgba(0.02, 0.025, 0.03, 0.72)),
             Pickable {
                 should_block_lower: true,
                 is_hoverable: true,
@@ -309,16 +411,58 @@ fn spawn_pause(commands: &mut Commands, viewport: Vec2, font: &UiFont, lang: Lan
             parent.spawn((
                 PauseFrame,
                 placed_node(layout.frame, true),
-                BackgroundColor(Color::srgb(0.065, 0.075, 0.078)),
+                BackgroundColor(Color::srgba(0.045, 0.054, 0.058, 0.97)),
                 BorderColor::all(Color::srgb(0.51, 0.44, 0.28)),
             ));
             parent.spawn(label(PauseSummary, layout.summary, 13.0, font, ""));
+            if let Some(page) = help {
+                parent.spawn(label(
+                    PauseItemButton,
+                    layout.heading,
+                    22.0,
+                    font,
+                    &format!("{}　{} / 3", tr(lang, "操作說明", "Controls"), page + 1),
+                ));
+                parent.spawn((
+                    placed_node(layout.help_text, false),
+                    Text::new(super::title::help_page_text(page, lang)),
+                    TextFont::from_font_size(FontSize::Px(if layout.help_text.height() < 220.0 {
+                        12.0
+                    } else {
+                        14.0
+                    }))
+                    .with_font(font.0.clone()),
+                    TextColor(Color::srgb(0.94, 0.91, 0.82)),
+                    TextLayout::justify(Justify::Left),
+                ));
+                parent.spawn(button(
+                    PauseItemButton,
+                    layout.help_back,
+                    font,
+                    if page == 0 {
+                        tr(lang, "← 返回", "← Back")
+                    } else {
+                        tr(lang, "← 上一頁", "← Previous")
+                    },
+                ));
+                parent.spawn(button(
+                    PauseItemButton,
+                    layout.help_next,
+                    font,
+                    if page < 2 {
+                        tr(lang, "下一頁 →", "Next →")
+                    } else {
+                        tr(lang, "回到選單", "Back to the menu")
+                    },
+                ));
+                return;
+            }
             parent.spawn(label(
                 PauseHeading,
                 layout.heading,
                 28.0,
                 font,
-                tr(lang, "暫停", "Paused"),
+                tr(lang, "已暫停", "Paused"),
             ));
             parent
                 .spawn(button(
@@ -328,8 +472,9 @@ fn spawn_pause(commands: &mut Commands, viewport: Vec2, font: &UiFont, lang: Lan
                     tr(lang, "繼續", "Resume"),
                 ))
                 .insert((
-                    BackgroundColor(Color::srgb(0.76, 0.63, 0.36)),
-                    TextColor(Color::srgb(0.10, 0.11, 0.09)),
+                    BackgroundColor(Color::srgb(0.910, 0.408, 0.110)),
+                    BorderColor::all(Color::srgb(0.910, 0.408, 0.110)),
+                    TextColor(Color::WHITE),
                 ));
             parent.spawn(button(
                 MenuButton,
@@ -343,6 +488,9 @@ fn spawn_pause(commands: &mut Commands, viewport: Vec2, font: &UiFont, lang: Lan
                 font,
                 tr(lang, "設定", "Settings"),
             ));
+            for (item, rect) in PAUSE_ITEMS.iter().zip(layout.items) {
+                parent.spawn(button(PauseItemButton, rect, font, item.label(lang)));
+            }
             parent.spawn(label(PauseStatus, layout.status, 14.0, font, ""));
         });
 }
@@ -367,15 +515,16 @@ fn label(
 fn button(marker: impl Component, rect: ScreenRect, font: &UiFont, text: &str) -> impl Bundle {
     // A Bevy Text leaf does not vertically centre its own glyphs through flex
     // alignment. Inset the line box while preserving the full finger target.
+    let size = if rect.height() < 60.0 { 16.0 } else { 20.0 };
     let mut node = placed_node(rect, true);
-    node.padding = UiRect::vertical(px(((rect.height() - 26.0) * 0.5).max(0.0)));
+    node.padding = UiRect::vertical(px(((rect.height() - size * 1.3) * 0.5).max(0.0)));
     (
         marker,
         node,
         BackgroundColor(Color::srgb(0.14, 0.16, 0.15)),
         BorderColor::all(Color::srgba(0.95, 0.85, 0.55, 0.8)),
         Text::new(text),
-        TextFont::from_font_size(FontSize::Px(20.0)).with_font(font.0.clone()),
+        TextFont::from_font_size(FontSize::Px(size)).with_font(font.0.clone()),
         TextColor(Color::srgb(0.98, 0.96, 0.9)),
         TextLayout::justify(Justify::Center),
     )

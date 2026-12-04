@@ -98,8 +98,8 @@ def join(parts, output, expected_build_revision=None):
     manifest = reports["campaign"]["stage_manifest"]
     require(all(report["stage_manifest"] == manifest for report in reports.values()), "Shard manifests differ")
     stages = [name for name, _, _ in manifest]
-    require(len(stages) == len(set(stages)) == 101, "Expected 101 distinct canonical stages")
-    require(Counter(group for _, _, group in manifest) == {"campaign": 54, "scenery": 33, "encounters": 9, "shared": 5},
+    require(len(stages) == len(set(stages)) == 104, "Expected 104 distinct canonical stages")
+    require(Counter(group for _, _, group in manifest) == {"campaign": 57, "scenery": 33, "encounters": 9, "shared": 5},
             "Unexpected stage partition")
     renderer = reports["campaign"]["renderer"]
     require(renderer and all(report["renderer"] == renderer for report in reports.values()), "Native renderers differ")

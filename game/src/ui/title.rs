@@ -4,6 +4,7 @@
 use bevy::{prelude::*, window::PrimaryWindow};
 
 use crate::audio::SfxEvent;
+use crate::endings::{self, EndingsRecord};
 use crate::game_flow::{GameFlow, StartGame};
 use crate::i18n::{Language, UiFont, tr};
 use crate::input::ScreenRect;
@@ -12,7 +13,7 @@ use crate::roles::{Gender, ROLES, Role, SelectedRole};
 use crate::save::{ContinueGame, SaveStatus};
 use crate::world_lore::BUILD_SCOPE;
 
-use super::layout::{brief_layout, home_layout, title_layout};
+use super::layout::{HomeLayout, TitleLayout, brief_layout, home_layout, title_layout};
 use super::{ConsumedPresses, StateScoped, portrait};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub(crate) enum TitlePage {
     Briefing,
     Controls,
     About,
+    Endings,
 }
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +47,7 @@ pub(crate) enum TitleAction {
     Depart,
     Help,
     About,
+    Endings,
     HelpNext,
     HelpPrevious,
 }
@@ -69,17 +72,23 @@ struct RenderKey {
     notice: String,
     error: Option<String>,
     day_hours: u8,
+    endings: EndingsRecord,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct TitleCache(Option<RenderKey>);
 
-const INK: Color = Color::srgb(0.075, 0.08, 0.075);
-const PANEL: Color = Color::srgb(0.105, 0.108, 0.097);
 const PAPER: Color = Color::srgb(0.94, 0.91, 0.82);
 const MUTED: Color = Color::srgb(0.66, 0.66, 0.6);
 const GOLD: Color = Color::srgb(0.82, 0.68, 0.40);
 const LINE: Color = Color::srgb(0.34, 0.31, 0.24);
+/// The Web title's colours (`style.css` `#title`).
+const WEB_RED: Color = Color::srgb(0.541, 0.165, 0.125);
+const WEB_ORANGE: Color = Color::srgb(0.910, 0.408, 0.110);
+const TITLE_GOLD: Color = Color::srgb(0.949, 0.824, 0.478);
+const SUBTITLE: Color = Color::srgb(0.8, 0.6, 0.733);
+const STORY: Color = Color::srgb(0.91, 0.89, 0.85);
+const KEYS: Color = Color::srgb(0.6, 0.6, 0.533);
 
 pub(super) fn reset(mut menu: ResMut<TitleMenu>, mut cache: ResMut<TitleCache>) {
     *menu = TitleMenu::default();
@@ -112,7 +121,7 @@ pub(super) fn pointer_actions(
             TitlePage::Survivor => TitleAction::Next,
             TitlePage::Briefing => TitleAction::Depart,
             TitlePage::Controls => TitleAction::HelpNext,
-            TitlePage::About => TitleAction::Back,
+            TitlePage::About | TitlePage::Endings => TitleAction::Back,
         });
     }
 }
@@ -126,6 +135,7 @@ fn hit_action(menu: TitleMenu, viewport: Vec2, point: Vec2) -> Option<TitleActio
             (layout.help, TitleAction::Help),
             (layout.settings, TitleAction::Settings),
             (layout.about, TitleAction::About),
+            (layout.endings, TitleAction::Endings),
             (layout.lang_zh, TitleAction::Language(Language::ZhTw)),
             (layout.lang_en, TitleAction::Language(Language::En)),
         ]
@@ -243,6 +253,11 @@ pub(super) fn apply_actions(
                 menu.page = TitlePage::About;
                 true
             }
+            TitleAction::Endings if menu.page == TitlePage::Home => {
+                menu.page = TitlePage::Endings;
+                println!("DTUI action=Endings");
+                true
+            }
             TitleAction::HelpNext if menu.page == TitlePage::Controls => {
                 if menu.help_page < 2 {
                     menu.help_page += 1;
@@ -284,6 +299,7 @@ pub(super) fn render(
     mut assets: ResMut<TitleAssets>,
     mut cache: ResMut<TitleCache>,
     preferences: Option<Res<crate::settings::GamePreferences>>,
+    endings_record: Option<Res<EndingsRecord>>,
     roots: Query<Entity, With<TitleRoot>>,
 ) {
     if flow.get() != &GameFlow::Title {
@@ -299,6 +315,7 @@ pub(super) fn render(
         notice: save.notice.clone(),
         error: save.error.clone(),
         day_hours: preferences.as_ref().map_or(1, |p| p.day_hours),
+        endings: endings_record.map(|r| r.clone()).unwrap_or_default(),
     };
     if cache.0.as_ref() == Some(&key) && !roots.is_empty() {
         return;
@@ -336,7 +353,7 @@ pub(super) fn render(
                 height: percent(100.0),
                 ..default()
             },
-            BackgroundColor(INK),
+            BackgroundColor(Color::srgb(0.02, 0.02, 0.024)),
             GlobalZIndex(40),
             Pickable {
                 should_block_lower: true,
@@ -350,6 +367,18 @@ pub(super) fn render(
                     ImageNode::new(plan.clone()).with_mode(NodeImageMode::Stretch),
                 ));
             }
+            // `radial-gradient(circle, #2a1d14cc, #050506f0)` over the city.
+            root.spawn((
+                node(ScreenRect::new(0.0, 0.0, key.viewport.x, key.viewport.y)),
+                BackgroundGradient::from(RadialGradient::new(
+                    UiPosition::CENTER,
+                    RadialGradientShape::FarthestCorner,
+                    vec![
+                        ColorStop::auto(Color::srgba(0.165, 0.114, 0.078, 0.8)),
+                        ColorStop::auto(Color::srgba(0.02, 0.02, 0.024, 0.94)),
+                    ],
+                )),
+            ));
             if menu.page == TitlePage::Home {
                 render_home(root, &key, &font);
             } else {
@@ -358,6 +387,7 @@ pub(super) fn render(
                     TitlePage::Survivor => render_survivors(root, &key, &assets, &font),
                     TitlePage::Briefing => render_briefing(root, &key, &assets, &font),
                     TitlePage::Controls | TitlePage::About => render_information(root, &key, &font),
+                    TitlePage::Endings => render_endings(root, &key, &font),
                     TitlePage::Home => {}
                 }
             }
@@ -368,140 +398,246 @@ pub(super) fn render(
 fn render_home(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
     let l = home_layout(key.viewport);
     let lang = key.language;
-    text(root, l.eyebrow, "TAIPEI / WANHUA", 10.0, GOLD, font);
     languages(root, l.lang_zh, l.lang_en, lang, font);
-    text(
-        root,
-        l.heading,
-        tr(lang, "保衛台北：屍城", "DEFEND TAIPEI: ZOMBIE"),
-        if lang == Language::En {
-            l.title_font * 0.42
-        } else {
-            l.title_font * 0.64
-        },
-        PAPER,
-        font,
-    );
-    text(
-        root,
-        l.subtitle,
-        tr(lang, "第四波 · 守住避難所", "WAVE 4 / HOLD THE SHELTER"),
-        13.0,
-        GOLD,
-        font,
-    );
-    line(
-        root,
-        ScreenRect::new(l.subtitle.min.x, l.subtitle.max.y + 8.0, 56.0, 2.0),
-        GOLD,
-    );
-    text(root, l.intro, home_scope(lang), l.body_font, PAPER, font);
-    text(
-        root,
-        l.facts,
-        tr(
-            lang,
-            "互助求生 / 接通街區 / 直升機撤離",
-            "SUPPLIES / RELIEF ROUTES / HELICOPTER",
-        ),
-        if key.viewport.y < 700.0 { 10.0 } else { 12.0 },
-        MUTED,
-        font,
-    );
-    button(
-        root,
-        l.continue_game,
-        tr(lang, "繼續遊戲", "Continue"),
-        if key.available {
-            ButtonStyle::Continue
-        } else {
-            ButtonStyle::Disabled
-        },
-        font,
-    );
+    render_story(root, &l, lang, font);
+    // The Web shows Continue only with a save, as the primary button.
+    if key.available {
+        button(
+            root,
+            l.continue_game,
+            tr(lang, "繼續遊戲", "Continue game"),
+            ButtonStyle::Primary,
+            font,
+        );
+    }
     button(
         root,
         l.new_game,
-        tr(lang, "新遊戲  →", "New game  →"),
-        ButtonStyle::Primary,
-        font,
-    );
-    button(
-        root,
-        l.help,
-        tr(lang, "操作說明", "Controls"),
-        ButtonStyle::Quiet,
-        font,
-    );
-    button(
-        root,
-        l.about,
-        tr(lang, "製作名單", "About"),
-        ButtonStyle::Quiet,
+        tr(lang, "新遊戲", "New game"),
+        if key.available {
+            ButtonStyle::Menu
+        } else {
+            ButtonStyle::Primary
+        },
         font,
     );
     button(
         root,
         l.settings,
         tr(lang, "設定", "Settings"),
-        ButtonStyle::Quiet,
+        ButtonStyle::Menu,
         font,
     );
-    text(root, l.notice, home_notice(key), 11.0, MUTED, font);
-    text(
+    button(
         root,
-        l.footer,
-        home_footer(key.language, key.legacy_present),
-        9.0,
-        MUTED,
+        l.help,
+        tr(lang, "操作說明", "Controls"),
+        ButtonStyle::Menu,
         font,
     );
-}
-
-fn home_scope(lang: Language) -> &'static str {
-    tr(
-        lang,
-        "第四波・避難所圍攻測試。\n夜裡屍群會撞門，同伴可能被咬；\n封鎖武裝仍控制各街區。",
-        "Wave 4 shelter siege test.\nInfected batter the door at night;\ncompanions can be bitten.",
-    )
-}
-
-fn home_notice(key: &RenderKey) -> &str {
-    key.error.as_deref().unwrap_or_else(|| {
-        if !key.notice.is_empty() {
-            &key.notice
-        } else if key.available {
-            tr(
-                key.language,
-                "可接續目前的災變世界存檔。",
-                "Your outbreak journey is ready to continue.",
-            )
-        } else if key.legacy_present {
-            tr(
-                key.language,
-                "第一波存檔已保留，請開始新的災變旅程。",
-                "Wave 1 save kept. Start a new outbreak run.",
-            )
-        } else {
-            tr(
-                key.language,
-                "尚無災變世界存檔。從一位倖存者開始。",
-                "No outbreak save. Choose a survivor to begin.",
-            )
-        }
-    })
-}
-
-fn home_footer(lang: Language, legacy_present: bool) -> &'static str {
-    if legacy_present {
-        tr(
-            lang,
-            "第四波屍城   /   第一波存檔已保留",
-            "WAVE 4   /   Wave 1 save retained",
-        )
-    } else {
-        "DEFEND TAIPEI: ZOMBIE   /   WAVE 4"
+    button(
+        root,
+        l.endings,
+        tr(lang, "結局", "Endings"),
+        ButtonStyle::Menu,
+        font,
+    );
+    button(
+        root,
+        l.about,
+        tr(lang, "製作名單", "Credits"),
+        ButtonStyle::Menu,
+        font,
+    );
+    let notice = home_notice(key);
+    if !notice.is_empty() {
+        text_center(
+            root,
+            if key.available {
+                l.notice
+            } else {
+                l.continue_game
+            },
+            &notice,
+            12.0,
+            KEYS,
+            font,
+        );
     }
+    if l.keys.height() > 1.0 {
+        text_center(
+            root,
+            l.keys,
+            tr(
+                lang,
+                "Esc 開選單・按鍵可在「設定」中更改",
+                "Esc opens the menu · Keys can be changed in Settings",
+            ),
+            13.0,
+            KEYS,
+            font,
+        );
+    }
+}
+
+const STORY_ZH: &str = "原因不明的感染讓萬華整區被封鎖。燈還亮著、水還有——但撐不了多久。\n你躲在萬華的巷弄裡：趁還有水電時囤貨，守住避難所，照顧一起住的人。\n搜刮物資、避開屍群和封鎖線上的武裝，一區一區接通街坊的互助路線。";
+const STORY_EN: &str = "An outbreak nobody can explain has sealed Wanhua off. The lights are still on and the taps still run, but not for long.\nYou are hiding in its lanes: stock up while there is power and water, hold your shelter and look after the people who live with you.\nScavenge, keep clear of the infected and the armed men on the cordon, and reconnect the neighbourhood relief routes one area at a time.";
+
+/// Lines `text` wraps to at `font` px in `width` (CJK full width).
+fn wrapped(text: &str, font: f32, width: f32) -> f32 {
+    text.split('\n')
+        .map(|line| {
+            let units: f32 = line
+                .chars()
+                .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+                .sum();
+            (units * font / width.max(40.0)).ceil().max(1.0)
+        })
+        .sum()
+}
+
+/// The Web's `#title` block: shield, spaced gold title with a red glow,
+/// subtitle and the story, centred. Shrinks until it fits.
+fn render_story(root: &mut ChildSpawnerCommands, l: &HomeLayout, lang: Language, font: &UiFont) {
+    let s = l.story;
+    let title = tr(lang, "保衛台北：屍城", "DEFEND TAIPEI: ZOMBIE");
+    let story = tr(lang, STORY_ZH, STORY_EN);
+    let ending = tr(lang, "死亡即永久結束。", "Death is permanent.");
+    let chars = title.chars().count() as f32;
+    let (glyph, spacing) = if lang == Language::En {
+        (0.64, 0.08)
+    } else {
+        (1.0, 0.19)
+    };
+    // Each glyph plus the spacing after it, the left padding that balances
+    // the trailing spacing, and a margin for the font's own side bearings.
+    let max_title = s.width() * 0.94 / (chars * glyph + (chars + 1.0) * spacing);
+    let para_w = s.width().min(620.0);
+    let fits = |logo: bool, title_f: f32, body: f32, line: f32| {
+        let lines = wrapped(story, body, para_w) + 1.0;
+        let height = if logo { 46.0 } else { 0.0 } + title_f * 1.3 + 40.0 + lines * body * line;
+        height <= s.height()
+    };
+    let base = l.title_font.min(max_title);
+    let (logo, title_f, body, line) = [
+        (l.logo, base, l.body_font, 1.8),
+        (false, base, l.body_font, 1.6),
+        (false, base * 0.8, l.body_font.min(13.0), 1.5),
+        (false, base * 0.7, 12.0, 1.4),
+        (false, base * 0.6, 11.0, 1.3),
+    ]
+    .into_iter()
+    .find(|&(logo, t, b, h)| fits(logo, t, b, h))
+    .unwrap_or((false, base * 0.6, 11.0, 1.3));
+    root.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..node(s)
+    })
+    .with_children(|column| {
+        if logo {
+            column.spawn((
+                Node {
+                    width: px(30.0),
+                    height: px(36.0),
+                    margin: UiRect::bottom(px(10.0)),
+                    border: UiRect::all(px(2.0)),
+                    border_radius: BorderRadius {
+                        top_left: px(5.0).into(),
+                        top_right: px(5.0).into(),
+                        bottom_left: px(15.0).into(),
+                        bottom_right: px(15.0).into(),
+                    },
+                    ..default()
+                },
+                BackgroundColor(WEB_RED),
+                BorderColor::all(WEB_ORANGE),
+                BoxShadow::new(
+                    WEB_ORANGE.with_alpha(0.55),
+                    px(0.0),
+                    px(0.0),
+                    px(0.0),
+                    px(14.0),
+                ),
+            ));
+        }
+        let gap = title_f * spacing;
+        // The glow fades out in the room beside the title; a clip would
+        // cut it into a box on a narrow phone.
+        let title_w = title_f * (chars * glyph + (chars + 1.0) * spacing);
+        let glow = ((s.width() - title_w) / 2.0 + 12.0).clamp(8.0, 30.0);
+        column.spawn((
+            Node {
+                padding: UiRect::left(px(gap)),
+                ..default()
+            },
+            Text::new(title),
+            TextFont::from_font_size(FontSize::Px(title_f)).with_font(font.0.clone()),
+            bevy::text::LetterSpacing::Px(gap),
+            TextColor(TITLE_GOLD),
+            TextShadow {
+                offset: Vec2::new(0.0, 2.0),
+                color: Color::srgba(0.67, 0.2, 0.2, 0.6),
+            },
+            BoxShadow::new(
+                Color::srgba(0.67, 0.2, 0.2, 0.14),
+                px(0.0),
+                px(0.0),
+                px(-title_f * 0.3),
+                px(glow),
+            ),
+            TextLayout::new(Justify::Center, LineBreak::NoWrap),
+        ));
+        column.spawn((
+            Node {
+                margin: UiRect::new(px(0.0), px(0.0), px(4.0), px(16.0)),
+                ..default()
+            },
+            Text::new(format!(
+                "{} · v{}",
+                tr(lang, "萬華封鎖區", "Wanhua Cordon"),
+                env!("CARGO_PKG_VERSION")
+            )),
+            TextFont::from_font_size(FontSize::Px(15.0)).with_font(font.0.clone()),
+            TextColor(SUBTITLE),
+        ));
+        column
+            .spawn((
+                Node {
+                    max_width: px(para_w),
+                    ..default()
+                },
+                Text::new(story),
+                TextFont::from_font_size(FontSize::Px(body)).with_font(font.0.clone()),
+                bevy::text::LineHeight::RelativeToFont(line),
+                TextColor(STORY),
+                TextLayout::justify(Justify::Center),
+            ))
+            .with_child((
+                TextSpan::new(format!("\n{ending}")),
+                TextFont::from_font_size(FontSize::Px(body)).with_font(font.0.clone()),
+                TextColor(TITLE_GOLD),
+            ));
+    });
+}
+
+/// Save errors and notices; a kept Wave 1 save is always mentioned.
+fn home_notice(key: &RenderKey) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if let Some(error) = key.error.as_deref() {
+        parts.push(error);
+    } else if !key.notice.is_empty() {
+        parts.push(&key.notice);
+    }
+    if key.legacy_present {
+        parts.push(tr(
+            key.language,
+            "第一波存檔已保留，跟這裡分開。",
+            "Wave 1 save retained, kept apart from this one.",
+        ));
+    }
+    parts.join("　")
 }
 
 fn render_header(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
@@ -511,56 +647,36 @@ fn render_header(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont
         root,
         ScreenRect::new(l.frame.min.x, l.frame.min.y + 5.0, 150.0, 22.0),
         tr(lang, "保衛台北：屍城", "TAIPEI: ZOMBIE"),
-        11.0,
-        GOLD,
+        12.0,
+        TITLE_GOLD,
         font,
     );
     languages(root, l.lang_zh, l.lang_en, lang, font);
     let heading = match key.menu.page {
         TitlePage::Survivor => tr(lang, "選擇你的倖存者", "Choose your survivor"),
-        TitlePage::Briefing => tr(lang, "出發前確認", "Before you depart"),
-        TitlePage::Controls => tr(lang, "在萬華生存", "Surviving Wanhua"),
-        _ => tr(lang, "關於屍城", "About Zombie"),
+        TitlePage::Briefing => tr(lang, "出發前確認", "Before you set out"),
+        TitlePage::Controls => tr(lang, "操作說明", "Controls"),
+        TitlePage::Endings => tr(lang, "結局", "Endings"),
+        _ => tr(lang, "製作名單／關於", "Credits / About"),
     };
     text(root, l.heading, heading, l.heading_font, PAPER, font);
-    let stages = match key.menu.page {
-        TitlePage::Survivor => tr(
-            lang,
-            "01  選擇角色     /     02  出發資訊",
-            "01  SURVIVOR     /     02  DEPARTURE",
-        ),
-        TitlePage::Briefing => tr(
-            lang,
-            "01  選擇角色     /     02  出發資訊",
-            "01  SURVIVOR     /     02  DEPARTURE",
-        ),
+    let steps = match key.menu.page {
+        TitlePage::Survivor => tr(lang, "1 / 2　角色", "1 / 2  Survivor"),
+        TitlePage::Briefing => tr(lang, "2 / 2　出發", "2 / 2  Departure"),
         TitlePage::Controls => match key.menu.help_page {
-            0 => tr(
-                lang,
-                "01 / 03    移動與戰鬥",
-                "01 / 03    MOVEMENT & COMBAT",
-            ),
-            1 => tr(
-                lang,
-                "02 / 03    搜刮與生存",
-                "02 / 03    SCAVENGING & SURVIVAL",
-            ),
-            _ => tr(
-                lang,
-                "03 / 03    儲存與續玩",
-                "03 / 03    SAVING YOUR JOURNEY",
-            ),
+            0 => tr(lang, "1 / 3　移動與戰鬥", "1 / 3  Moving and fighting"),
+            1 => tr(lang, "2 / 3　搜刮與生存", "2 / 3  Scavenging and survival"),
+            _ => tr(lang, "3 / 3　存檔與續玩", "3 / 3  Saving and returning"),
         },
-        _ => "DEFEND TAIPEI / NATIVE EDITION",
+        _ => "",
     };
-    text(root, l.steps, stages, 11.0, GOLD, font);
+    text(root, l.steps, steps, 12.0, KEYS, font);
     line(
         root,
         ScreenRect::new(l.steps.min.x, l.steps.max.y + 5.0, l.steps.width(), 1.0),
         LINE,
     );
 }
-
 fn render_survivors(
     root: &mut ChildSpawnerCommands,
     key: &RenderKey,
@@ -598,11 +714,11 @@ fn render_survivors(
             root,
             rect,
             if selected {
-                Color::srgb(0.24, 0.21, 0.14)
+                Color::srgba(0.91, 0.41, 0.11, 0.16)
             } else {
-                PANEL
+                Color::srgba(0.0, 0.0, 0.0, 0.4)
             },
-            if selected { GOLD } else { LINE },
+            if selected { WEB_ORANGE } else { LINE },
         );
         let tall = rect.height() >= 96.0;
         let thumb_h = if tall {
@@ -646,7 +762,7 @@ fn render_survivors(
                 ),
                 role_short(role, lang),
                 11.0,
-                if selected { GOLD } else { MUTED },
+                if selected { TITLE_GOLD } else { MUTED },
                 font,
             );
         } else {
@@ -669,7 +785,7 @@ fn render_survivors(
             line(
                 root,
                 ScreenRect::new(rect.min.x + 1.0, rect.min.y + 1.0, 3.0, rect.height() - 2.0),
-                GOLD,
+                WEB_ORANGE,
             );
         }
     }
@@ -688,18 +804,20 @@ fn render_survivors(
         ButtonStyle::Primary,
         font,
     );
-    text(
-        root,
-        l.save_status,
-        tr(
-            lang,
-            "出發前可以返回，現有存檔會保留。",
-            "Your current save is kept until you depart.",
-        ),
-        10.0,
-        MUTED,
-        font,
-    );
+    if key.available {
+        text(
+            root,
+            l.save_status,
+            tr(
+                lang,
+                "出發後，新的一局會取代目前的存檔。",
+                "Once you set out, the new run replaces your current save.",
+            ),
+            11.0,
+            KEYS,
+            font,
+        );
+    }
 }
 
 fn profile(
@@ -711,20 +829,12 @@ fn profile(
 ) {
     let role = key.selected.role();
     let lang = key.language;
-    panel(root, rect, INK, LINE);
+    panel(root, rect, Color::srgba(0.0, 0.0, 0.0, 0.35), LINE);
     let x = rect.min.x + 12.0;
     let width = rect.width() - 24.0;
     let mut y = rect.min.y + 8.0;
     if rect.height() > 280.0 {
-        text(
-            root,
-            ScreenRect::new(x, y, width, 16.0),
-            tr(lang, "角色檔案", "SURVIVOR PROFILE"),
-            10.0,
-            GOLD,
-            font,
-        );
-        y += 22.0;
+        y += 6.0;
         let index = ROLES.iter().position(|r| r.id == role.id).unwrap_or(0);
         portrait_node(
             root,
@@ -737,7 +847,7 @@ fn profile(
         text(
             root,
             ScreenRect::new(x, y, width, 56.0),
-            native_description(role, lang),
+            role.blurb(lang),
             12.0,
             MUTED,
             font,
@@ -757,9 +867,9 @@ fn profile(
     text(
         root,
         ScreenRect::new(x, y, width, trait_h),
-        survivor_trait(role, lang),
+        &role.played_perks(lang).join(" · "),
         11.0,
-        GOLD,
+        TITLE_GOLD,
         font,
     );
     y += trait_h + 4.0;
@@ -767,7 +877,7 @@ fn profile(
         text(
             root,
             ScreenRect::new(x, y, width, 32.0),
-            native_description(role, lang),
+            role.blurb(lang),
             11.0,
             MUTED,
             font,
@@ -788,79 +898,6 @@ fn profile(
     );
 }
 
-/// Native introductions describe the kit and mechanics available in this edition.
-/// The original biographies remain intact in `roles` for the future story port.
-fn native_description(role: &Role, lang: Language) -> &'static str {
-    match role.id {
-        "student" => tr(
-            lang,
-            "帶著零食與運動飲料出發，休息時恢復較快。",
-            "Snacks and a sports drink for the road. Rest restores your energy faster.",
-        ),
-        "courier" => tr(
-            lang,
-            "輕裝出發，包裡有飲水、泡麵和一把刀。",
-            "Travel light with water, instant noodles and a knife in your pack.",
-        ),
-        "nurse" => tr(
-            lang,
-            "帶著繃帶、止痛藥和急救包，治療時更有效。",
-            "Bandages, painkillers and a first aid kit. Your treatments are more effective.",
-        ),
-        "tech" => tr(
-            lang,
-            "帶著鐵鎚、鐵管和木板，蒐集避難所需要的材料。",
-            "A hammer, pipe and timber to start gathering what your shelter needs.",
-        ),
-        "jp" => tr(
-            lang,
-            "多備一顆電池，帶著乾糧和飲水踏上旅程。",
-            "A spare battery, dry food and drinking water for the journey ahead.",
-        ),
-        _ => tr(
-            lang,
-            "帶著咖啡、飲水與食物，開始在萬華求生。",
-            "Coffee, drinking water and food for your first steps through Wanhua.",
-        ),
-    }
-}
-
-/// Only traits already implemented by the native game are advertised here.
-fn survivor_trait(role: &Role, lang: Language) -> &'static str {
-    match role.id {
-        "student" => tr(
-            lang,
-            "休息恢復較快 · 背包稍大",
-            "Faster rest recovery · Larger pack",
-        ),
-        "courier" => tr(
-            lang,
-            "輕裝背包 · 開局配刀",
-            "Light pack · Starts with a knife",
-        ),
-        "nurse" => tr(
-            lang,
-            "醫療效果提升 · 急救物資",
-            "Better treatment · Medical supplies",
-        ),
-        "tech" => tr(
-            lang,
-            "工具齊備 · 自帶修繕材料",
-            "Tools and building materials",
-        ),
-        "jp" => tr(
-            lang,
-            "備用電池 · 乾糧與飲水",
-            "Spare battery · Food and water",
-        ),
-        _ => tr(
-            lang,
-            "標準背包 · 均衡補給",
-            "Standard pack · Balanced supplies",
-        ),
-    }
-}
-
 fn render_briefing(
     root: &mut ChildSpawnerCommands,
     key: &RenderKey,
@@ -872,7 +909,7 @@ fn render_briefing(
     let lang = key.language;
     let role = key.selected.role();
     let index = ROLES.iter().position(|r| r.id == role.id).unwrap_or(0);
-    panel(root, l.identity, PANEL, LINE);
+    panel(root, l.identity, Color::srgba(0.0, 0.0, 0.0, 0.4), LINE);
     let portrait_h = (l.identity.height() - 18.0).min(190.0);
     let portrait_w = portrait_h * 160.0 / 208.0;
     portrait_node(
@@ -921,14 +958,14 @@ fn render_briefing(
             &format!(
                 "{}\n{}",
                 identity(role, key.selected.gender, lang),
-                tr(lang, "萬華 · 城市生存", "Wanhua · Survival")
+                role.blurb(lang)
             ),
             12.0,
             MUTED,
             font,
         );
     }
-    panel(root, l.supplies, INK, LINE);
+    panel(root, l.supplies, Color::srgba(0.0, 0.0, 0.0, 0.35), LINE);
     let r = l.supplies;
     let x = r.min.x + 14.0;
     let width = r.width() - 28.0;
@@ -998,7 +1035,7 @@ fn render_briefing(
     button(
         root,
         title.start,
-        tr(lang, "走進萬華  ▶", "Depart  ▶"),
+        tr(lang, "出發  ▶", "Set out  ▶"),
         ButtonStyle::Primary,
         font,
     );
@@ -1008,17 +1045,17 @@ fn departure_summary(lang: Language, day_hours: u8, short: bool) -> String {
     let zones = crate::story::WANHUA_DISTRICTS.len();
     let hours = if day_hours == 1 { "hour" } else { "hours" };
     match (lang, short) {
-        (Language::ZhTw, true) => format!(
-            "感染原因未明；目標是接通 {zones} 個互助區。\n感染者遊蕩。一天 = 現實 {day_hours} 小時。"
-        ),
-        (Language::En, true) => format!(
-            "Outbreak cause unknown. Reconnect {zones} zones.\nInfected roam. One day = {day_hours} real {hours}."
-        ),
+        (Language::ZhTw, true) => {
+            format!("目標：接通 {zones} 個互助區。\n一天 = 現實 {day_hours} 小時（1×）。")
+        }
+        (Language::En, true) => {
+            format!("Goal: reconnect {zones} aid zones.\nOne day = {day_hours} real {hours} at 1×.")
+        }
         (Language::ZhTw, false) => format!(
-            "感染原因未明。找物資，照顧同伴。\n目標：接通 {zones} 個互助區；敵人為人類。\n一天 = 現實 {day_hours} 小時（1×）"
+            "找物資，照顧一起住的人。夜裡屍群會撞門。\n目標：接通 {zones} 個互助區。\n一天 = 現實 {day_hours} 小時（1×）。"
         ),
         (Language::En, false) => format!(
-            "Outbreak cause unknown. Find supplies.\nGoal: reconnect {zones} zones. Human enemies.\nOne day = {day_hours} real {hours} at 1×."
+            "Find supplies and look after the people with you.\nGoal: reconnect {zones} aid zones.\nOne day = {day_hours} real {hours} at 1×."
         ),
     }
 }
@@ -1026,54 +1063,34 @@ fn departure_summary(lang: Language, day_hours: u8, short: bool) -> String {
 fn render_information(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
     let l = title_layout(key.viewport);
     let lang = key.language;
-    let rect = ScreenRect::new(
-        l.frame.min.x,
-        l.steps.max.y + 16.0,
-        l.frame.width(),
-        l.save_status.min.y - l.steps.max.y - 28.0,
-    );
-    panel(root, rect, INK, LINE);
+    let rect = information_rect(&l);
+    panel(root, rect, Color::srgba(0.0, 0.0, 0.0, 0.35), LINE);
     let about;
     let content = if key.menu.page == TitlePage::About {
         about = format!(
-            "{}\n\n{}\n{}\n\n{}\n\n{}",
-            tr(lang, "保衛台北：屍城", "DEFEND TAIPEI: ZOMBIE"),
+            "{}　v{}\n\n{}\n{}\n\n{}\n\n{}",
+            tr(lang, "保衛台北：屍城", "Defend Taipei: Zombie"),
+            env!("CARGO_PKG_VERSION"),
             BUILD_SCOPE.text(lang),
             tr(
                 lang,
-                "虛構感染災變；原因與發生日期未明。",
-                "A fictional outbreak; its cause and date are unknown.",
+                "虛構作品。感染的原因與日期不明；人物、團體、商店與品牌皆為虛構，如有雷同純屬巧合。",
+                "A work of fiction. The outbreak's cause and date are unknown; all people, groups, shops and brands are fictional.",
             ),
             tr(
                 lang,
-                "原作：DefendTaipei-Lab · Rust + Bevy\n地圖 © OpenStreetMap contributors（ODbL）\n字型：Noto Sans CJK TC（SIL OFL）\n錄音：Free Firearm Sound Library／rubberduck（CC0）",
-                "Original: DefendTaipei-Lab · Rust + Bevy\nMap © OpenStreetMap contributors (ODbL)\nFont: Noto Sans CJK TC (SIL OFL)\nAudio: Free Firearm Sound Library / rubberduck (CC0)",
+                "地圖資料 © OpenStreetMap contributors（ODbL）\n引擎：Rust・Bevy\n字型：Noto Sans CJK TC（SIL OFL）\n槍聲錄音：Free Firearm Sound Library／rubberduck（CC0）",
+                "Map data © OpenStreetMap contributors (ODbL)\nEngine: Rust · Bevy\nFont: Noto Sans CJK TC (SIL OFL)\nGunshots: Free Firearm Sound Library / rubberduck (CC0)",
             ),
             tr(
                 lang,
-                "災變世界與第一波分開存檔。\n原版遊戲不受影響。",
-                "Outbreak and Wave 1 saves are separate.\nThe original game remains untouched.",
+                "設計與開發：DefendTaipei-Lab",
+                "Design and development: DefendTaipei-Lab",
             ),
         );
         about.as_str()
     } else {
-        match key.menu.help_page {
-            0 => tr(
-                lang,
-                "移動\n拖曳左側搖桿；推到底可奔跑。\n\n戰鬥\n按住「打」攻擊；槍械需要對應彈藥。\n點「蹲」降低姿態，善用牆角與掩蔽物。\n\n視角\n雙指縮放；可隨時旋轉手機。\n預設：WASD 移動、C 蹲低、左鍵攻擊。\n設定 → 遊戲 → 操作可改按鍵與按鈕大小。",
-                "MOVE\nDrag the left pad. Full deflection runs.\n\nFIGHT\nHold Attack. Guns need matching ammunition.\nTap Crouch and use corners and cover.\n\nCAMERA\nPinch to zoom; rotate your phone freely.\nDefaults: WASD move, C crouch, left mouse fire.\nSettings → Game → Controls: keys and button size.",
-            ),
-            1 => tr(
-                lang,
-                "搜刮\n接近物資箱、倒下的敵人或門，點「互動」。\n\n照顧自己\n從「背包」裝備、飲食、包紮或睡眠。\n加速時間時，附近的危險會讓你停下。\n\n避難所\n把食物、水與藥品存入共同存糧。\n清晨六點結算；記得留夠大家的份。",
-                "SCAVENGE\nApproach a box, fallen enemy or door; tap Interact.\n\nLOOK AFTER YOURSELF\nOpen Bag to equip, eat, drink, treat wounds or sleep.\nNearby danger cancels accelerated time.\n\nSHELTER\nDeposit food, water and medicine in shared stock.\nDaily needs settle at 06:00. Leave enough for everyone.",
-            ),
-            _ => tr(
-                lang,
-                "儲存\n遊戲會定期自動儲存。\n面板裡也有「儲存」按鈕。\n\n離開與繼續\n暫停後選「儲存並返回主選單」。\n下次從「繼續遊戲」回到原來的位置。\n\n一段人生\n新局取代本世界存檔，第一波另行保留。\n死亡即結束本局，沒有讀檔復活。",
-                "SAVE\nYour run is saved automatically at intervals.\nPanels also have a manual Save button.\n\nLEAVE AND RETURN\nPause, then choose Save and return to menu.\nContinue resumes your saved position and supplies.\n\nONE LIFE\nA new run replaces this world's save. Wave 1 is kept.\nDeath ends the run; it cannot be reloaded.",
-            ),
-        }
+        help_page_text(key.menu.help_page, lang)
     };
     let font_size = if key.viewport.y < 500.0 {
         11.0
@@ -1144,6 +1161,131 @@ fn render_information(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &U
         ButtonStyle::Primary,
         font,
     );
+}
+
+/// The Web's endings list: reached ones by name and day, the rest locked
+/// with a hint.
+fn render_endings(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont) {
+    let l = title_layout(key.viewport);
+    let lang = key.language;
+    let rect = information_rect(&l);
+    let gap = 10.0;
+    let footer = 24.0;
+    let count = endings::LISTED.len() as f32;
+    let card_h = ((rect.height() - footer - gap * (count + 1.0)) / count).min(104.0);
+    let mut y = rect.min.y + gap;
+    for (_, ending) in endings::LISTED {
+        let card = ScreenRect::new(rect.min.x, y, rect.width(), card_h);
+        let reached = key.endings.get(ending);
+        panel(
+            root,
+            card,
+            if reached.is_some() {
+                Color::srgba(0.91, 0.41, 0.11, 0.12)
+            } else {
+                Color::srgba(0.0, 0.0, 0.0, 0.35)
+            },
+            if reached.is_some() { WEB_ORANGE } else { LINE },
+        );
+        let x = card.min.x + 16.0;
+        let width = card.width() - 32.0;
+        let title_h = if card_h < 70.0 { 22.0 } else { 28.0 };
+        text(
+            root,
+            ScreenRect::new(x, card.min.y + 10.0, width, title_h),
+            if reached.is_some() {
+                endings::name(ending, lang)
+            } else {
+                "？？？"
+            },
+            if card_h < 70.0 { 15.0 } else { 18.0 },
+            if reached.is_some() { TITLE_GOLD } else { MUTED },
+            font,
+        );
+        let detail = match (reached, lang) {
+            (Some(r), Language::ZhTw) if r.n > 1 => format!("第 {} 天達成（{} 次）", r.day, r.n),
+            (Some(r), Language::ZhTw) => format!("第 {} 天達成", r.day),
+            (Some(r), Language::En) if r.n > 1 => {
+                format!("Reached on day {} ({} times)", r.day, r.n)
+            }
+            (Some(r), Language::En) => format!("Reached on day {}", r.day),
+            (None, _) => endings::hint(ending, lang).to_owned(),
+        };
+        text(
+            root,
+            ScreenRect::new(
+                x,
+                card.min.y + 12.0 + title_h,
+                width,
+                (card_h - title_h - 18.0).max(16.0),
+            ),
+            &detail,
+            if card_h < 70.0 { 12.0 } else { 14.0 },
+            PAPER,
+            font,
+        );
+        y += card_h + gap;
+    }
+    text(
+        root,
+        ScreenRect::new(rect.min.x, rect.max.y - footer, rect.width(), footer),
+        &match lang {
+            Language::ZhTw => format!("已達成 {} / {}", key.endings.count(), endings::LISTED.len()),
+            Language::En => format!(
+                "Reached {} / {}",
+                key.endings.count(),
+                endings::LISTED.len()
+            ),
+        },
+        13.0,
+        KEYS,
+        font,
+    );
+    button(
+        root,
+        l.back,
+        tr(lang, "← 返回", "← Back"),
+        ButtonStyle::Quiet,
+        font,
+    );
+    button(
+        root,
+        l.start,
+        tr(lang, "返回主選單", "Back to menu"),
+        ButtonStyle::Primary,
+        font,
+    );
+}
+
+/// The panel under the heading on the information pages.
+fn information_rect(l: &TitleLayout) -> ScreenRect {
+    ScreenRect::new(
+        l.frame.min.x,
+        l.steps.max.y + 16.0,
+        l.frame.width(),
+        l.save_status.min.y - l.steps.max.y - 28.0,
+    )
+}
+
+/// The three controls pages, shared by the title and the pause menu.
+pub(super) fn help_page_text(page: usize, lang: Language) -> &'static str {
+    match page {
+        0 => tr(
+            lang,
+            "移動\n拖曳左側搖桿；推到底可奔跑。\n\n戰鬥\n按住「打」攻擊；槍械需要對應彈藥。\n點「蹲」降低姿態，善用牆角與掩蔽物。\n\n視角\n雙指縮放；可隨時旋轉手機。\n預設：WASD 移動、C 蹲低、左鍵攻擊。\n設定 → 遊戲 → 操作可改按鍵與按鈕大小。",
+            "MOVE\nDrag the left pad. Full deflection runs.\n\nFIGHT\nHold Attack. Guns need matching ammunition.\nTap Crouch and use corners and cover.\n\nCAMERA\nPinch to zoom; rotate your phone freely.\nDefaults: WASD move, C crouch, left mouse fire.\nSettings → Game → Controls: keys and button size.",
+        ),
+        1 => tr(
+            lang,
+            "搜刮\n接近物資箱、倒下的敵人或門，點「互動」。\n\n照顧自己\n從「背包」裝備、飲食、包紮或睡眠。\n加速時間時，附近的危險會讓你停下。\n\n避難所\n把食物、水與藥品存入共同存糧。\n清晨六點結算；記得留夠大家的份。",
+            "SCAVENGE\nApproach a box, fallen enemy or door; tap Interact.\n\nLOOK AFTER YOURSELF\nOpen Bag to equip, eat, drink, treat wounds or sleep.\nNearby danger cancels accelerated time.\n\nSHELTER\nDeposit food, water and medicine in shared stock.\nDaily needs settle at 06:00. Leave enough for everyone.",
+        ),
+        _ => tr(
+            lang,
+            "儲存\n遊戲會定期自動儲存。\n面板裡也有「儲存」按鈕。\n\n離開與繼續\n暫停後選「儲存並返回主選單」。\n下次從「繼續遊戲」回到原來的位置。\n\n只有一條命\n新局會取代目前的存檔，第一波的存檔另外保留。\n死亡即永久結束，存檔會刪除。",
+            "SAVE\nThe game saves itself every so often.\nPanels also have a Save button.\n\nLEAVE AND RETURN\nPause, then choose Save and return to menu.\nContinue puts you back where you were.\n\nONE LIFE\nA new run replaces the current save; the Wave 1 save is kept apart.\nDeath is permanent and deletes the save.",
+        ),
+    }
 }
 
 fn identity(role: &Role, gender: Gender, lang: Language) -> String {
@@ -1228,11 +1370,12 @@ fn languages(
 
 #[derive(Clone, Copy)]
 enum ButtonStyle {
+    /// `#tmenu button.pri`.
     Primary,
-    Continue,
+    /// The Web title's other buttons.
+    Menu,
     Quiet,
     Selected,
-    Disabled,
 }
 
 fn button(
@@ -1243,19 +1386,10 @@ fn button(
     font: &UiFont,
 ) {
     let (bg, fg, border) = match style {
-        ButtonStyle::Primary => (GOLD, INK, GOLD),
-        ButtonStyle::Continue => (
-            Color::srgb(0.19, 0.28, 0.22),
-            PAPER,
-            Color::srgb(0.37, 0.46, 0.35),
-        ),
-        ButtonStyle::Selected => (Color::srgb(0.29, 0.25, 0.16), GOLD, GOLD),
-        ButtonStyle::Quiet => (PANEL, PAPER, LINE),
-        ButtonStyle::Disabled => (
-            Color::srgb(0.10, 0.11, 0.10),
-            Color::srgb(0.37, 0.39, 0.35),
-            Color::srgb(0.2, 0.22, 0.19),
-        ),
+        ButtonStyle::Primary => (WEB_ORANGE, Color::WHITE, WEB_ORANGE),
+        ButtonStyle::Menu => (WEB_RED, Color::WHITE, WEB_RED),
+        ButtonStyle::Selected => (Color::srgba(0.91, 0.41, 0.11, 0.2), TITLE_GOLD, WEB_ORANGE),
+        ButtonStyle::Quiet => (Color::srgba(0.0, 0.0, 0.0, 0.4), PAPER, LINE),
     };
     panel(root, rect, bg, border);
     text_center(
@@ -1268,9 +1402,9 @@ fn button(
         ),
         label,
         if rect.height() <= 36.0 {
-            12.0
+            13.0
         } else if rect.height() <= 48.0 {
-            14.0
+            15.0
         } else {
             18.0
         },
@@ -1283,7 +1417,7 @@ fn panel(root: &mut ChildSpawnerCommands, rect: ScreenRect, background: Color, b
     root.spawn((
         Node {
             border: UiRect::all(px(1.0)),
-            border_radius: BorderRadius::all(px(5.0)),
+            border_radius: BorderRadius::all(px(6.0)),
             ..node(rect)
         },
         BackgroundColor(background),
@@ -1493,21 +1627,33 @@ mod tests {
                 notice: String::new(),
                 error: Some("Outbreak save could not be loaded".to_owned()),
                 day_hours: 1,
+                endings: EndingsRecord::default(),
             };
-            assert_eq!(home_notice(&key), "Outbreak save could not be loaded");
-            assert!(home_footer(language, key.legacy_present).contains(tr(
-                language,
-                "第一波存檔已保留",
-                "Wave 1 save retained"
-            )));
+            let retained = tr(language, "第一波存檔已保留", "Wave 1 save retained");
+            let notice = home_notice(&key);
+            assert!(notice.contains("Outbreak save could not be loaded"));
+            assert!(notice.contains(retained));
             key.error = None;
-            assert!(home_notice(&key).contains(tr(
-                language,
-                "開始新的災變旅程",
-                "Start a new outbreak run"
-            )));
-            assert!(!key.available);
+            assert!(home_notice(&key).contains(retained));
+            key.legacy_present = false;
+            assert!(home_notice(&key).is_empty());
         }
+    }
+
+    #[test]
+    fn endings_open_from_home_and_go_back() {
+        let viewport = Vec2::new(390.0, 844.0);
+        let mut app = app(false);
+        let action = hit_action(
+            *app.world().resource::<TitleMenu>(),
+            viewport,
+            home_layout(viewport).endings.center(),
+        )
+        .unwrap();
+        act(&mut app, action);
+        assert_eq!(app.world().resource::<TitleMenu>().page, TitlePage::Endings);
+        act(&mut app, TitleAction::Back);
+        assert_eq!(app.world().resource::<TitleMenu>().page, TitlePage::Home);
     }
 
     #[test]

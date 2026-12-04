@@ -397,7 +397,10 @@ fn sync_widgets(
     >,
     mut act_label: Query<(&mut Text, &mut TextFont), (With<ActLabel>, Without<SecLabel>)>,
     mut sec_label: Query<(&mut Text, &mut TextFont), (With<SecLabel>, Without<ActLabel>)>,
+    touches: Res<Touches>,
+    mut seen_touch: Local<bool>,
 ) {
+    *seen_touch |= touches.iter().next().is_some();
     let viewport = windows
         .iter()
         .next()
@@ -418,9 +421,13 @@ fn sync_widgets(
     } else {
         Visibility::Hidden
     };
+    // The Web shows the stick only on touch screens (`body.mobile`): a large
+    // desktop window keeps WASD and drops it until a finger touches.
+    let desktop =
+        !cfg!(target_os = "android") && !*seen_touch && viewport.x >= 900.0 && viewport.y >= 600.0;
     for (mut node, mut visibility) in &mut joy {
         place(&mut node, layout.joy);
-        *visibility = shown;
+        *visibility = if desktop { Visibility::Hidden } else { shown };
     }
     for mut transform in &mut knob {
         transform.translation = if hands.joy_id.is_some() {

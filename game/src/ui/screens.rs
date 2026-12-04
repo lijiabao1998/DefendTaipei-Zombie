@@ -78,6 +78,13 @@ pub(super) fn restyle(
             if font.font_size != FontSize::Px(size) {
                 font.font_size = FontSize::Px(size);
             }
+            // A Text leaf does not centre its own line; pad the button.
+            if restart.is_some() || skip.is_some() {
+                let pad = UiRect::vertical(px(((rect.height() - size * 1.3) * 0.5).max(0.0)));
+                if node.padding != pad {
+                    node.padding = pad;
+                }
+            }
         }
     }
 }
@@ -89,6 +96,7 @@ pub(super) fn refresh_copy(
     campaign: Res<Campaign>,
     shelter: Res<Shelter>,
     outbreak: Option<Res<crate::outbreak::OutbreakState>>,
+    endings: Option<Res<crate::endings::EndingsRecord>>,
     mut texts: Query<
         (
             &mut Text,
@@ -149,7 +157,19 @@ pub(super) fn refresh_copy(
                             } else {
                                 String::new()
                             };
-                            format!("{line}{fallen}\n\n{}", shelter.ending_text(*lang))
+                            // The Web's `endingsLine` under a story ending.
+                            let reached = endings
+                                .as_ref()
+                                .filter(|_| crate::endings::LISTED.iter().any(|(_, e)| e == ending))
+                                .map_or(String::new(), |record| {
+                                    format!(
+                                        "\n\n{}：{} / {}",
+                                        tr(*lang, "已達成的結局", "Endings reached"),
+                                        record.count(),
+                                        crate::endings::LISTED.len()
+                                    )
+                                });
+                            format!("{line}{fallen}\n\n{}{reached}", shelter.ending_text(*lang))
                         } else {
                             line
                         }
@@ -422,14 +442,14 @@ fn ending_line(
             ),
             tr(
                 lang,
-                "此路線尚未在本測試版開放。",
-                "This route is not playable in this build.",
+                "這條撤離路線還沒開放。",
+                "This evacuation route is not open yet.",
             )
             .to_owned(),
             tr(
                 lang,
-                "目前可從河濱接應區搭直升機撤離。",
-                "The playable evacuation route is a helicopter from the riverside.",
+                "現在只能從河濱接應區搭直升機離開。",
+                "For now the only way out is a helicopter from the riverside.",
             )
             .to_string(),
             tr(lang, "新遊戲", "New game"),
@@ -587,11 +607,7 @@ mod tests {
                 )));
             }
             let unavailable = ending_copy(Ending::EvacBoat, language);
-            assert!(unavailable.contains(tr(
-                language,
-                "尚未在本測試版開放",
-                "not playable in this build"
-            )));
+            assert!(unavailable.contains(tr(language, "還沒開放", "not open yet")));
             assert!(!unavailable.contains("小艇") && !unavailable.contains("boat"));
         }
         for (ending, first_day_label, eighth_day_label) in [

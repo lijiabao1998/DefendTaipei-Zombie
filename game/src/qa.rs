@@ -48,6 +48,10 @@ const ENCOUNTER_PROVENANCE: &str =
 #[derive(Clone, Copy)]
 enum Action {
     None,
+    /// Title subpages added with the UI overhaul.
+    TitleEndings,
+    TitleAbout,
+    TitleControls,
     SettingsAudio,
     SettingsGame,
     SettingsClose,
@@ -262,6 +266,7 @@ struct CommercialFixture {
 #[derive(Clone, Copy)]
 enum ExpectedFlow {
     Title,
+    TitleInfo(TitlePage),
     Survivor,
     Briefing,
     Prologue,
@@ -300,6 +305,41 @@ fn capture_group(index: usize, stage: &Stage) -> &'static str {
         | Action::Heli => "encounters",
         _ => "campaign",
     }
+}
+
+/// Stages that show a menu, a panel or the HUD, or set one up.
+fn ui_stage(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Entrance
+            | Action::DoorOpen
+            | Action::DoorClose
+            | Action::Barricade
+            | Action::BarricadeBlocked
+            | Action::Unbarricade
+            | Action::BarricadeInventory
+            | Action::ShopInterior
+            | Action::Scavenge
+            | Action::ScavengeOne
+            | Action::ScavengeAll
+            | Action::ShopDepleted
+            | Action::HomeInterior
+            | Action::Street
+            | Action::PerformanceStreet
+            | Action::Map
+            | Action::Rain
+            | Action::Night
+            | Action::Blackout
+            | Action::Warnings
+            | Action::Shelter
+            | Action::Inventory
+            | Action::Journal
+            | Action::Pause
+            | Action::SettingsPause
+            | Action::Trade
+            | Action::SaveMenu
+            | Action::Continue
+    )
 }
 
 const STAGES: &[Stage] = &[
@@ -356,6 +396,24 @@ const STAGES: &[Stage] = &[
         size: [320, 640],
         action: Action::SettingsClose,
         flow: ExpectedFlow::Title,
+    },
+    Stage {
+        name: "02a1-endings-portrait",
+        size: [390, 844],
+        action: Action::TitleEndings,
+        flow: ExpectedFlow::TitleInfo(TitlePage::Endings),
+    },
+    Stage {
+        name: "02a2-about-small-landscape",
+        size: [800, 360],
+        action: Action::TitleAbout,
+        flow: ExpectedFlow::TitleInfo(TitlePage::About),
+    },
+    Stage {
+        name: "02a3-controls-portrait",
+        size: [390, 844],
+        action: Action::TitleControls,
+        flow: ExpectedFlow::TitleInfo(TitlePage::Controls),
     },
     Stage {
         name: "02b-survivor-portrait",
@@ -1325,6 +1383,10 @@ impl Plugin for QaPlugin {
         ]
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| value == "1"));
+        // Menus, panels and the HUD, with the scenes they need to open.
+        let ui_only =
+            std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_UI_ONLY").is_some_and(|value| value == "1");
+        let mut previous_ui = false;
         let ci_shard = std::env::var("DEFEND_TAIPEI_ZOMBIE_QA_SHARD")
             .ok()
             .map(|name| match name.as_str() {
@@ -1337,6 +1399,13 @@ impl Plugin for QaPlugin {
             .iter()
             .enumerate()
             .filter_map(|(index, stage)| {
+                if ui_only && ci_shard.is_none() {
+                    let keep = index <= 17
+                        || ui_stage(&stage.action)
+                        || (matches!(stage.action, Action::None) && previous_ui);
+                    previous_ui = keep;
+                    return keep.then_some(index);
+                }
                 if let Some(shard) = ci_shard {
                     let group = capture_group(index, stage);
                     return (group == shard || (group == "shared" && shard != "encounters"))
@@ -1383,6 +1452,8 @@ impl Plugin for QaPlugin {
             .collect();
         let scope = if let Some(shard) = ci_shard {
             shard
+        } else if ui_only {
+            "ui_subset"
         } else if wave5_only {
             "wave5_subset"
         } else if walk_ins_only {
@@ -1519,6 +1590,9 @@ fn flow_matches(world: &World, expected: ExpectedFlow) -> bool {
     match (world.resource::<State<GameFlow>>().get(), expected) {
         (GameFlow::Title, ExpectedFlow::Title) => {
             world.resource::<TitleMenu>().page == TitlePage::Home
+        }
+        (GameFlow::Title, ExpectedFlow::TitleInfo(page)) => {
+            world.resource::<TitleMenu>().page == page
         }
         (GameFlow::Title, ExpectedFlow::Survivor) => {
             world.resource::<TitleMenu>().page == TitlePage::Survivor
@@ -1773,7 +1847,20 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             world.write_message(A::DayHours(4));
         }
         Action::ChooseSurvivor => {
+            // From a title subpage, back to the menu first.
+            world.write_message(TitleAction::Back);
             world.write_message(TitleAction::NewGame);
+        }
+        Action::TitleEndings => {
+            world.write_message(TitleAction::Endings);
+        }
+        Action::TitleAbout => {
+            world.write_message(TitleAction::Back);
+            world.write_message(TitleAction::About);
+        }
+        Action::TitleControls => {
+            world.write_message(TitleAction::Back);
+            world.write_message(TitleAction::Help);
         }
         Action::ReviewDeparture => {
             world.write_message(TitleAction::Next);
@@ -6797,7 +6884,7 @@ mod exterior_tests {
                 .count(),
             6
         );
-        assert_eq!(STAGES.len(), 101);
+        assert_eq!(STAGES.len(), 104);
         eprintln!(
             "Lighting fixture lot={} player={:?} zoom={} selected={slots:?}",
             day.building, day.position, day.zoom
