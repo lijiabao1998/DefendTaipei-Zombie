@@ -36,15 +36,21 @@ pub const REACH: f32 = 42.0;
 /// walls, no roofs, ceilings or lanterns overhead. Furniture is never cut.
 pub const CUT_Y: f32 = 1.5;
 
-/// The cut's box around the walls (Web `landmarkCut`: ±16.6 × ±20).
+/// Half the size of the cut's box around the walls (Web `landmarkCut`:
+/// ±16.6 × ±20 around the centre).
+pub const CUT_HALF: Vec2 = Vec2::new(16.6, 20.0);
+
+/// Inside the cut's box (strictly).
 pub fn in_cut_box(p: Vec2) -> bool {
-    let l = p - ORIGIN;
-    l.x.abs() < 16.6 && l.y.abs() < 20.0
+    let l = (p - ORIGIN).abs();
+    l.x < CUT_HALF.x && l.y < CUT_HALF.y
 }
 
-/// `m` as seen from inside: triangles whose centre lies in the cut box are
-/// clipped to y ≤ [`CUT_Y`] (the Web discards those fragments in its shader);
-/// everything else, such as the arch and its roof on the square, stays whole.
+/// `m` as seen from inside, as the Web draws it: whatever lies in the cut box
+/// above [`CUT_Y`] is gone (the Web discards those fragments in its shader).
+/// Triangles are clipped exactly at the cut height and at the box's sides, so
+/// an eave reaching out over the square keeps its outer part. Everything
+/// clear of the box, such as the arch and its roof, stays whole.
 pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
     #[derive(Clone, Copy)]
     struct V {
@@ -52,6 +58,42 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
         n: Vec3,
         uv: Vec2,
         c: Vec4,
+    }
+    /// One side of an axis plane: keeps `p[axis] <= at`, or `>= at` when
+    /// `!below`.
+    #[derive(Clone, Copy)]
+    struct Side {
+        axis: usize,
+        at: f32,
+        below: bool,
+    }
+    /// Sutherland–Hodgman against one side (keeps the winding).
+    fn clip(poly: &[V], s: Side) -> Vec<V> {
+        let keeps = |v: &V| {
+            if s.below {
+                v.p[s.axis] <= s.at
+            } else {
+                v.p[s.axis] >= s.at
+            }
+        };
+        let mut out = Vec::with_capacity(poly.len() + 1);
+        for k in 0..poly.len() {
+            let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+            let (ka, kb) = (keeps(&a), keeps(&b));
+            if ka {
+                out.push(a);
+            }
+            if ka != kb {
+                let f = (s.at - a.p[s.axis]) / (b.p[s.axis] - a.p[s.axis]);
+                out.push(V {
+                    p: a.p.lerp(b.p, f),
+                    n: a.n.lerp(b.n, f).normalize_or_zero(),
+                    uv: a.uv.lerp(b.uv, f),
+                    c: a.c.lerp(b.c, f),
+                });
+            }
+        }
+        out
     }
     fn push(out: &mut MeshBuf, v: V) -> u32 {
         out.pos.push(v.p.into());
@@ -69,12 +111,34 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
             c: m.col[i].into(),
         }
     };
+    let (lo, hi) = (ORIGIN - CUT_HALF, ORIGIN + CUT_HALF);
+    let side = |axis, at, below| Side { axis, at, below };
+    let low = side(1, CUT_Y, true);
+    let high = side(1, CUT_Y, false);
+    // outside the box as four convex pieces: west, east, and north and south
+    // of the box between those two
+    let outside: [&[Side]; 4] = [
+        &[side(0, lo.x, true)],
+        &[side(0, hi.x, false)],
+        &[
+            side(0, lo.x, false),
+            side(0, hi.x, true),
+            side(2, lo.y, true),
+        ],
+        &[
+            side(0, lo.x, false),
+            side(0, hi.x, true),
+            side(2, hi.y, false),
+        ],
+    ];
     let mut out = MeshBuf::default();
     let mut kept = vec![u32::MAX; m.pos.len()];
     for t in m.idx.chunks_exact(3) {
         let vs = [get(t[0]), get(t[1]), get(t[2])];
-        let centre = (vs[0].p + vs[1].p + vs[2].p) / 3.0;
-        if vs.iter().all(|v| v.p.y <= CUT_Y) || !in_cut_box(Vec2::new(centre.x, centre.z)) {
+        let min = vs[0].p.min(vs[1].p).min(vs[2].p);
+        let max = vs[0].p.max(vs[1].p).max(vs[2].p);
+        let meets_box = max.x > lo.x && min.x < hi.x && max.z > lo.y && min.z < hi.y;
+        if max.y <= CUT_Y || !meets_box {
             for &i in t {
                 if kept[i as usize] == u32::MAX {
                     kept[i as usize] = push(&mut out, get(i));
@@ -83,33 +147,32 @@ pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
             }
             continue;
         }
-        // Sutherland–Hodgman against the plane y = CUT_Y (keeps the winding)
-        let mut poly: Vec<V> = Vec::with_capacity(4);
-        for k in 0..3 {
-            let (a, b) = (vs[k], vs[(k + 1) % 3]);
-            let (ina, inb) = (a.p.y <= CUT_Y, b.p.y <= CUT_Y);
-            if ina {
-                poly.push(a);
-            }
-            if ina != inb {
-                let f = (CUT_Y - a.p.y) / (b.p.y - a.p.y);
-                poly.push(V {
-                    p: a.p.lerp(b.p, f),
-                    n: a.n.lerp(b.n, f).normalize_or_zero(),
-                    uv: a.uv.lerp(b.uv, f),
-                    c: a.c.lerp(b.c, f),
-                });
+        // below the cut everywhere, and above it only outside the box
+        let mut pieces = vec![clip(&vs, low)];
+        let above = clip(&vs, high);
+        if above.len() >= 3 {
+            for sides in outside {
+                let mut piece = above.clone();
+                for &s in sides {
+                    piece = clip(&piece, s);
+                    if piece.len() < 3 {
+                        break;
+                    }
+                }
+                pieces.push(piece);
             }
         }
-        if poly.len() < 3 {
-            continue;
-        }
-        let base = out.pos.len() as u32;
-        for v in &poly {
-            push(&mut out, *v);
-        }
-        for k in 1..poly.len() as u32 - 1 {
-            out.idx.extend_from_slice(&[base, base + k, base + k + 1]);
+        for poly in pieces {
+            if poly.len() < 3 {
+                continue;
+            }
+            let base = out.pos.len() as u32;
+            for v in &poly {
+                push(&mut out, *v);
+            }
+            for k in 1..poly.len() as u32 - 1 {
+                out.idx.extend_from_slice(&[base, base + k, base + k + 1]);
+            }
         }
     }
     out
@@ -1513,14 +1576,28 @@ mod tests {
             assert_eq!(cut.pos.len(), cut.uv.len());
             assert_eq!(cut.pos.len(), cut.col.len());
         }
+        // nothing pokes into the box above the cut, not even the inner end of
+        // an eave that reaches out over the square
+        let well_inside = |p: &[f32; 3]| {
+            let l = (Vec2::new(p[0], p[2]) - ORIGIN).abs();
+            l.x < CUT_HALF.x - 1e-3 && l.y < CUT_HALF.y - 1e-3
+        };
+        for whole in [&g.tiles, &g.trim, &g.body, &g.lamps] {
+            let cut = cut_mesh(whole);
+            assert!(
+                cut.pos
+                    .iter()
+                    .all(|p| !well_inside(p) || p[1] <= CUT_Y + 1e-4)
+            );
+        }
         // the arch's roof on the square stays; the halls' roofs go
         let tiles = cut_mesh(&g.tiles);
-        assert!(!tiles.is_empty(), "the arch keeps its tiles");
         assert!(
             tiles
                 .pos
                 .iter()
-                .all(|p| !in_cut_box(Vec2::new(p[0], p[2])) || p[1] <= CUT_Y)
+                .any(|p| !in_cut_box(Vec2::new(p[0], p[2])) && p[1] > 4.0),
+            "the arch keeps its tiles"
         );
         // low walls stand: the body still reaches the cut height inside the box
         let body = cut_mesh(&g.body);
