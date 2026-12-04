@@ -60,7 +60,7 @@ enum Action {
     Commercial(CommercialScene),
     Streets(StreetScene),
     Lighting(LightingScene),
-    Temple(TempleScene),
+    WalkIn(WalkInScene),
     Wave5(wave5::Scene),
     StreetDetail(wave5_exterior::Scene),
     ChooseSurvivor,
@@ -144,28 +144,42 @@ enum StreetScene {
     Truck,
 }
 
-/// The walk-in Longshan Temple, captured where the Web's temple check stands.
+/// The walk-in landmarks, captured where the Web's own checks stand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TempleScene {
-    Day,
-    Inside,
-    Night,
+enum WalkInScene {
+    TempleDay,
+    TempleInside,
+    TempleNight,
+    RedHouse,
+    RedHouseInside,
+    Bopiliao,
+    BopiliaoInside,
+    BopiliaoNight,
 }
 
-impl TempleScene {
-    /// The Web's own temple check (`v2415temple.mjs`): 11:00 on the square
-    /// 23 m in front, 11:00 in the courtyard, 21:00 on the square.
+impl WalkInScene {
+    /// The Web's temple check (`v2415temple.mjs`): 11:00 on the square 23 m in
+    /// front, 11:00 in the courtyard, 21:00 on the square. Its Red House and
+    /// 剝皮寮 check (`v2417walkin.mjs`): 11:00 in front of the octagon, in the
+    /// hall, on the street before the arcade and in a shop; and 剝皮寮 from the
+    /// street at 21:00, when its two lit upper rooms show.
     fn minute(self) -> f32 {
         match self {
-            Self::Day | Self::Inside => 660.0,
-            Self::Night => 1260.0,
+            Self::TempleNight | Self::BopiliaoNight => 1260.0,
+            _ => 660.0,
         }
     }
     fn position(self) -> Vec2 {
-        let o = crate::map::temple::ORIGIN;
+        use crate::map::landmarks::SITES;
+        let temple = crate::map::temple::ORIGIN;
+        let (red, bop) = (SITES[0].origin, SITES[1].origin);
         match self {
-            Self::Day | Self::Night => o + Vec2::new(0.0, 23.0),
-            Self::Inside => o + Vec2::new(3.0, 8.4),
+            Self::TempleDay | Self::TempleNight => temple + Vec2::new(0.0, 23.0),
+            Self::TempleInside => temple + Vec2::new(3.0, 8.4),
+            Self::RedHouse => red + Vec2::new(47.0, 3.0),
+            Self::RedHouseInside => red + Vec2::new(2.0, 3.0),
+            Self::Bopiliao | Self::BopiliaoNight => bop + Vec2::new(0.0, 11.0),
+            Self::BopiliaoInside => bop + Vec2::new(0.0, -0.6),
         }
     }
 }
@@ -256,7 +270,7 @@ fn capture_group(index: usize, stage: &Stage) -> &'static str {
         | Action::Commercial(_)
         | Action::Streets(_)
         | Action::Lighting(_)
-        | Action::Temple(_) => "scenery",
+        | Action::WalkIn(_) => "scenery",
         Action::Remnant
         | Action::RemnantTalk
         | Action::Reclaim
@@ -586,19 +600,49 @@ const STAGES: &[Stage] = &[
     Stage {
         name: "04d33-temple-day-landscape",
         size: [1280, 800],
-        action: Action::Temple(TempleScene::Day),
+        action: Action::WalkIn(WalkInScene::TempleDay),
         flow: ExpectedFlow::Playing,
     },
     Stage {
         name: "04d34-temple-inside-landscape",
         size: [1280, 800],
-        action: Action::Temple(TempleScene::Inside),
+        action: Action::WalkIn(WalkInScene::TempleInside),
         flow: ExpectedFlow::Playing,
     },
     Stage {
         name: "04d35-temple-night-landscape",
         size: [1280, 800],
-        action: Action::Temple(TempleScene::Night),
+        action: Action::WalkIn(WalkInScene::TempleNight),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d36-redhouse-day-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::RedHouse),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d37-redhouse-inside-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::RedHouseInside),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d38-bopiliao-day-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::Bopiliao),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d39-bopiliao-inside-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::BopiliaoInside),
+        flow: ExpectedFlow::Playing,
+    },
+    Stage {
+        name: "04d40-bopiliao-night-landscape",
+        size: [1280, 800],
+        action: Action::WalkIn(WalkInScene::BopiliaoNight),
         flow: ExpectedFlow::Playing,
     },
     Stage {
@@ -1232,8 +1276,13 @@ impl Plugin for QaPlugin {
             .is_some_and(|value| value == "1");
         let wave5_only = std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_WAVE5_ONLY")
             .is_some_and(|value| value == "1");
-        let temple_only = std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_TEMPLE_ONLY")
-            .is_some_and(|value| value == "1");
+        // (TEMPLE_ONLY is the older name; both run every walk-in landmark)
+        let walk_ins_only = [
+            "DEFEND_TAIPEI_ZOMBIE_QA_WALK_INS_ONLY",
+            "DEFEND_TAIPEI_ZOMBIE_QA_TEMPLE_ONLY",
+        ]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| value == "1"));
         let ci_shard = std::env::var("DEFEND_TAIPEI_ZOMBIE_QA_SHARD")
             .ok()
             .map(|name| match name.as_str() {
@@ -1256,7 +1305,7 @@ impl Plugin for QaPlugin {
                     && !streets_only
                     && !lighting_only
                     && !wave5_only
-                    && !temple_only)
+                    && !walk_ins_only)
                     || index == 0
                     || matches!(
                         stage.action,
@@ -1274,7 +1323,7 @@ impl Plugin for QaPlugin {
                                 | Action::Continue
                         ))
                     || (lighting_only && matches!(stage.action, Action::Lighting(_)))
-                    || (temple_only && matches!(stage.action, Action::Temple(_)))
+                    || (walk_ins_only && matches!(stage.action, Action::WalkIn(_)))
                     || (!lighting_only
                         && streets_only
                         && matches!(stage.action, Action::Streets(_)))
@@ -1294,8 +1343,8 @@ impl Plugin for QaPlugin {
             shard
         } else if wave5_only {
             "wave5_subset"
-        } else if temple_only {
-            "temple_subset"
+        } else if walk_ins_only {
+            "walk_in_subset"
         } else if lighting_only {
             "lighting_subset"
         } else if streets_only {
@@ -1781,10 +1830,10 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             progress.weather.intensity = 0.0;
             progress.weather.wet = 0.0;
         }
-        Action::Temple(scene) => {
-            // The walk-in temple from the Web check's own spots, at its times.
+        Action::WalkIn(scene) => {
+            // The walk-in landmarks from the Web checks' own spots, at their times.
             let position = scene.position();
-            println!("DTQA temple scene={scene:?} player={position:?}");
+            println!("DTQA walk-in scene={scene:?} player={position:?}");
             move_view(world, position, 1.0)?;
             run.scene_chunk = Some(crate::map::ChunkKey::of(position));
             world.write_message(OpenPanel(PanelKind::Close));
@@ -1793,6 +1842,14 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
             world
                 .resource_mut::<crate::survival::ShelterEnvironment>()
                 .power = true;
+            // The scenery shard runs scene after scene and each one moves the
+            // clock, so by the last landmark the survivor had starved (CI saw a
+            // death at 04d40). Start every landmark fed, rested and whole, as the
+            // shelter scene does.
+            *world.resource_mut::<crate::worldplay::PlayerNeeds>() = default();
+            let mut game = world.resource_mut::<crate::combat::GameState>();
+            game.bleed = false;
+            game.hp = 100.0;
             let mut progress = world.resource_mut::<crate::worldplay::ScavengeState>();
             progress.weather.next = 5000.0;
             progress.weather.until = 0.0;
@@ -5364,7 +5421,7 @@ fn finish(world: &mut World, run: &mut QaRun) {
                 | "commercial_subset"
                 | "streets_subset"
                 | "lighting_subset"
-                | "temple_subset"
+                | "walk_in_subset"
                 | "scenery"
         ) || run.continuation_checked);
     let report_path = run.output.join("qa-report.json");
@@ -6698,7 +6755,7 @@ mod exterior_tests {
                 .count(),
             6
         );
-        assert_eq!(STAGES.len(), 92);
+        assert_eq!(STAGES.len(), 97);
         eprintln!(
             "Lighting fixture lot={} player={:?} zoom={} selected={slots:?}",
             day.building, day.position, day.zoom

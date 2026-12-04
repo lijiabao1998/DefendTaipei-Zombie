@@ -378,6 +378,18 @@ pub(crate) fn plan_world(mut commands: Commands) {
             label_en: c.label_en,
         });
     }
+    // v24.17 the stalls of 西門紅樓 and the shops of 剝皮寮 (fixed stock)
+    for c in crate::map::landmarks::containers() {
+        containers.push(Container {
+            id: c.id,
+            pos: c.p,
+            kind: "shop",
+            cabinet: false,
+            furnished: true,
+            label_zh: c.label_zh,
+            label_en: c.label_en,
+        });
+    }
     // A visible water fixture retains the original refill rule: one bottle
     // every 90 game minutes while the water supply is running.
     containers.push(Container {
@@ -404,6 +416,8 @@ pub(crate) fn plan_world(mut commands: Commands) {
             let start = (next(&mut seed) * (road.p.len() - 1) as f64) as usize;
             let route: Vec<_> =
                 road.p[start.saturating_sub(3)..(start + 4).min(road.p.len())].to_vec();
+            // v24.17 a road can run under a walk-in landmark: stop before it
+            let route = crate::map::landmarks::clear_route(route);
             Some(Patrol {
                 id,
                 route,
@@ -1096,8 +1110,10 @@ fn update_interaction_hint(
 }
 
 fn roll_loot(id: &str, kind: &str, minute: f32) -> Stash {
-    // the temple's offerings are set, not rolled
-    if let Some(items) = crate::map::temple::fixed_loot(id) {
+    // the offerings and stock of the walk-in landmarks are set, not rolled
+    if let Some(items) =
+        crate::map::temple::fixed_loot(id).or_else(|| crate::map::landmarks::fixed_loot(id))
+    {
         let mut stock = Stash::default();
         for (key, n) in items {
             stock.add(key, *n);

@@ -284,10 +284,11 @@ pub(crate) fn sees(
     if upstairs || w.live_bld_at(p).is_some() {
         return false;
     }
-    if w.wrecks
-        .iter()
-        .any(|x| matches!(x.kind, WreckKind::Car | WreckKind::Bus) && x.p.distance(p) < 1.8)
-    {
+    if w.wrecks.iter().any(|x| {
+        matches!(x.kind, WreckKind::Car | WreckKind::Bus)
+            && x.p.distance(p) < 1.8
+            && !crate::map::landmarks::hides(x.p)
+    }) {
         return false;
     }
     obstacles.los(post.eye(), p)

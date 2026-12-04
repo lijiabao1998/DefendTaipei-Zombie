@@ -210,7 +210,8 @@ pub struct WorldData {
     pub wrecks: Vec<super::wreckage::Wreck>,
     /// v23.4 stairwells of multi-storey buildings, sorted by building id.
     pub stairs: Vec<super::upstairs::Stair>,
-    /// v24.15 buildings the walk-in Longshan Temple stands on, sorted. They stay
+    /// v24.15 / v24.17 buildings the walk-in landmarks (Longshan Temple, 西門紅樓,
+    /// 剝皮寮) stand on, sorted. They stay
     /// in the planned data above (ids, random streams, audited world identity);
     /// the runtime neither draws nor enters them and drops their walls and furniture.
     pub replaced: Vec<u32>,
@@ -346,7 +347,7 @@ impl WorldData {
         super::interiors::install(&mut w);
         super::upstairs::install(&mut w);
         // after all planning, so nothing planned above can see the temple
-        w.replaced = super::temple::replaced_ids(&w);
+        w.replaced = super::landmarks::replaced_ids(&w);
         w
     }
 

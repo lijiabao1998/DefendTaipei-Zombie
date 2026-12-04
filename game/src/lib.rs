@@ -175,7 +175,7 @@ pub fn run() {
             world_lore::WorldLorePlugin,
             outbreak::OutbreakPlugin,
         ))
-        .add_plugins(map::temple::TemplePlugin);
+        .add_plugins((map::temple::TemplePlugin, map::landmarks::LandmarkPlugin));
     #[cfg(not(target_os = "android"))]
     if qa_mode {
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
