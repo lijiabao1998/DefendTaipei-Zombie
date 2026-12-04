@@ -293,7 +293,9 @@ pub const TRADE_SPOTS: &[TradeSpot] = &[
     TradeSpot {
         name_zh: "龍山寺廟埕・以物易物",
         name_en: "Longshan Temple courtyard · Barter",
-        pos: [-260.0, 392.0],
+        // at the stall on the walk-in temple's square (`map::temple::STALL`);
+        // the Web keeps it 55 m away on the street, with no stall to see
+        pos: [-324.2, 444.8],
     },
     TradeSpot {
         name_zh: "東園街市場・以物易物",

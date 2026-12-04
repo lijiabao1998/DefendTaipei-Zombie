@@ -10,6 +10,10 @@ use super::data::{CELL, Seg, WorldData, seg_dist};
 use crate::combat::squad::Footprint;
 use crate::combat::world::CombatWorld;
 
+/// Dynamic-collider group of the walk-in temple. Its hulls stand still, so
+/// navigation treats them as walls (the other groups move or are low cover).
+const LANDMARK_GROUP: u8 = 5;
+
 /// The map's collision world. Cheap to clone (shared).
 #[derive(Resource, Clone)]
 pub struct Obstacles(
@@ -91,7 +95,7 @@ impl Obstacles {
         obs.replace_dynamic(3, super::fortify::colliders(&obs.0));
         obs.replace_dynamic(4, super::wreckage::colliders(&obs.0.wrecks));
         if !obs.0.replaced.is_empty() {
-            obs.replace_dynamic(5, super::temple::colliders());
+            obs.replace_dynamic(LANDMARK_GROUP, super::temple::colliders());
         }
         obs
     }
@@ -331,6 +335,13 @@ impl Obstacles {
         {
             return false;
         }
+        if p.distance(super::temple::ORIGIN) < super::temple::REACH + r
+            && self.landmark_blocks(|h| {
+                h.contains(p) || h.segments().any(|s| seg_dist(p, s.a, s.b) < r)
+            })
+        {
+            return false;
+        }
         let mut clear = true;
         self.1.near(p, r, |s| clear &= seg_dist(p, s.a, s.b) >= r);
         clear
@@ -346,6 +357,22 @@ impl Obstacles {
             }
         });
         clear
+            && (seg_dist(super::temple::ORIGIN, p, q) >= super::temple::REACH
+                || !self
+                    .landmark_blocks(|h| h.segments().any(|s| seg_inter(p, q, s.a, s.b).is_some())))
+    }
+
+    /// The walk-in temple's walls, pillars and trees (group 5) never move, so
+    /// navigation counts them as walls. Without this a hunting infected sees a
+    /// straight line through the temple wall and presses into it instead of
+    /// going round to a door.
+    fn landmark_blocks(&self, mut hit: impl FnMut(&DynamicCollider) -> bool) -> bool {
+        let Ok(shared) = self.2.read() else {
+            return false;
+        };
+        shared
+            .get(&LANDMARK_GROUP)
+            .is_some_and(|hulls| hulls.iter().any(&mut hit))
     }
 
     /// los(): no wall or cover crosses p→q.

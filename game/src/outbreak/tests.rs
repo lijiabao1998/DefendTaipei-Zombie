@@ -277,3 +277,33 @@ fn a_gunfire_horde_spawns_unseen_and_closes_in_on_the_shooter() {
         "{closed} of {spawned} closed within 25 m"
     );
 }
+
+/// The walk-in temple is open ground at runtime, but like every building
+/// nothing appears inside its walls: survivors on the streets around it and
+/// on its square see the infected come in through the doors.
+#[test]
+fn nothing_spawns_inside_the_temple_walls() {
+    use crate::map::temple::{ORIGIN, inside_walls};
+    let world = crate::map::world();
+    let obstacles = crate::map::Obstacles::new(world.clone());
+    let mut rng = Lcg(2026);
+    let mut tried = 0;
+    for here in [
+        ORIGIN + Vec2::new(0.0, 30.0),
+        ORIGIN + Vec2::new(0.0, 60.0),
+        ORIGIN + Vec2::new(55.0, 0.0),
+        ORIGIN + Vec2::new(-50.0, 10.0),
+    ] {
+        for _ in 0..300 {
+            if let Some(p) = spawn_spot(&mut rng, here, None, &obstacles, 20.0, 70.0) {
+                tried += 1;
+                assert!(!inside_walls(p), "spawned in the temple at {p:?}");
+            }
+            if let Some(p) = spot_around(&mut rng, here, 0.0, None, &obstacles, 10.0, 70.0) {
+                tried += 1;
+                assert!(!inside_walls(p), "horde member in the temple at {p:?}");
+            }
+        }
+    }
+    assert!(tried > 200, "only {tried} spots");
+}

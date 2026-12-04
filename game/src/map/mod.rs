@@ -457,6 +457,8 @@ fn setup_map(
         }
         .build(),
         Transform::from_xyz(-40.0, 80.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
+        // the walk-in temple's whole meshes keep casting while it is cut
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, temple::SHADOW_ONLY_LAYER]),
     ));
 }
 

@@ -18,7 +18,7 @@
 //!
 //! Local origin is the temple centre; the front faces +Z.
 
-use bevy::math::{Mat4, Vec2, Vec3};
+use bevy::math::{Mat4, Vec2, Vec3, Vec4};
 
 use super::collide::DynamicCollider;
 use super::data::WorldData;
@@ -26,6 +26,94 @@ use crate::geom::{MeshBuf, capsule, cuboid, cylinder, cylinder_ex, hex, sphere, 
 
 /// The temple's centre (Web `landmarks`: 龍山寺).
 pub const ORIGIN: Vec2 = Vec2::new(-316.0, 413.0);
+
+/// Every temple collider (walls, arch, banyans) lies within this distance of
+/// [`ORIGIN`], so navigation can skip them everywhere else.
+pub const REACH: f32 = 42.0;
+
+/// Inside the walls (or hidden behind them) every temple surface above this
+/// height is cut away (Web `setBuildingCut(landmarkCut(..))` at 1.5 m): low
+/// walls, no roofs, ceilings or lanterns overhead. Furniture is never cut.
+pub const CUT_Y: f32 = 1.5;
+
+/// The cut's box around the walls (Web `landmarkCut`: ±16.6 × ±20).
+pub fn in_cut_box(p: Vec2) -> bool {
+    let l = p - ORIGIN;
+    l.x.abs() < 16.6 && l.y.abs() < 20.0
+}
+
+/// `m` as seen from inside: triangles whose centre lies in the cut box are
+/// clipped to y ≤ [`CUT_Y`] (the Web discards those fragments in its shader);
+/// everything else, such as the arch and its roof on the square, stays whole.
+pub fn cut_mesh(m: &MeshBuf) -> MeshBuf {
+    #[derive(Clone, Copy)]
+    struct V {
+        p: Vec3,
+        n: Vec3,
+        uv: Vec2,
+        c: Vec4,
+    }
+    fn push(out: &mut MeshBuf, v: V) -> u32 {
+        out.pos.push(v.p.into());
+        out.nrm.push(v.n.into());
+        out.uv.push(v.uv.into());
+        out.col.push(v.c.into());
+        (out.pos.len() - 1) as u32
+    }
+    let get = |i: u32| {
+        let i = i as usize;
+        V {
+            p: m.pos[i].into(),
+            n: m.nrm[i].into(),
+            uv: m.uv[i].into(),
+            c: m.col[i].into(),
+        }
+    };
+    let mut out = MeshBuf::default();
+    let mut kept = vec![u32::MAX; m.pos.len()];
+    for t in m.idx.chunks_exact(3) {
+        let vs = [get(t[0]), get(t[1]), get(t[2])];
+        let centre = (vs[0].p + vs[1].p + vs[2].p) / 3.0;
+        if vs.iter().all(|v| v.p.y <= CUT_Y) || !in_cut_box(Vec2::new(centre.x, centre.z)) {
+            for &i in t {
+                if kept[i as usize] == u32::MAX {
+                    kept[i as usize] = push(&mut out, get(i));
+                }
+                out.idx.push(kept[i as usize]);
+            }
+            continue;
+        }
+        // Sutherland–Hodgman against the plane y = CUT_Y (keeps the winding)
+        let mut poly: Vec<V> = Vec::with_capacity(4);
+        for k in 0..3 {
+            let (a, b) = (vs[k], vs[(k + 1) % 3]);
+            let (ina, inb) = (a.p.y <= CUT_Y, b.p.y <= CUT_Y);
+            if ina {
+                poly.push(a);
+            }
+            if ina != inb {
+                let f = (CUT_Y - a.p.y) / (b.p.y - a.p.y);
+                poly.push(V {
+                    p: a.p.lerp(b.p, f),
+                    n: a.n.lerp(b.n, f).normalize_or_zero(),
+                    uv: a.uv.lerp(b.uv, f),
+                    c: a.c.lerp(b.c, f),
+                });
+            }
+        }
+        if poly.len() < 3 {
+            continue;
+        }
+        let base = out.pos.len() as u32;
+        for v in &poly {
+            push(&mut out, *v);
+        }
+        for k in 1..poly.len() as u32 - 1 {
+            out.idx.extend_from_slice(&[base, base + k, base + k + 1]);
+        }
+    }
+    out
+}
 
 /// Core buildings whose centre lies on the temple or its square are not placed.
 pub fn clears_building(c: Vec2) -> bool {
@@ -776,7 +864,171 @@ pub fn build(origin: Vec2) -> TempleGeo {
             b.lantern(ax + x, 4.35, z);
         }
     }
+    outbreak_traces(&mut b);
+    barter_stall(&mut b);
     g
+}
+
+/// The Zombie city's temple sheltered people in the first days of the
+/// outbreak: sleeping mats, bags and water jugs under the side corridors, a
+/// board of missing-person notes in the front hall, candles still burning on
+/// the altars. None of it stops a walker except the board.
+fn outbreak_traces(b: &mut B) {
+    const MATS: [u32; 4] = [0x3f5f7a, 0x5d6b4a, 0x6e6a66, 0x7a4a3a];
+    const BLANKETS: [u32; 4] = [0xb59a6a, 0x8a3a3a, 0x4a5a7a, 0xc8c0b0];
+    for (i, s) in [-1.0_f32, 1.0].into_iter().enumerate() {
+        for (k, z) in [-9.0_f32, -5.2, 1.6, 6.0].into_iter().enumerate() {
+            let x = s * 14.3;
+            let n = i * 4 + k;
+            b.boxp(1.9, 0.05, 0.95, x, 0.055, z, MATS[n % 4]);
+            // a rolled blanket at the head of the mat, a bag at its foot
+            let m = b.at(x + s * 0.72, 0.2, z) * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            b.g.props.add(
+                &cylinder(0.15, 0.15, 0.85, 7),
+                m,
+                hex(BLANKETS[(n + 1) % 4]),
+            );
+            if n % 3 != 1 {
+                b.boxp(0.42, 0.3, 0.28, x - s * 0.75, 0.2, z + 0.25, 0x2c3440);
+            }
+            if n % 2 == 0 {
+                b.cyl(
+                    true,
+                    0.13,
+                    0.13,
+                    0.36,
+                    7,
+                    x - s * 0.6,
+                    0.23,
+                    z - 0.62,
+                    0x9ec8e0,
+                );
+            }
+        }
+    }
+    // the missing-person board against the front hall's west wall
+    {
+        let (x, z) = (-12.55, 15.6);
+        b.boxp(0.08, 1.25, 1.9, x, 1.5, z, 0x8a6a44);
+        b.boxp(0.1, 1.3, 0.06, x + 0.05, 0.65, z - 0.9, 0x4a3a2a);
+        b.boxp(0.1, 1.3, 0.06, x + 0.05, 0.65, z + 0.9, 0x4a3a2a);
+        for k in 0..14 {
+            let (row, col) = (k / 5, k % 5);
+            let tone = [0xf2eee4, 0xf4e8b8, 0xe8eef4][k % 3];
+            let y = 1.95 - row as f32 * 0.4 + (k % 2) as f32 * 0.04;
+            let dz = -0.72 + col as f32 * 0.36 + (row % 2) as f32 * 0.08;
+            b.boxp(0.02, 0.28, 0.21, x + 0.05, y, z + dz, tone);
+        }
+        b.seg(x, z - 0.95, x, z + 0.95);
+    }
+    // candles on every altar (the flames glow with the lanterns)
+    for (x, z, w) in [
+        (0.0_f32, -3.6_f32, 4.8_f32),
+        (-6.0, -16.8, 3.6),
+        (0.0, -16.8, 4.2),
+        (6.0, -16.8, 3.6),
+    ] {
+        for s in [-1.0_f32, 1.0] {
+            let cx = x + s * (w / 2.0 - 0.35);
+            b.cyl(true, 0.045, 0.05, 0.24, 6, cx, 1.23, z + 0.15, 0xf0e6d0);
+            let m = b.at(cx, 1.39, z + 0.15);
+            b.g.lamps.add(&sphere(0.04, 5, 3), m, hex(0xffc860));
+        }
+    }
+}
+
+/// Where the barter stall's customer stands, in temple coordinates: on the
+/// square, in front of the table. `survival::TRADE_SPOTS[0]` is this point.
+pub const STALL: Vec2 = Vec2::new(-8.2, 31.8);
+
+/// The barter stall on the temple square (廟埕・以物易物): a table under a
+/// striped tarp with what people trade now, crates behind it and a work lamp.
+fn barter_stall(b: &mut B) {
+    let (x, z0, z1) = (STALL.x - 1.4, STALL.y - 1.2, STALL.y + 1.2);
+    let zc = (z0 + z1) / 2.0;
+    // table and its legs
+    b.boxp(0.8, 0.05, z1 - z0, x, 0.82, zc, 0x9a8f7a);
+    for (dx, dz) in [(-0.34, -1.1), (0.34, -1.1), (-0.34, 1.1), (0.34, 1.1)] {
+        b.boxp(0.04, 0.8, 0.04, x + dx, 0.4, zc + dz, 0x3a3a3a);
+    }
+    // canopy: four poles and a blue-and-white striped tarp sloping to the front
+    for (dx, dz) in [(-1.0, -1.7), (1.0, -1.7), (-1.0, 1.7), (1.0, 1.7)] {
+        b.cyl(true, 0.03, 0.03, 2.3, 5, x + dx, 1.15, zc + dz, 0x707070);
+    }
+    for k in 0..6 {
+        let z = zc - 1.75 + (k as f32 + 0.5) * (3.5 / 6.0);
+        let m = b.at(x, 2.36, z) * Mat4::from_rotation_z(-0.12);
+        let c = if k % 2 == 0 { 0x2f5f9e } else { 0xe8e8e0 };
+        b.g.props.add(&cuboid(2.3, 0.03, 3.5 / 6.0), m, hex(c));
+    }
+    // goods: cans, rice, cigarette cartons, water, batteries, a radio
+    for k in 0..5 {
+        b.cyl(
+            true,
+            0.055,
+            0.055,
+            0.12,
+            7,
+            x + 0.25,
+            0.91,
+            z0 + 0.25 + k as f32 * 0.11,
+            0xb8402a,
+        );
+    }
+    b.boxp(0.32, 0.22, 0.45, x - 0.1, 0.96, zc - 0.35, 0xeae4d4);
+    b.boxp(0.3, 0.2, 0.42, x - 0.12, 0.96, zc + 0.15, 0xe2dccb);
+    for k in 0..3 {
+        b.boxp(
+            0.22,
+            0.06,
+            0.1,
+            x + 0.22,
+            0.88 + k as f32 * 0.06,
+            zc + 0.2,
+            0xd8d0c0,
+        );
+    }
+    for k in 0..4 {
+        b.cyl(
+            true,
+            0.04,
+            0.04,
+            0.24,
+            6,
+            x + 0.22,
+            0.97,
+            zc + 0.55 + k as f32 * 0.1,
+            0x8fc0e8,
+        );
+    }
+    b.boxp(0.16, 0.05, 0.2, x + 0.25, 0.875, z1 - 0.3, 0x2a2a2a);
+    b.boxp(0.3, 0.18, 0.12, x - 0.15, 0.94, z1 - 0.25, 0x3a4048);
+    // a hand-lettered board along the front edge
+    b.boxp(0.03, 0.34, 1.6, x + 0.42, 0.62, zc, 0xc8a878);
+    // crates, a jerrycan and the trader's stool behind the table
+    b.boxp(0.6, 0.45, 0.5, x - 0.85, 0.225, z0 + 0.3, 0x8a6a3e);
+    b.boxp(0.6, 0.45, 0.5, x - 0.85, 0.675, z0 + 0.35, 0x7a5a32);
+    b.boxp(0.6, 0.45, 0.5, x - 0.9, 0.225, z1 - 0.4, 0x8a6a3e);
+    b.boxp(0.18, 0.42, 0.34, x - 0.75, 0.21, zc + 0.3, 0xa82a1e);
+    b.cyl(
+        true,
+        0.17,
+        0.15,
+        0.42,
+        8,
+        x - 0.75,
+        0.21,
+        zc - 0.25,
+        0xc83a2a,
+    );
+    // the work lamp under the tarp
+    b.boxp(0.02, 0.3, 0.02, x, 2.15, zc, 0x2a2a2a);
+    let m = b.at(x, 1.96, zc);
+    b.g.lamps.add(&sphere(0.09, 6, 4), m, hex(0xffd27a));
+    b.seg(x - 0.4, z0, x - 0.4, z1);
+    b.seg(x + 0.4, z0, x + 0.4, z1);
+    b.seg(x - 0.4, z0, x + 0.4, z0);
+    b.seg(x - 0.4, z1, x + 0.4, z1);
 }
 
 /// The terracotta barrel-tile texture of the roofs (`tileTex`), 128 × 128.
@@ -872,11 +1124,25 @@ pub const BANYANS: [Vec2; 3] = [
     Vec2::new(19.0, 34.0),
 ];
 
-/// The temple's meshes, and the roof that lifts off when the player walks in.
+/// The temple's meshes, and the cut that lowers its walls when the player is
+/// inside them or behind them.
 pub struct TemplePlugin;
 
+/// A whole temple mesh. `casts`: it shades the city, so while the temple is
+/// cut it moves to [`SHADOW_ONLY_LAYER`] instead of being hidden.
 #[derive(bevy::prelude::Component)]
-struct TempleRoof;
+struct TempleWhole {
+    casts: bool,
+}
+
+/// The same mesh as seen from inside (see [`cut_mesh`]); never casts.
+#[derive(bevy::prelude::Component)]
+struct TempleCutaway;
+
+/// Render layer of the whole temple while it is cut: no camera draws it, the
+/// sun still does. The Web cuts only the colour pass, so its roofs keep
+/// shading the halls and the courtyard you are standing in; this does the same.
+pub const SHADOW_ONLY_LAYER: usize = 1;
 
 impl bevy::prelude::Plugin for TemplePlugin {
     fn build(&self, app: &mut bevy::prelude::App) {
@@ -884,7 +1150,7 @@ impl bevy::prelude::Plugin for TemplePlugin {
         app.add_systems(Startup, spawn_temple)
             // the map materials exist once Startup has run
             .add_systems(PostStartup, spawn_banyans)
-            .add_systems(PostUpdate, lift_roof);
+            .add_systems(PostUpdate, cut_temple);
     }
 }
 
@@ -935,38 +1201,45 @@ fn spawn_temple(
         emissive: LinearRgba::rgb(1.0, 0.29, 0.09) * 0.55,
         ..default()
     });
-    commands.spawn((
-        TempleRoof,
-        Mesh3d(meshes.add(g.tiles.into_mesh())),
-        MeshMaterial3d(tiles),
-        Transform::default(),
-        Visibility::default(),
-    ));
-    commands.spawn((
-        TempleRoof,
-        Mesh3d(meshes.add(g.trim.into_mesh())),
-        MeshMaterial3d(body.clone()),
-        Transform::default(),
-        Visibility::default(),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(g.body.into_mesh())),
-        MeshMaterial3d(body),
-        Transform::default(),
-        Visibility::default(),
-    ));
+    let cut = [
+        cut_mesh(&g.tiles),
+        cut_mesh(&g.trim),
+        cut_mesh(&g.body),
+        cut_mesh(&g.lamps),
+    ];
+    let parts = [
+        (g.tiles, MeshMaterial3d(tiles), true),
+        (g.trim, MeshMaterial3d(body.clone()), true),
+        (g.body, MeshMaterial3d(body), true),
+        (g.lamps, MeshMaterial3d(lamps), false),
+    ];
+    for ((whole, material, casts), cut) in parts.into_iter().zip(cut) {
+        let mut e = commands.spawn((
+            TempleWhole { casts },
+            Mesh3d(meshes.add(whole.into_mesh())),
+            material.clone(),
+            Transform::default(),
+            Visibility::default(),
+        ));
+        if !casts {
+            e.insert(bevy::light::NotShadowCaster);
+        }
+        if !cut.is_empty() {
+            commands.spawn((
+                TempleCutaway,
+                Mesh3d(meshes.add(cut.into_mesh())),
+                material,
+                Transform::default(),
+                Visibility::Hidden,
+                bevy::light::NotShadowCaster,
+            ));
+        }
+    }
     commands.spawn((
         Mesh3d(meshes.add(g.props.into_mesh())),
         MeshMaterial3d(props),
         Transform::default(),
         Visibility::default(),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(g.lamps.into_mesh())),
-        MeshMaterial3d(lamps),
-        Transform::default(),
-        Visibility::default(),
-        bevy::light::NotShadowCaster,
     ));
 }
 
@@ -1006,25 +1279,77 @@ fn spawn_banyans(
 }
 
 /// Walking in lifts the roofs off, as in every other building (`landmarkCut`).
-fn lift_roof(
+/// The camera looks down from +x +z ([`crate::camera::CAM_OFFSET`], an
+/// orthographic view). The temple hides the player when that line of sight
+/// crosses the walls' box below the highest ridge.
+pub fn hides_player(p: Vec2) -> bool {
+    let d = crate::camera::CAM_OFFSET.normalize();
+    let mut q = Vec3::new(p.x, 1.1, p.y);
+    while q.y < 13.5 {
+        if in_cut_box(Vec2::new(q.x, q.z)) {
+            return true;
+        }
+        q += d * 0.5;
+    }
+    false
+}
+
+/// Inside the walls, or hidden behind them: the whole temple goes shadow-only
+/// and its cut version is drawn instead (Web `landmarkCut` / occlusion).
+#[allow(clippy::type_complexity)]
+fn cut_temple(
+    mut commands: bevy::prelude::Commands,
     player: bevy::prelude::Query<
         &bevy::prelude::Transform,
         bevy::prelude::With<crate::player::Player>,
     >,
-    mut roofs: bevy::prelude::Query<
+    mut whole: bevy::prelude::Query<(
+        bevy::prelude::Entity,
+        &TempleWhole,
         &mut bevy::prelude::Visibility,
-        bevy::prelude::With<TempleRoof>,
+    )>,
+    mut cutaway: bevy::prelude::Query<
+        &mut bevy::prelude::Visibility,
+        (
+            bevy::prelude::With<TempleCutaway>,
+            bevy::prelude::Without<TempleWhole>,
+        ),
     >,
+    mut was: bevy::prelude::Local<bool>,
 ) {
+    use bevy::camera::visibility::RenderLayers;
     use bevy::prelude::*;
-    let inside = player
-        .single()
-        .is_ok_and(|t| inside_walls(t.translation.xz()));
-    for mut v in &mut roofs {
-        v.set_if_neq(if inside {
-            Visibility::Hidden
+    let cut = player.single().is_ok_and(|t| {
+        let p = t.translation.xz();
+        inside_walls(p) || hides_player(p)
+    });
+    if cut == *was && !whole.is_empty() {
+        return;
+    }
+    *was = cut;
+    for (e, w, mut v) in &mut whole {
+        if w.casts {
+            v.set_if_neq(Visibility::Inherited);
+            if cut {
+                commands
+                    .entity(e)
+                    .insert(RenderLayers::layer(SHADOW_ONLY_LAYER));
+            } else {
+                commands.entity(e).remove::<RenderLayers>();
+            }
         } else {
+            v.set_if_neq(if cut {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
+        }
+    }
+    for mut v in &mut cutaway {
+        v.set_if_neq(if cut {
             Visibility::Inherited
+        } else {
+            Visibility::Hidden
         });
     }
 }
@@ -1155,5 +1480,152 @@ mod tests {
         let mut ids: Vec<_> = cols.iter().map(|c| c.id).collect();
         ids.dedup();
         assert_eq!(ids.len(), cols.len());
+        for c in &cols {
+            for p in c.corners {
+                assert!(p.distance(ORIGIN) < REACH - 0.5, "{p:?} beyond REACH");
+            }
+        }
+    }
+
+    #[test]
+    fn walking_in_cuts_everything_above_the_cut_inside_the_walls_only() {
+        let g = build(ORIGIN);
+        for (name, whole) in [
+            ("tiles", &g.tiles),
+            ("trim", &g.trim),
+            ("body", &g.body),
+            ("lamps", &g.lamps),
+        ] {
+            let cut = cut_mesh(whole);
+            for t in cut.idx.chunks_exact(3) {
+                let c = t
+                    .iter()
+                    .map(|&i| Vec3::from(cut.pos[i as usize]))
+                    .sum::<Vec3>()
+                    / 3.0;
+                if in_cut_box(Vec2::new(c.x, c.z)) {
+                    for &i in t {
+                        assert!(cut.pos[i as usize][1] <= CUT_Y + 1e-4, "{name} keeps {c:?}");
+                    }
+                }
+            }
+            assert_eq!(cut.pos.len(), cut.nrm.len());
+            assert_eq!(cut.pos.len(), cut.uv.len());
+            assert_eq!(cut.pos.len(), cut.col.len());
+        }
+        // the arch's roof on the square stays; the halls' roofs go
+        let tiles = cut_mesh(&g.tiles);
+        assert!(!tiles.is_empty(), "the arch keeps its tiles");
+        assert!(
+            tiles
+                .pos
+                .iter()
+                .all(|p| !in_cut_box(Vec2::new(p[0], p[2])) || p[1] <= CUT_Y)
+        );
+        // low walls stand: the body still reaches the cut height inside the box
+        let body = cut_mesh(&g.body);
+        let low_wall = body
+            .pos
+            .iter()
+            .filter(|p| in_cut_box(Vec2::new(p[0], p[2])) && (p[1] - CUT_Y).abs() < 1e-3)
+            .count();
+        assert!(low_wall > 100, "only {low_wall} vertices on the cut line");
+    }
+
+    #[test]
+    fn the_temple_is_cut_inside_and_behind_it_not_from_the_square() {
+        assert!(inside_walls(ORIGIN + Vec2::new(3.0, 8.4)));
+        assert!(
+            !hides_player(ORIGIN + Vec2::new(0.0, 26.0)),
+            "the square in front"
+        );
+        assert!(
+            !hides_player(ORIGIN + Vec2::new(24.0, 0.0)),
+            "beside it, camera side"
+        );
+        assert!(
+            hides_player(ORIGIN + Vec2::new(-19.0, 0.0)),
+            "behind the west wall"
+        );
+        assert!(
+            hides_player(ORIGIN + Vec2::new(0.0, -22.0)),
+            "behind the rear hall"
+        );
+        assert!(
+            !hides_player(ORIGIN + Vec2::new(0.0, -40.0)),
+            "well behind it"
+        );
+    }
+
+    #[test]
+    fn the_barter_stall_stands_on_the_square_where_you_trade() {
+        let w = super::super::world();
+        let obstacles = super::super::Obstacles::new(w.clone());
+        let spot = Vec2::from_array(crate::survival::TRADE_SPOTS[0].pos);
+        assert!(spot.distance(ORIGIN + STALL) < 1e-3);
+        assert!(keep_out(spot), "no parked car or wreck on it");
+        assert!(!inside_walls(spot));
+        assert!(!obstacles.blocked(spot, 0.35), "the customer has room");
+        assert_eq!(crate::survival::trade_at(spot.to_array()), Some(0));
+        // the table stops you walking through it
+        let customer = ORIGIN + STALL;
+        let behind = customer - Vec2::X * 2.8;
+        let moved = obstacles.move_circle(customer, behind, 0.3);
+        assert!(
+            moved.distance(behind) > 1.0,
+            "walked through the table to {moved:?}"
+        );
+        // the path from the square to the front door is still clear
+        assert!(obstacles.los(ORIGIN + Vec2::new(1.5, 34.0), ORIGIN + Vec2::new(1.5, 22.0)));
+    }
+
+    /// Infected navigation only reads fixed walls. The temple's walls are
+    /// overlay colliders, so a hunter outside must still see them, find no
+    /// straight line through the front hall's wall, and walk in by a door.
+    #[test]
+    fn the_infected_walk_in_through_a_door_not_through_the_wall() {
+        use crate::outbreak::nav::FlowField;
+        let w = super::super::world();
+        let obstacles = super::super::Obstacles::new(w.clone());
+        let g = build(ORIGIN);
+        let (a, b) = g
+            .segs
+            .iter()
+            .find(|(a, b)| a.distance(*b) > 2.0)
+            .copied()
+            .unwrap();
+        assert!(
+            !obstacles.static_clear((a + b) / 2.0, 0.3),
+            "a wall is not open ground"
+        );
+        // the main door is a straight way in; the front hall's walls are not
+        let door = ORIGIN + Vec2::new(1.5, 34.0);
+        assert!(obstacles.los_static(door, ORIGIN + Vec2::new(1.5, 11.0)));
+        let target = ORIGIN + Vec2::new(3.0, 9.0);
+        let field = FlowField::build(&obstacles, target, 40.0, 1.5);
+        for start in [Vec2::new(12.0, 30.0), Vec2::new(-12.0, 31.0)] {
+            let start = ORIGIN + start;
+            assert!(
+                obstacles.static_clear(start, 0.3),
+                "{start:?} is open square"
+            );
+            assert!(
+                !obstacles.los_static(start, target),
+                "the front hall's wall stands between {start:?} and the courtyard"
+            );
+            let mut p = start;
+            let mut arrived = false;
+            for _ in 0..400 {
+                if p.distance(target) < 1.5 {
+                    arrived = true;
+                    break;
+                }
+                let Some(dir) = field.direction(p, &obstacles) else {
+                    break;
+                };
+                p = obstacles.move_circle(p, p + dir * 0.5, 0.3);
+            }
+            assert!(arrived, "stuck walking from {start:?}, reached {p:?}");
+        }
     }
 }

@@ -518,6 +518,14 @@ struct Population<'w> {
     difficulty: Res<'w, OutbreakDifficulty>,
 }
 
+/// Nothing appears inside a building. The walk-in temple stands on open
+/// ground (the planned blocks under it are gone at runtime), so its walls are
+/// named here: hordes may follow the survivor in through the doors, but none
+/// spawns in the halls or the courtyard.
+fn no_spawn(p: Vec2) -> bool {
+    crate::map::temple::inside_walls(p)
+}
+
 fn spawn_spot(
     rng: &mut Lcg,
     here: Vec2,
@@ -532,6 +540,7 @@ fn spawn_spot(
         let p = here + Vec2::from_angle(a) * r;
         if home.is_some_and(|h| h.distance(p) < HOME_CLEAR)
             || obstacles.blocked(p, 0.6)
+            || no_spawn(p)
             || (r < SPAWN_HIDDEN && obstacles.los(here, p))
         {
             continue;
@@ -574,6 +583,7 @@ pub fn spot_around(
         let p = here + Vec2::from_angle(a) * r;
         if home.is_some_and(|h| h.distance(p) < HOME_CLEAR)
             || obstacles.blocked(p, 0.6)
+            || no_spawn(p)
             || obstacles.los(here, p)
         {
             continue;
