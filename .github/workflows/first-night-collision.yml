@@ -1,0 +1,25 @@
+name: First-night navigation fixture
+on:
+  push:
+    branches: [onna/first-night-playtest]
+    paths: [game/examples/first_night_collision.rs, .github/workflows/first-night-collision.yml]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev pkg-config
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --locked -p defend_taipei_zombie --example first_night_collision > first-night-collision.pgm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-night-collision
+          path: first-night-collision.pgm
+          if-no-files-found: error
+          retention-days: 2
