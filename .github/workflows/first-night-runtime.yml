@@ -1,0 +1,47 @@
+name: Portable desktop playtest runtime
+on:
+  push:
+    branches: [onna/first-night-playtest]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-qa-binary
+          path: runtime/bin
+          run-id: 47521085261
+          github-token: ${{ github.token }}
+      - name: Bundle an isolated display and software Vulkan
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool mesa-vulkan-drivers libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+          mkdir -p runtime/lib runtime/share
+          cp /usr/bin/{Xvfb,xdotool,xkbcomp} runtime/bin/
+          cp -a /usr/share/X11 runtime/share/
+          icd="$(find /usr -name libvulkan_lvp.so -print -quit)"
+          test -n "$icd"
+          cp -L "$icd" runtime/lib/
+          vulkan="$(ldconfig -p | awk '/libvulkan\.so\.1 .*x86-64/ && !p { p=$NF } END { print p }')"
+          test -n "$vulkan"
+          cp -L "$vulkan" runtime/lib/libvulkan.so.1
+          for f in runtime/bin/* runtime/lib/libvulkan_lvp.so runtime/lib/libvulkan.so.1; do
+            ldd "$f" | awk '/=> \// {print $3} /^\s*\// {print $1}' | while read -r dependency; do
+              cp -nL "$dependency" runtime/lib/ || true
+            done
+          done
+          cp -L /lib64/ld-linux-x86-64.so.2 runtime/lib/
+          chmod +x runtime/bin/*
+          tar -czf portable-runtime.tar.gz -C runtime .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-first-night-runtime
+          path: portable-runtime.tar.gz
+          retention-days: 2
+          if-no-files-found: error
