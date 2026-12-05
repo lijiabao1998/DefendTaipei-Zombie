@@ -519,16 +519,18 @@ fn render_story(root: &mut ChildSpawnerCommands, l: &HomeLayout, lang: Language,
         height <= s.height()
     };
     let base = l.title_font.min(max_title);
+    // The story gives way before the title does.
     let (logo, title_f, body, line) = [
         (l.logo, base, l.body_font, 1.8),
         (false, base, l.body_font, 1.6),
-        (false, base * 0.8, l.body_font.min(13.0), 1.5),
-        (false, base * 0.7, 12.0, 1.4),
-        (false, base * 0.6, 11.0, 1.3),
+        (false, base, l.body_font.min(13.0), 1.5),
+        (false, base, 12.0, 1.4),
+        (false, base * 0.85, 12.0, 1.4),
+        (false, base * 0.7, 11.0, 1.3),
     ]
     .into_iter()
     .find(|&(logo, t, b, h)| fits(logo, t, b, h))
-    .unwrap_or((false, base * 0.6, 11.0, 1.3));
+    .unwrap_or((false, base * 0.6, 11.0, 1.25));
     root.spawn(Node {
         flex_direction: FlexDirection::Column,
         justify_content: JustifyContent::Center,
@@ -645,9 +647,14 @@ fn render_header(root: &mut ChildSpawnerCommands, key: &RenderKey, font: &UiFont
     let lang = key.language;
     text(
         root,
-        ScreenRect::new(l.frame.min.x, l.frame.min.y + 5.0, 150.0, 22.0),
-        tr(lang, "保衛台北：屍城", "TAIPEI: ZOMBIE"),
-        12.0,
+        ScreenRect::new(
+            l.frame.min.x,
+            l.frame.min.y + 5.0,
+            (l.lang_zh.min.x - l.frame.min.x - 8.0).max(120.0),
+            22.0,
+        ),
+        tr(lang, "保衛台北：屍城", "DEFEND TAIPEI: ZOMBIE"),
+        if lang == Language::En { 11.0 } else { 12.0 },
         TITLE_GOLD,
         font,
     );
@@ -934,6 +941,7 @@ fn render_briefing(
         GOLD,
         font,
     );
+    let name_f = if title.compact { 17.0 } else { 22.0 };
     text(
         root,
         ScreenRect::new(x, l.identity.min.y + 39.0, width, 58.0),
@@ -942,25 +950,23 @@ fn render_briefing(
             role.given(key.selected.gender, lang),
             role_short(role, lang)
         ),
-        if title.compact { 17.0 } else { 22.0 },
+        name_f,
         PAPER,
         font,
     );
     if l.identity.height() >= 150.0 {
+        // Right under the two name lines, so a narrow card keeps room for
+        // the whole description.
+        let top = l.identity.min.y + 39.0 + name_f * 2.6 + 6.0;
         text(
             root,
-            ScreenRect::new(
-                x,
-                l.identity.min.y + 100.0,
-                width,
-                l.identity.height() - 112.0,
-            ),
+            ScreenRect::new(x, top, width, l.identity.max.y - top - 8.0),
             &format!(
                 "{}\n{}",
                 identity(role, key.selected.gender, lang),
                 role.blurb(lang)
             ),
-            12.0,
+            if title.compact { 11.0 } else { 12.0 },
             MUTED,
             font,
         );

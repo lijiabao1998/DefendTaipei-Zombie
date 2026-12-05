@@ -157,19 +157,26 @@ pub(super) fn refresh_copy(
                             } else {
                                 String::new()
                             };
-                            // The Web's `endingsLine` under a story ending.
+                            // The Web's `endingsLine`, kept on the stats line so
+                            // a small landscape phone does not grow the text.
                             let reached = endings
                                 .as_ref()
                                 .filter(|_| crate::endings::LISTED.iter().any(|(_, e)| e == ending))
                                 .map_or(String::new(), |record| {
-                                    format!(
-                                        "\n\n{}：{} / {}",
-                                        tr(*lang, "已達成的結局", "Endings reached"),
-                                        record.count(),
-                                        crate::endings::LISTED.len()
-                                    )
+                                    let (count, of) =
+                                        (record.count(), crate::endings::LISTED.len());
+                                    match *lang {
+                                        Language::En => {
+                                            format!(" Endings reached: {count} / {of}.")
+                                        }
+                                        _ => format!("　已達成的結局 {count} / {of}"),
+                                    }
                                 });
-                            format!("{line}{fallen}\n\n{}{reached}", shelter.ending_text(*lang))
+                            let line = match line.split_once('\n') {
+                                Some((first, rest)) => format!("{first}{reached}\n{rest}"),
+                                None => format!("{line}{reached}"),
+                            };
+                            format!("{line}{fallen}\n\n{}", shelter.ending_text(*lang))
                         } else {
                             line
                         }
