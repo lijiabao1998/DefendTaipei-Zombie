@@ -774,7 +774,6 @@ fn draw_paper(
     (c, labels)
 }
 
-
 /// Keep a readable callout beside each visible landmark even at an edge or
 /// where the home label and the other landmarks crowd together.
 fn landmark_label_rect(
@@ -784,7 +783,11 @@ fn landmark_label_rect(
     labels: &[Label],
     pins: &[ScreenRect],
 ) -> Option<ScreenRect> {
-    let width = (copy.chars().map(|ch| if ch.is_ascii() { 7.0 } else { 12.0 }).sum::<f32>() + 10.0)
+    let width = (copy
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7.0 } else { 12.0 })
+        .sum::<f32>()
+        + 10.0)
         .max(36.0)
         .min(rect.width() - 4.0);
     let height = 18.0;
@@ -803,10 +806,8 @@ fn landmark_label_rect(
             (-1.0, 1.0),
         ] {
             let center = p + Vec2::new(dx * (width * 0.5 + gap), dy * (height * 0.5 + gap));
-            let min = (center - Vec2::new(width, height) * 0.5).clamp(
-                rect.min + 2.0,
-                rect.max - Vec2::new(width, height) - 2.0,
-            );
+            let min = (center - Vec2::new(width, height) * 0.5)
+                .clamp(rect.min + 2.0, rect.max - Vec2::new(width, height) - 2.0);
             let candidate = ScreenRect::new(min.x, min.y, width, height);
             if !pins.iter().any(|pin| pin.intersects(candidate))
                 && !labels.iter().any(|label| label.rect.intersects(candidate))
@@ -1025,16 +1026,29 @@ mod tests {
         let home = Vec2::new(160.67, -129.86);
         for lang in [Language::ZhTw, Language::En] {
             let rect = map_layout(Vec2::new(800.0, 450.0)).content;
-            let view = MapView { center: home, scale: 0.19, ..default() };
+            let view = MapView {
+                center: home,
+                scale: 0.19,
+                ..default()
+            };
             let (_, labels) = draw_paper(
-                data, &view, &MapProgress::default(), rect, home,
-                std::f32::consts::FRAC_PI_2, data.spawn, None, 0, lang,
+                data,
+                &view,
+                &MapProgress::default(),
+                rect,
+                home,
+                std::f32::consts::FRAC_PI_2,
+                data.spawn,
+                None,
+                0,
+                lang,
             );
             for (_, zh, en) in wanhua_landmarks(data) {
                 let name = tr(lang, zh, en);
-                let text = labels.iter().find(|label| label.copy == name).unwrap_or_else(|| {
-                    panic!("missing landmark label: {name}")
-                });
+                let text = labels
+                    .iter()
+                    .find(|label| label.copy == name)
+                    .unwrap_or_else(|| panic!("missing landmark label: {name}"));
                 assert!(rect.contains(text.rect.min) && rect.contains(text.rect.max));
             }
         }

@@ -290,20 +290,34 @@ pub(crate) enum ShelterCover {
 
 pub(crate) fn shelter_cover(obstacles: &Obstacles, pos: Vec2) -> Option<ShelterCover> {
     let (id, _) = home_door()?;
-    Some(if !obstacles.world().live_bld_at(pos).is_some_and(|b| b.id == id) {
-        ShelterCover::Outside
-    } else if obstacles.doors().is_open(id) {
-        ShelterCover::DoorOpen
-    } else {
-        ShelterCover::DoorClosed
-    })
+    Some(
+        if !obstacles
+            .world()
+            .live_bld_at(pos)
+            .is_some_and(|b| b.id == id)
+        {
+            ShelterCover::Outside
+        } else if obstacles.doors().is_open(id) {
+            ShelterCover::DoorOpen
+        } else {
+            ShelterCover::DoorClosed
+        },
+    )
 }
 
 impl ShelterCover {
     pub(crate) fn unsafe_night_notice(self, lang: Language) -> Option<&'static str> {
         match self {
-            Self::Outside => Some(tr(lang, "你還在避難所外，先進屋關門。", "Still outside. Go in and close the shelter door.")),
-            Self::DoorOpen => Some(tr(lang, "避難所的門還開著，先關門。", "The shelter door is open. Close it first.")),
+            Self::Outside => Some(tr(
+                lang,
+                "你還在避難所外，先進屋關門。",
+                "Still outside. Go in and close the shelter door.",
+            )),
+            Self::DoorOpen => Some(tr(
+                lang,
+                "避難所的門還開著，先關門。",
+                "The shelter door is open. Close it first.",
+            )),
             Self::DoorClosed => None,
         }
     }
@@ -803,12 +817,26 @@ mod tests {
         let (id, door) = home_door().unwrap();
         let outside = door.p + door.n * 1.5;
         let inside = door.p - door.n * 1.5;
-        assert_eq!(shelter_cover(&obstacles, outside), Some(ShelterCover::Outside));
-        assert_eq!(shelter_cover(&obstacles, inside), Some(ShelterCover::DoorOpen));
+        assert_eq!(
+            shelter_cover(&obstacles, outside),
+            Some(ShelterCover::Outside)
+        );
+        assert_eq!(
+            shelter_cover(&obstacles, inside),
+            Some(ShelterCover::DoorOpen)
+        );
         obstacles.doors().set_open(id, false);
-        assert_eq!(shelter_cover(&obstacles, inside), Some(ShelterCover::DoorClosed));
-        let shelter = Shelter { home: Some(outside.to_array()), ..default() };
-        assert!(shelter_night_warning(&shelter, &obstacles, outside, false, Language::En).is_none());
+        assert_eq!(
+            shelter_cover(&obstacles, inside),
+            Some(ShelterCover::DoorClosed)
+        );
+        let shelter = Shelter {
+            home: Some(outside.to_array()),
+            ..default()
+        };
+        assert!(
+            shelter_night_warning(&shelter, &obstacles, outside, false, Language::En).is_none()
+        );
         assert!(shelter_night_warning(&shelter, &obstacles, outside, true, Language::En).is_some());
         assert!(shelter_night_warning(&shelter, &obstacles, inside, true, Language::En).is_none());
     }

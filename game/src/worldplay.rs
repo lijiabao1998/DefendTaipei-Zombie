@@ -724,17 +724,24 @@ fn danger_speed(
     };
     let pos = transform.translation.xz();
     let night = is_night(f64::from(campaign.game_min));
-    let exposed = shelter.as_deref().zip(obstacles.as_deref()).and_then(|(s, o)| {
-        crate::outbreak::siege::shelter_night_warning(s, o, pos, night, *lang)
-    });
+    let exposed = shelter
+        .as_deref()
+        .zip(obstacles.as_deref())
+        .and_then(|(s, o)| crate::outbreak::siege::shelter_night_warning(s, o, pos, night, *lang));
     let danger = danger_near(pos, &enemies, night);
-    if (campaign.speed > 1 || campaign.sleeping) && (danger || game.stun > 0.0 || exposed.is_some()) {
+    if (campaign.speed > 1 || campaign.sleeping) && (danger || game.stun > 0.0 || exposed.is_some())
+    {
         campaign.speed = 1;
         campaign.sleeping = false;
         notice.text = if let Some(exposed) = exposed {
             exposed.into()
         } else {
-            tr(*lang, "附近有危險，恢復正常速度。", "Danger nearby. Normal speed restored.").into()
+            tr(
+                *lang,
+                "附近有危險，恢復正常速度。",
+                "Danger nearby. Normal speed restored.",
+            )
+            .into()
         };
     }
     if campaign.sleeping && (input.r#move.length_squared() > 0.0 || input.fire) {

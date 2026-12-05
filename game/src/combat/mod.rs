@@ -529,9 +529,10 @@ fn damage_qa_trace(
 ) {
     for hit in hits.read() {
         let pos = player.single().ok().map(|tf| tf.translation.xz());
-        let cover = obstacles.as_deref().zip(pos).and_then(|(obstacles, pos)| {
-            crate::outbreak::siege::shelter_cover(obstacles, pos)
-        });
+        let cover = obstacles
+            .as_deref()
+            .zip(pos)
+            .and_then(|(obstacles, pos)| crate::outbreak::siege::shelter_cover(obstacles, pos));
         println!(
             "DTDAMAGE minute={:.2} cause={:?} damage={:.1} hp={:.1} pos={pos:?} cover={cover:?}",
             campaign.game_min, hit.cause, hit.dmg, game.hp,
