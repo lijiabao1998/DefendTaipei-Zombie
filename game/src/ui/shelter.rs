@@ -64,8 +64,40 @@ pub(super) enum View {
 #[derive(Resource, Default)]
 pub(super) struct PanelState {
     view: Option<View>,
-    page: usize,
+    /// How far the list is scrolled, in logical pixels.
+    scroll: f32,
+    /// A press that landed in the list: it scrolls when dragged, or fires the
+    /// button under it when released in place.
+    drag: Option<Drag>,
 }
+
+impl PanelState {
+    #[cfg(test)]
+    pub(super) fn showing(view: View) -> Self {
+        Self {
+            view: Some(view),
+            ..default()
+        }
+    }
+
+    fn show(&mut self, view: Option<View>) {
+        if self.view != view {
+            self.scroll = 0.0;
+            self.drag = None;
+        }
+        self.view = view;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Drag {
+    start: Vec2,
+    scroll: f32,
+    moved: f32,
+}
+
+/// A press that moves less than this is a tap, not a scroll.
+const DRAG_SLOP: f32 = 8.0;
 
 #[derive(Component)]
 pub(super) struct SurvivalUiRoot;
@@ -118,35 +150,58 @@ pub(super) struct Widget {
     pub(super) enabled: bool,
     font_size: f32,
     tone: Tone,
+    /// In the scrolling list: `rect` is where it sits before scrolling.
+    pub(super) scrolls: bool,
+    /// Centre the text vertically. Buttons and badges always are.
+    middle: bool,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(super) struct Frame {
     pub(super) panel: Option<ScreenRect>,
     pub(super) widgets: Vec<Widget>,
+    /// Row backgrounds. They scroll with the list when there is one.
     pub(super) cards: Vec<(ScreenRect, bool)>,
+    /// The visible window of the scrolling list.
+    pub(super) list: Option<ScreenRect>,
+    /// Height of everything in the list.
+    pub(super) content_h: f32,
+    /// Applied scroll, already clamped to the content.
+    pub(super) scroll: f32,
+    in_list: bool,
 }
 
 impl Frame {
-    pub(super) fn text(&mut self, rect: ScreenRect, text: String, font_size: f32) {
+    fn push(&mut self, widget: Widget) {
         self.widgets.push(Widget {
+            scrolls: self.in_list,
+            ..widget
+        });
+    }
+
+    pub(super) fn text(&mut self, rect: ScreenRect, text: String, font_size: f32) {
+        self.push(Widget {
             rect,
             text,
             action: None,
             enabled: true,
             font_size,
             tone: Tone::Normal,
+            scrolls: false,
+            middle: false,
         });
     }
 
     pub(super) fn button(&mut self, rect: ScreenRect, text: String, action: Action, enabled: bool) {
-        self.widgets.push(Widget {
+        self.push(Widget {
             rect,
             text,
             action: Some(action),
             enabled,
             font_size: 15.0,
             tone: Tone::Normal,
+            scrolls: false,
+            middle: true,
         });
     }
 
@@ -156,13 +211,119 @@ impl Frame {
         }
     }
 
+    /// Centre the last widget's text vertically.
+    pub(super) fn middle(&mut self) {
+        if let Some(widget) = self.widgets.last_mut() {
+            widget.middle = true;
+        }
+    }
+
+    /// Widgets and cards added until [`Frame::end_list`] scroll inside `rect`.
+    pub(super) fn begin_list(&mut self, rect: ScreenRect) {
+        self.list = Some(rect);
+        self.in_list = true;
+    }
+
+    pub(super) fn end_list(&mut self, content_h: f32, scroll: f32) {
+        self.in_list = false;
+        self.content_h = content_h;
+        self.scroll = scroll.clamp(0.0, self.max_scroll());
+    }
+
+    pub(super) fn max_scroll(&self) -> f32 {
+        self.list
+            .map_or(0.0, |list| (self.content_h - list.height()).max(0.0))
+    }
+
+    /// Where a widget is on screen now, and the part of it that shows.
+    pub(super) fn shown(&self, widget: &Widget) -> Option<ScreenRect> {
+        if !widget.scrolls {
+            return Some(widget.rect);
+        }
+        let list = self.list?;
+        let rect = shift(widget.rect, Vec2::new(0.0, -self.scroll));
+        let shown = ScreenRect {
+            min: rect.min.max(list.min),
+            max: rect.max.min(list.max),
+        };
+        (shown.height() >= 12.0 && shown.width() > 0.0).then_some(shown)
+    }
+
+    pub(super) fn in_list(&self, point: Vec2) -> bool {
+        self.list.is_some_and(|list| list.contains(point))
+    }
+
     fn action_at(&self, point: Vec2) -> Option<Action> {
         self.widgets
             .iter()
             .rev()
-            .find(|widget| widget.enabled && widget.rect.contains(point) && widget.action.is_some())
+            .find(|widget| {
+                widget.enabled
+                    && widget.action.is_some()
+                    && self.shown(widget).is_some_and(|rect| rect.contains(point))
+            })
             .and_then(|widget| widget.action.clone())
     }
+
+    /// Step buttons for the list, for players without a wheel or a drag.
+    /// `Page(n)` scrolls to step `n`; the Android checks page with them.
+    pub(super) fn scroll_buttons(&mut self, up: ScreenRect, down: ScreenRect) {
+        let Some(list) = self.list else { return };
+        let max = self.max_scroll();
+        if max <= 0.0 {
+            return;
+        }
+        let step = scroll_step(list.height());
+        let at = self.scroll / step;
+        let next = (at + 0.001).floor() as usize + 1;
+        let previous = ((at - 0.001).max(0.0).ceil() as usize).saturating_sub(1);
+        self.button(
+            up,
+            "↑".to_owned(),
+            Action::Page(previous),
+            self.scroll > 0.5,
+        );
+        self.button(
+            down,
+            "↓".to_owned(),
+            Action::Page(next),
+            self.scroll < max - 0.5,
+        );
+    }
+
+    /// The scrollbar track and thumb, when the list is longer than its window.
+    pub(super) fn scrollbar(&self) -> Option<(ScreenRect, ScreenRect)> {
+        let list = self.list?;
+        let max = self.max_scroll();
+        if max <= 0.0 {
+            return None;
+        }
+        let panel = self.panel?;
+        let track = ScreenRect::new(panel.max.x - 7.0, list.min.y, 3.0, list.height());
+        let thumb_h = (list.height() * list.height() / self.content_h).max(28.0);
+        let thumb_y = list.min.y + (list.height() - thumb_h) * self.scroll / max;
+        Some((track, ScreenRect::new(track.min.x, thumb_y, 3.0, thumb_h)))
+    }
+
+    /// Everything but the scroll position, so a scroll alone moves nodes.
+    fn same_layout(&self, other: &Self) -> bool {
+        self.panel == other.panel
+            && self.widgets == other.widgets
+            && self.cards == other.cards
+            && self.list == other.list
+            && self.content_h == other.content_h
+    }
+}
+
+pub(super) fn shift(rect: ScreenRect, by: Vec2) -> ScreenRect {
+    ScreenRect {
+        min: rect.min + by,
+        max: rect.max + by,
+    }
+}
+
+pub(super) fn scroll_step(list_h: f32) -> f32 {
+    (list_h * 0.8).max(40.0)
 }
 
 #[derive(Clone)]
@@ -171,6 +332,8 @@ struct Row {
     buttons: Vec<(String, Action, bool)>,
     item_kind: Option<ItemKind>,
     equipped: bool,
+    /// A section title between cards.
+    heading: bool,
 }
 
 impl Row {
@@ -180,21 +343,32 @@ impl Row {
             buttons: Vec::new(),
             item_kind: None,
             equipped: false,
+            heading: false,
+        }
+    }
+
+    fn heading(text: impl Into<String>) -> Self {
+        Self {
+            heading: true,
+            ..Self::text(text)
         }
     }
 
     fn action(text: impl Into<String>, label: &str, action: Action, enabled: bool) -> Self {
         Self {
-            text: text.into(),
             buttons: vec![(label.to_owned(), action, enabled)],
-            item_kind: None,
-            equipped: false,
+            ..Self::text(text)
         }
     }
 }
 
 #[derive(Resource, Default)]
-pub(super) struct RenderCache(Frame);
+pub(super) struct RenderCache {
+    frame: Frame,
+    /// The node that holds the list's rows, moved by scrolling.
+    content: Option<Entity>,
+    thumb: Option<Entity>,
+}
 
 pub(super) fn toolbar_rects(viewport: Vec2) -> [ScreenRect; 5] {
     let insets = safe_insets(viewport);
@@ -294,7 +468,7 @@ fn item_color(kind: ItemKind) -> Color {
 /// report text from those IDs, never reveal later broadcasts or fabricate a
 /// reception timestamp; the displayed time is the report's scheduled time.
 fn journal_rows(campaign: &Campaign, shelter: &Shelter, lang: Language) -> Vec<Row> {
-    let mut rows = vec![Row::text(tr(
+    let mut rows = vec![Row::heading(tr(
         lang,
         "收音機與通報",
         "Radio and public notices",
@@ -307,9 +481,10 @@ fn journal_rows(campaign: &Campaign, shelter: &Shelter, lang: Language) -> Vec<R
     {
         received = true;
         rows.push(Row::text(format!(
-            "{} {} · {:02}:{:02} · {}\n{}",
+            "{} {}{} · {:02}:{:02} · {}\n{}",
             tr(lang, "第", "Day"),
             line.minute / 1440 + 1,
+            tr(lang, " 天", ""),
             line.minute / 60 % 24,
             line.minute % 60,
             line.speaker(lang),
@@ -323,7 +498,7 @@ fn journal_rows(campaign: &Campaign, shelter: &Shelter, lang: Language) -> Vec<R
             "No broadcasts received yet.",
         )));
     }
-    rows.push(Row::text(tr(
+    rows.push(Row::heading(tr(
         lang,
         "避難所每日紀錄",
         "Daily shelter record",
@@ -349,30 +524,52 @@ fn apply_binding_labels(
         return;
     }
     let controls = controls.unwrap_or_else(|| crate::input::ControlPreferences::default_ref());
-    for widget in &mut frame.widgets {
-        let (label, action) = match widget.action.as_ref() {
-            Some(Action::Open(View::Inventory)) => (
-                tr(language, "背包", "Bag"),
-                crate::input::ControlAction::Inventory,
-            ),
-            Some(Action::Open(View::Shelter)) => (
-                tr(language, "避難所", "Shelter"),
-                crate::input::ControlAction::Shelter,
-            ),
-            Some(Action::Open(View::Trade)) => (
-                tr(language, "交易", "Trade"),
-                crate::input::ControlAction::Trade,
-            ),
-            Some(Action::Interact) => (
-                widget
-                    .text
-                    .strip_suffix(" E")
-                    .unwrap_or(tr(language, "互動", "Use")),
-                crate::input::ControlAction::Interact,
-            ),
-            _ => continue,
-        };
-        widget.text = format!("{label} {}", controls.key_label(action));
+    // A phone has no keyboard: its toolbar shows the words alone. So does a
+    // window too narrow for every key to sit on the same line as its word.
+    let fits = |widget: &Widget, text: &str| {
+        let units: f32 = text
+            .chars()
+            .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+            .sum();
+        units * widget.font_size + 12.0 <= widget.rect.width()
+    };
+    let labels: Vec<(usize, String, String)> = frame
+        .widgets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, widget)| {
+            let (label, key) = match widget.action.as_ref() {
+                Some(Action::Pause) => (tr(language, "暫停", "Pause"), "Esc".to_owned()),
+                Some(Action::Open(View::Inventory)) => (
+                    tr(language, "背包", "Bag"),
+                    controls.key_label(crate::input::ControlAction::Inventory),
+                ),
+                Some(Action::Open(View::Shelter)) => (
+                    tr(language, "避難所", "Shelter"),
+                    controls.key_label(crate::input::ControlAction::Shelter),
+                ),
+                Some(Action::Open(View::Trade)) => (
+                    tr(language, "交易", "Trade"),
+                    controls.key_label(crate::input::ControlAction::Trade),
+                ),
+                Some(Action::Interact) => (
+                    widget
+                        .text
+                        .strip_suffix(" E")
+                        .unwrap_or(tr(language, "互動", "Use")),
+                    controls.key_label(crate::input::ControlAction::Interact),
+                ),
+                _ => return None,
+            };
+            Some((index, label.to_owned(), format!("{label} {key}")))
+        })
+        .collect();
+    let keys = !cfg!(target_os = "android")
+        && labels
+            .iter()
+            .all(|(index, _, keyed)| fits(&frame.widgets[*index], keyed));
+    for (index, label, keyed) in labels {
+        frame.widgets[index].text = if keys { keyed } else { label };
     }
 }
 
@@ -380,7 +577,11 @@ fn apply_interaction_label(frame: &mut Frame, hint: Option<&InteractionHint>) {
     if let Some(hint) = hint.filter(|hint| !hint.label.is_empty()) {
         for widget in &mut frame.widgets {
             if widget.action == Some(Action::Interact) {
-                widget.text = format!("{} E", hint.label);
+                widget.text = if cfg!(target_os = "android") {
+                    hint.label.clone()
+                } else {
+                    format!("{} E", hint.label)
+                };
                 widget.font_size = 13.0;
             }
         }
@@ -483,6 +684,7 @@ fn inventory_rows(
         text: tr(lang, "時間速度", "Time speed").to_owned(),
         item_kind: None,
         equipped: false,
+        heading: false,
         buttons: [1, 3, 20]
             .into_iter()
             .map(|speed| {
@@ -497,16 +699,24 @@ fn inventory_rows(
     for (id, count) in inventory.stacks().iter().filter(|(_, n)| *n > 0) {
         let Some(definition) = item(id) else { continue };
         let equipped = inventory.equipped == *id;
+        // The Web's verbs (`main.ts` inventory column).
         let label = if equipped {
             tr(lang, "卸下", "Unequip")
         } else if matches!(definition.kind, ItemKind::Gun | ItemKind::Melee) {
             tr(lang, "裝備", "Equip")
-        } else if definition.raw || definition.id == "cstove" {
-            tr(lang, "烹煮", "Cook")
+        } else if definition.id == "cstove" {
+            tr(lang, "開火煮", "Cook")
+        } else if definition.raw {
+            tr(lang, "煮", "Cook")
         } else if definition.mag > 0 {
             tr(lang, "取出子彈", "Unload")
         } else {
-            tr(lang, "使用", "Use")
+            match definition.kind {
+                ItemKind::Food => tr(lang, "食用", "Eat"),
+                ItemKind::Drink => tr(lang, "飲用", "Drink"),
+                ItemKind::Med => tr(lang, "治療", "Heal"),
+                _ => tr(lang, "使用", "Use"),
+            }
         };
         let usable = definition.usable();
         let text = format!(
@@ -548,10 +758,10 @@ fn shelter_rows(
     let mut rows = Vec::new();
     if !here {
         let home = shelter.home.map_or_else(
-            || tr(lang, "尚未設定住處", "Home not set").to_string(),
+            || tr(lang, "還沒有落腳的地方。", "You have no home yet.").to_string(),
             |home| match lang {
-                Language::ZhTw => format!("住處座標：{:.0}, {:.0}", home[0], home[1]),
-                Language::En => format!("Home: {:.0}, {:.0}", home[0], home[1]),
+                Language::ZhTw => format!("家在你的{}。", bearing(pos, home, lang)),
+                Language::En => format!("Home is {}.", bearing(pos, home, lang)),
             },
         );
         rows.push(Row::text(format!(
@@ -596,6 +806,7 @@ fn shelter_rows(
         ));
         rows.extend(companion_rows(shelter, inventory, outbreak, here, lang));
     }
+    rows.push(Row::heading(tr(lang, "整頓避難所", "Fix up the shelter")));
     for upgrade in [
         Upgrade::Boards,
         Upgrade::Beds,
@@ -630,6 +841,7 @@ fn shelter_rows(
             here && enough && !built,
         ));
     }
+    rows.push(Row::heading(tr(lang, "一起住的人", "Who lives here")));
     for survivor in &shelter.group {
         let status = if survivor.dead {
             tr(lang, "已過世", "Deceased").to_owned()
@@ -677,27 +889,22 @@ fn shelter_rows(
             status
         )));
     }
-    let mut stock = shelter
+    let stock = shelter
         .stash
         .stacks()
         .iter()
         .filter(|(_, count)| *count > 0)
-        .peekable();
-    if stock.peek().is_none() {
-        rows.push(Row::text(tr(
-            lang,
-            "共同存糧：空的",
-            "Shared stockpile: empty",
-        )));
-    }
-    for (id, count) in stock {
-        rows.push(Row::text(format!(
-            "{}: {} ×{}",
-            tr(lang, "存糧", "Stockpile"),
-            item_name(id, lang),
-            count
-        )));
-    }
+        .map(|(id, count)| format!("{} ×{count}", item_name(id, lang)))
+        .collect::<Vec<_>>();
+    rows.push(Row::text(format!(
+        "{}\n{}",
+        tr(lang, "存糧", "Stockpile"),
+        if stock.is_empty() {
+            tr(lang, "空的", "Empty").to_owned()
+        } else {
+            stock.join(tr(lang, "、", ", "))
+        }
+    )));
     rows.push(Row::action(
         tr(
             lang,
@@ -722,10 +929,9 @@ fn trade_rows(shelter: &Shelter, inventory: &Inventory, pos: [f32; 2], lang: Lan
         )));
         for spot in TRADE_SPOTS {
             rows.push(Row::text(format!(
-                "{}: {:.0}, {:.0}",
+                "{}\n{}",
                 spot.name(lang),
-                spot.pos[0],
-                spot.pos[1]
+                bearing(pos, spot.pos, lang)
             )));
         }
     }
@@ -736,6 +942,7 @@ fn trade_rows(shelter: &Shelter, inventory: &Inventory, pos: [f32; 2], lang: Lan
             text: format!("{} ×{}", item_name(id, lang), inventory.count(id)),
             item_kind: item(id).map(|d| d.kind),
             equipped: false,
+            heading: false,
             buttons: vec![
                 (
                     format!("{} {}", tr(lang, "買", "Buy"), buy),
@@ -789,36 +996,183 @@ fn moral_rows(inventory: &Inventory, lang: Language) -> Vec<Row> {
     ]
 }
 
-fn row_height(row: &Row, width: f32) -> f32 {
-    let badge_w = if row.item_kind.is_some() { 42.0 } else { 0.0 };
-    let available = (width - row.buttons.len() as f32 * 77.0 - badge_w - 16.0).max(60.0);
-    let lines: f32 = row
-        .text
-        .split('\n')
+/// Which way and how far, for a survivor without a map open.
+fn bearing(from: [f32; 2], to: [f32; 2], lang: Language) -> String {
+    let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
+    let distance = dx.hypot(dz);
+    if distance < 8.0 {
+        return tr(lang, "就在附近", "close by").to_owned();
+    }
+    // The survivor map puts north up: −z is north, +x is east.
+    let turn = (dx.atan2(-dz).to_degrees() + 360.0 + 22.5) % 360.0;
+    let (zh, en) = [
+        ("北", "north"),
+        ("東北", "north-east"),
+        ("東", "east"),
+        ("東南", "south-east"),
+        ("南", "south"),
+        ("西南", "south-west"),
+        ("西", "west"),
+        ("西北", "north-west"),
+    ][(turn / 45.0) as usize % 8];
+    let metres = ((distance / 10.0).round() * 10.0) as u32;
+    match lang {
+        Language::ZhTw => format!("{zh}方，約 {metres} 公尺"),
+        Language::En => format!("{metres} m {en}"),
+    }
+}
+
+/// Wrapped lines of `text` at `font` px in `width`, with full-width CJK.
+fn wrapped_lines(text: &str, font: f32, width: f32) -> f32 {
+    text.split('\n')
         .map(|line| {
             let units: f32 = line
                 .chars()
-                .map(|ch| if ch.is_ascii() { 0.57 } else { 1.0 })
+                .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
                 .sum();
-            (units * 15.0 / available).ceil().max(1.0)
+            (units * font / width.max(40.0)).ceil().max(1.0)
         })
-        .sum();
-    (lines * 19.0 + 16.0).max(52.0)
+        .sum()
 }
 
-fn pages(rows: Vec<Row>, width: f32, height: f32) -> Vec<Vec<(Row, f32)>> {
-    let mut result = vec![Vec::new()];
-    let mut used = 0.0;
-    for row in rows {
-        let h = row_height(&row, width).min(height.max(1.0));
-        if used + h > height && !result.last().unwrap().is_empty() {
-            result.push(Vec::new());
-            used = 0.0;
-        }
-        result.last_mut().unwrap().push((row, h));
-        used += h;
+const BUTTON_W: f32 = 72.0;
+const BUTTON_GAP: f32 = 5.0;
+const BADGE_W: f32 = 42.0;
+const TITLE_LINE: f32 = 19.0;
+const DETAIL_LINE: f32 = 16.0;
+const HEADING_H: f32 = 34.0;
+
+/// Three or more buttons (the time speeds) are narrower, so the label keeps
+/// room for a word.
+fn button_w(row: &Row) -> f32 {
+    if row.buttons.len() >= 3 {
+        return 52.0;
     }
-    result
+    // Room for a longer label such as 裝飲用水 at the button's 15 px.
+    let label = row
+        .buttons
+        .iter()
+        .map(|(label, _, _)| {
+            label
+                .chars()
+                .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+                .sum::<f32>()
+        })
+        .fold(0.0, f32::max);
+    (label * 15.0 + 20.0).clamp(BUTTON_W, 112.0)
+}
+
+fn text_width(row: &Row, width: f32) -> f32 {
+    let buttons = row.buttons.len() as f32 * (button_w(row) + BUTTON_GAP);
+    let badge = if row.item_kind.is_some() {
+        BADGE_W
+    } else {
+        0.0
+    };
+    // Node padding is 4 px each side.
+    (width - buttons - badge - 18.0).max(40.0)
+}
+
+/// A card's height from the fonts it is drawn in: a 14 px title over 12 px
+/// details, or one 15 px block.
+fn row_height(row: &Row, width: f32) -> f32 {
+    if row.heading {
+        return HEADING_H;
+    }
+    let text_w = text_width(row, width);
+    match row.text.split_once('\n') {
+        Some((title, detail)) => (12.0
+            + wrapped_lines(title, 14.0, text_w) * TITLE_LINE
+            + wrapped_lines(detail, 12.0, text_w) * DETAIL_LINE
+            + 10.0)
+            .max(52.0),
+        None => (wrapped_lines(&row.text, 15.0, text_w) * 20.0 + 16.0).max(52.0),
+    }
+}
+
+/// Lays `rows` out top to bottom from `top`; returns the content height.
+fn list_rows(frame: &mut Frame, rows: &[Row], x: f32, width: f32, top: f32, lang: Language) -> f32 {
+    let mut y = top;
+    for row in rows {
+        let height = row_height(row, width);
+        if row.heading {
+            frame.text(
+                ScreenRect::new(x + 2.0, y + 6.0, width - 4.0, height - 8.0),
+                row.text.clone(),
+                15.0,
+            );
+            frame.tone(Tone::Heading);
+            frame.middle();
+            y += height;
+            continue;
+        }
+        let bw = button_w(row);
+        let action_width = row.buttons.len() as f32 * (bw + BUTTON_GAP);
+        frame.cards.push((
+            ScreenRect::new(x, y + 1.0, width, height - 5.0),
+            row.equipped,
+        ));
+        let badge_w = if row.item_kind.is_some() {
+            BADGE_W
+        } else {
+            0.0
+        };
+        if let Some(kind) = row.item_kind {
+            frame.text(
+                ScreenRect::new(x + 5.0, y + 9.0, 32.0, 32.0),
+                item_badge(kind, lang).to_owned(),
+                13.0,
+            );
+            frame.tone(Tone::Badge(kind));
+        }
+        let text_x = x + badge_w + 3.0;
+        let text_w = (width - action_width - badge_w - 6.0).max(1.0);
+        if let Some((title, detail)) = row.text.split_once('\n') {
+            let title_h = wrapped_lines(title, 14.0, text_width(row, width)) * TITLE_LINE;
+            frame.text(
+                ScreenRect::new(text_x, y + 4.0, text_w, title_h + 8.0),
+                title.to_owned(),
+                14.0,
+            );
+            frame.text(
+                ScreenRect::new(
+                    text_x,
+                    y + 4.0 + title_h + 2.0,
+                    text_w,
+                    (height - title_h - 12.0).max(DETAIL_LINE + 8.0),
+                ),
+                detail.to_owned(),
+                12.0,
+            );
+            frame.tone(Tone::Muted);
+        } else {
+            frame.text(
+                ScreenRect::new(text_x, y + 1.0, text_w, height - 5.0),
+                row.text.clone(),
+                15.0,
+            );
+            if wrapped_lines(&row.text, 15.0, text_width(row, width)) <= 1.0 {
+                frame.middle();
+            }
+        }
+        let button_h = (height - 12.0).clamp(36.0, 44.0);
+        let button_y = y + 1.0 + (height - 5.0 - button_h) * 0.5;
+        for (i, (label, action, enabled)) in row.buttons.iter().enumerate() {
+            frame.button(
+                ScreenRect::new(
+                    x + width - action_width + BUTTON_GAP + i as f32 * (bw + BUTTON_GAP),
+                    button_y,
+                    bw,
+                    button_h,
+                ),
+                label.clone(),
+                action.clone(),
+                *enabled,
+            );
+        }
+        y += height;
+    }
+    y - top
 }
 
 fn view_name(view: View, lang: Language) -> &'static str {
@@ -979,7 +1333,7 @@ fn make_frame(
     if state.view == Some(View::Scavenge) {
         return super::scavenge::make_frame(
             viewport,
-            state.page,
+            state.scroll,
             extras.loot,
             inventory,
             lang,
@@ -1040,16 +1394,16 @@ fn make_frame(
 
     let panel = panel_rect(viewport);
     frame.panel = Some(panel);
+    // A phone on its side: one summary line, the status beside the buttons.
+    let compact = panel.height() < 480.0;
     let x = panel.min.x + 10.0;
     let width = (panel.width() - 20.0).max(1.0);
     let header_y = panel.min.y + 8.0;
     let title = match view {
-        View::Shelter => format!(
-            "{} · {} {}",
-            view_name(view, lang),
-            tr(lang, "第", "Day"),
-            shelter.day
-        ),
+        View::Shelter => match lang {
+            Language::ZhTw => format!("避難所・第 {} 天", shelter.day),
+            Language::En => format!("Shelter · Day {}", shelter.day),
+        },
         View::Trade => trade_at(pos).map_or_else(
             || view_name(view, lang).to_string(),
             |i| TRADE_SPOTS[i].name(lang).to_string(),
@@ -1066,6 +1420,7 @@ fn make_frame(
         23.0,
     );
     frame.tone(Tone::Heading);
+    frame.middle();
     frame.button(
         ScreenRect::new(x + width - 64.0, header_y, 64.0, 42.0),
         tr(lang, "關閉", "Close").to_owned(),
@@ -1103,57 +1458,70 @@ fn make_frame(
                 needs.fatigue
             ),
             Language::En => format!(
-                "{:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}",
+                "Pack {:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}",
                 inventory.weight(),
                 needs.hunger,
                 needs.thirst,
                 needs.fatigue
             ),
         },
-        View::Shelter => match lang {
-            Language::ZhTw => format!(
-                "心情 {} · 緊縮 ×{:.2} · 良心 {}\n{}",
-                shelter.avg_mood(),
-                shelter.scarcity,
-                shelter.karma,
-                shelter.event
-            ),
-            Language::En => format!(
-                "Morale {} · Scarcity ×{:.2} · Conscience {}\n{}",
-                shelter.avg_mood(),
-                shelter.scarcity,
-                shelter.karma,
-                shelter.event
-            ),
-        },
+        // The Web's own line (`main.ts` openSurv).
+        View::Shelter => {
+            let line = match lang {
+                Language::ZhTw => format!(
+                    "平均心情 {} · 物資緊縮 ×{:.2} · 良心 {}",
+                    shelter.avg_mood(),
+                    shelter.scarcity,
+                    shelter.karma
+                ),
+                Language::En => format!(
+                    "Average morale {} · Supply scarcity ×{:.2} · Conscience {}",
+                    shelter.avg_mood(),
+                    shelter.scarcity,
+                    shelter.karma
+                ),
+            };
+            if shelter.event.is_empty() {
+                line
+            } else {
+                format!("{}\n{line}", shelter.event)
+            }
+        }
         View::Trade => match lang {
             Language::ZhTw => format!(
-                "長樂菸 ×{} · 緊縮 ×{:.2} · 標價單位：包菸",
+                "你有 長樂菸 ×{}。今天的行情（物資緊縮 ×{:.2}），以包菸計價。",
                 inventory.count("cig"),
                 shelter.scarcity
             ),
             Language::En => format!(
-                "Cigarettes ×{} · Scarcity ×{:.2} · Prices in packs",
+                "You have Changle cigarettes ×{}. Today's prices (supply scarcity ×{:.2}), in packs.",
                 inventory.count("cig"),
                 shelter.scarcity
             ),
         },
-        View::Journal => tr(
-            lang,
-            "已收到的通報與每日紀錄。開啟面板時，世界仍在運作。",
-            "Received broadcasts and daily records. The world keeps running while this panel is open.",
-        )
-        .to_string(),
-        View::Moral | View::Scavenge | View::Talk => String::new(),
+        View::Journal | View::Moral | View::Scavenge | View::Talk => String::new(),
     };
     if !summary.is_empty() {
-        frame.text(ScreenRect::new(x, y, width, 44.0), summary, 14.0);
+        if compact {
+            frame.text(
+                ScreenRect::new(x, y, width, 24.0),
+                summary.replace('\n', " · "),
+                13.0,
+            );
+            frame.middle();
+            y += 26.0;
+        } else {
+            frame.text(ScreenRect::new(x, y, width, 44.0), summary, 14.0);
+            y += 48.0;
+        }
         frame.tone(Tone::Muted);
-        y += 48.0;
     }
     let footer_y = panel.max.y - 52.0;
-    let status_y = footer_y - 42.0;
-    let available_h = (status_y - y - 4.0).max(42.0);
+    let list_bottom = if compact {
+        footer_y - 4.0
+    } else {
+        footer_y - 46.0
+    };
     let rows = match view {
         View::Inventory => inventory_rows(inventory, campaign, lang, extras.door),
         View::Shelter => shelter_rows(shelter, inventory, pos, lang, &extras),
@@ -1163,71 +1531,10 @@ fn make_frame(
         View::Journal => journal_rows(campaign, shelter, lang),
         View::Scavenge => Vec::new(),
     };
-    let pages = pages(rows, width, available_h);
-    let page = state.page.min(pages.len() - 1);
-    for (row, height) in &pages[page] {
-        let action_width = row.buttons.len() as f32 * 77.0;
-        frame.cards.push((
-            ScreenRect::new(x, y + 1.0, width, *height - 5.0),
-            row.equipped,
-        ));
-        let badge_w = if row.item_kind.is_some() { 42.0 } else { 0.0 };
-        if let Some(kind) = row.item_kind {
-            frame.text(
-                ScreenRect::new(x + 5.0, y + 8.0, 32.0, 32.0),
-                item_badge(kind, lang).to_owned(),
-                13.0,
-            );
-            frame.tone(Tone::Badge(kind));
-        }
-        let text_x = x + badge_w + 3.0;
-        let text_w = (width - action_width - badge_w - 10.0).max(1.0);
-        if let Some((title, detail)) = row.text.split_once('\n') {
-            // The source inventory distinguishes names from metadata. Keep the
-            // whole text in the pagination estimate, then style the two levels.
-            let title_h = if title.chars().count() as f32 * 15.0 > text_w {
-                40.0
-            } else {
-                23.0
-            };
-            frame.text(
-                ScreenRect::new(text_x, y + 3.0, text_w, title_h),
-                title.to_owned(),
-                14.0,
-            );
-            frame.text(
-                ScreenRect::new(
-                    text_x,
-                    y + 3.0 + title_h,
-                    text_w,
-                    (*height - title_h - 10.0).max(16.0),
-                ),
-                detail.to_owned(),
-                12.0,
-            );
-            frame.tone(Tone::Muted);
-        } else {
-            frame.text(
-                ScreenRect::new(text_x, y + 1.0, text_w, *height - 5.0),
-                row.text.clone(),
-                15.0,
-            );
-        }
-        for (i, (label, action, enabled)) in row.buttons.iter().enumerate() {
-            frame.button(
-                ScreenRect::new(
-                    x + width - action_width + i as f32 * 77.0,
-                    y + 4.0,
-                    72.0,
-                    (*height - 12.0).max(36.0),
-                ),
-                label.clone(),
-                action.clone(),
-                *enabled,
-            );
-        }
-        y += height;
-    }
+    let list = ScreenRect::new(x, y, width, (list_bottom - y).max(42.0));
+    frame.begin_list(list);
+    let content_h = list_rows(&mut frame, &rows, x, width, y, lang);
+    frame.end_list(content_h, state.scroll);
     let status = if let Some(error) = &save.error {
         error.clone()
     } else if !notice.text.is_empty() {
@@ -1235,32 +1542,48 @@ fn make_frame(
     } else {
         save.notice.clone()
     };
-    frame.text(ScreenRect::new(x, status_y, width, 38.0), status, 13.0);
-    frame.tone(Tone::Muted);
+    let arrow_w = 52.0;
+    let scrollable = frame.max_scroll() > 0.0;
+    frame.scroll_buttons(
+        ScreenRect::new(x, footer_y, arrow_w, 42.0),
+        ScreenRect::new(x + arrow_w + 5.0, footer_y, arrow_w, 42.0),
+    );
+    let saves = view != View::Moral && view != View::Talk;
     let nav_w = (width * 0.24).min(110.0);
-    frame.button(
-        ScreenRect::new(x, footer_y, nav_w, 42.0),
-        tr(lang, "上一頁", "Previous").to_owned(),
-        Action::Page(page.saturating_sub(1)),
-        page > 0,
-    );
-    frame.text(
-        ScreenRect::new(x + nav_w, footer_y, width - nav_w * 3.0 - 10.0, 42.0),
-        format!("{} / {}", page + 1, pages.len()),
-        15.0,
-    );
-    frame.button(
-        ScreenRect::new(x + width - nav_w * 2.0 - 5.0, footer_y, nav_w, 42.0),
-        tr(lang, "下一頁", "Next").to_owned(),
-        Action::Page(page + 1),
-        page + 1 < pages.len(),
-    );
-    frame.button(
-        ScreenRect::new(x + width - nav_w, footer_y, nav_w, 42.0),
-        tr(lang, "儲存", "Save").to_owned(),
-        Action::Save,
-        view != View::Moral && view != View::Talk,
-    );
+    if compact {
+        let left = if scrollable {
+            x + arrow_w * 2.0 + 14.0
+        } else {
+            x
+        };
+        let right = if saves {
+            x + width - nav_w - 8.0
+        } else {
+            x + width
+        };
+        frame.text(
+            ScreenRect::new(left, footer_y, (right - left).max(1.0), 42.0),
+            status,
+            12.0,
+        );
+        frame.middle();
+    } else {
+        frame.text(
+            ScreenRect::new(x, footer_y - 42.0, width, 38.0),
+            status,
+            13.0,
+        );
+        frame.middle();
+    }
+    frame.tone(Tone::Muted);
+    if saves {
+        frame.button(
+            ScreenRect::new(x + width - nav_w, footer_y, nav_w, 42.0),
+            tr(lang, "儲存", "Save").to_owned(),
+            Action::Save,
+            true,
+        );
+    }
     frame
 }
 
@@ -1284,6 +1607,41 @@ pub(super) struct PanelWorld<'w, 's> {
     outbreak: Option<ResMut<'w, crate::outbreak::OutbreakState>>,
 }
 
+/// What scrolls a panel's list: the wheel, and a held mouse or finger.
+#[derive(SystemParam)]
+pub(super) struct PanelPointer<'w, 's> {
+    mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
+    touches: Option<Res<'w, Touches>>,
+    wheel: MessageReader<'w, 's, bevy::input::mouse::MouseWheel>,
+    map: Option<Res<'w, crate::worldmap::MapOpen>>,
+}
+
+impl PanelPointer<'_, '_> {
+    fn held(&self) -> bool {
+        self.mouse
+            .as_ref()
+            .is_some_and(|mouse| mouse.pressed(MouseButton::Left))
+            || self
+                .touches
+                .as_ref()
+                .is_some_and(|touches| touches.iter().next().is_some())
+    }
+
+    fn position(&self, window: Option<&Window>) -> Option<Vec2> {
+        if self.mouse.as_ref().is_some_and(|mouse| {
+            mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left)
+        }) {
+            return window.and_then(Window::cursor_position);
+        }
+        let touches = self.touches.as_ref()?;
+        touches
+            .iter()
+            .next()
+            .or_else(|| touches.iter_just_released().next())
+            .map(|touch| touch.position())
+    }
+}
+
 pub(super) fn drive_panels(
     flow: Res<State<GameFlow>>,
     pause: Res<PauseOpen>,
@@ -1298,9 +1656,9 @@ pub(super) fn drive_panels(
     mut world_actions: MessageWriter<WorldAction>,
     mut saves: MessageWriter<SaveGame>,
     mut pauses: MessageWriter<TogglePause>,
-    map: Option<Res<crate::worldmap::MapOpen>>,
     mut sound: MessageWriter<SfxEvent>,
     mut talk_choices: MessageWriter<crate::dialogue::DialogueChosen>,
+    mut pointer: PanelPointer,
 ) {
     let PanelWorld {
         player,
@@ -1325,20 +1683,20 @@ pub(super) fn drive_panels(
     });
     let previous_view = state.view;
     if flow.get() != &GameFlow::Playing || pause.0 {
-        state.view = None;
+        state.show(None);
         scavenge.target = None;
         modal.open = false;
         opens.clear();
         return;
     }
-    if map.as_ref().is_some_and(|m| m.0) && opens.is_empty() {
-        state.view = None;
+    if pointer.map.as_ref().is_some_and(|m| m.0) && opens.is_empty() {
+        state.show(None);
         scavenge.target = None;
         modal.open = true;
         return;
     }
     for open in opens.read() {
-        state.view = match open.0 {
+        let view = match open.0 {
             PanelKind::Inventory => Some(View::Inventory),
             PanelKind::Shelter => Some(View::Shelter),
             PanelKind::Trade => Some(View::Trade),
@@ -1346,21 +1704,21 @@ pub(super) fn drive_panels(
             PanelKind::Scavenge => scavenge.target.as_ref().map(|_| View::Scavenge),
             PanelKind::Close => None,
         };
-        state.page = 0;
+        // Another container is a new list even in the same view.
+        state.show(None);
+        state.show(view);
     }
     if prompt.0.is_some() && state.view != Some(View::Moral) {
-        state.view = Some(View::Moral);
-        state.page = 0;
+        state.show(Some(View::Moral));
     } else if prompt.0.is_none() && state.view == Some(View::Moral) {
-        state.view = None;
+        state.show(None);
     }
     if prompt.0.is_none() {
         if dialogue.0.is_some() && state.view != Some(View::Talk) {
-            state.view = Some(View::Talk);
-            state.page = 0;
+            state.show(Some(View::Talk));
             scavenge.target = None;
         } else if dialogue.0.is_none() && state.view == Some(View::Talk) {
-            state.view = None;
+            state.show(None);
         }
     }
     let viewport = windows
@@ -1393,17 +1751,72 @@ pub(super) fn drive_panels(
     );
     apply_interaction_label(&mut frame, hint.as_deref());
     apply_binding_labels(&mut frame, controls.as_deref(), *lang);
-    let mut action = consumed.points.iter().find_map(|point| {
-        frame.action_at(*point).or_else(|| {
-            (state.view.is_none()
-                && campaign.notice_t > 0.0
-                && geometry
-                    .as_ref()
-                    .and_then(|g| g.banner)
-                    .is_some_and(|rect| rect.contains(*point)))
-            .then_some(Action::Open(View::Journal))
-        })
-    });
+    // A press in the list waits: dragged, it scrolls; released in place, it
+    // presses what is under it. Everything else acts on the press.
+    let mut action = None;
+    for point in &consumed.points {
+        if state.view.is_some() && frame.in_list(*point) {
+            state.drag = Some(Drag {
+                start: *point,
+                scroll: frame.scroll,
+                moved: 0.0,
+            });
+            continue;
+        }
+        if action.is_none() {
+            action = frame.action_at(*point).or_else(|| {
+                (state.view.is_none()
+                    && campaign.notice_t > 0.0
+                    && geometry
+                        .as_ref()
+                        .and_then(|g| g.banner)
+                        .is_some_and(|rect| rect.contains(*point)))
+                .then_some(Action::Open(View::Journal))
+            });
+        }
+    }
+    let window = windows.iter().next();
+    let mut scroll = frame.scroll;
+    let max_scroll = frame.max_scroll();
+    if let Some(mut drag) = state.drag {
+        if let Some(at) = pointer.position(window) {
+            let dy = at.y - drag.start.y;
+            drag.moved = drag.moved.max(dy.abs());
+            if drag.moved > DRAG_SLOP {
+                scroll = drag.scroll - dy;
+            }
+        }
+        if pointer.held() {
+            state.drag = Some(drag);
+        } else {
+            state.drag = None;
+            if drag.moved <= DRAG_SLOP && action.is_none() {
+                action = frame.action_at(drag.start);
+            }
+        }
+    }
+    if let Some(list) = frame.list {
+        let over = window
+            .and_then(Window::cursor_position)
+            .is_some_and(|at| frame.panel.is_some_and(|panel| panel.contains(at)));
+        for wheel in pointer.wheel.read() {
+            if over {
+                scroll -= match wheel.unit {
+                    bevy::input::mouse::MouseScrollUnit::Line => wheel.y * 48.0,
+                    bevy::input::mouse::MouseScrollUnit::Pixel => wheel.y,
+                };
+            }
+        }
+        if keys.just_pressed(KeyCode::PageDown) {
+            scroll += scroll_step(list.height());
+        }
+        if keys.just_pressed(KeyCode::PageUp) {
+            scroll -= scroll_step(list.height());
+        }
+    } else {
+        pointer.wheel.clear();
+    }
+    state.scroll = scroll.clamp(0.0, max_scroll);
     if state.view.is_some() && keys.just_pressed(KeyCode::Escape) {
         keys.clear_just_pressed(KeyCode::Escape);
         action = Some(Action::Close);
@@ -1432,8 +1845,7 @@ pub(super) fn drive_panels(
     let buying = matches!(action, Some(Action::Buy(_)));
     match action {
         Some(Action::Open(view)) => {
-            state.view = Some(view);
-            state.page = 0;
+            state.show(Some(view));
             sound.write(SfxEvent::Ui { confirm: false });
         }
         Some(Action::Close) => {
@@ -1443,14 +1855,18 @@ pub(super) fn drive_panels(
             if state.view == Some(View::Talk) {
                 dialogue.0 = None;
             }
-            state.view = None;
+            state.show(None);
             sound.write(SfxEvent::Ui { confirm: false });
         }
-        Some(Action::Page(page)) => {
-            if state.page != page {
+        Some(Action::Page(step)) => {
+            let to = frame
+                .list
+                .map_or(0.0, |list| step as f32 * scroll_step(list.height()))
+                .min(max_scroll);
+            if to != state.scroll {
                 sound.write(SfxEvent::Ui { confirm: false });
             }
-            state.page = page;
+            state.scroll = to;
         }
         Some(Action::Deposit) => {
             notice.text = match shelter.deposit(&mut inventory, pos) {
@@ -1507,7 +1923,7 @@ pub(super) fn drive_panels(
         }
         Some(Action::Sleep) => {
             world_actions.write(WorldAction::Sleep);
-            state.view = None;
+            state.show(None);
         }
         Some(Action::FillWater) => {
             world_actions.write(WorldAction::FillWater);
@@ -1523,12 +1939,12 @@ pub(super) fn drive_panels(
             saves.write(SaveGame);
         }
         Some(Action::Pause) => {
-            state.view = None;
+            state.show(None);
             pauses.write(TogglePause);
         }
         Some(Action::Moral(choice)) => {
             world_actions.write(WorldAction::Moral(choice));
-            state.view = None;
+            state.show(None);
         }
         Some(Action::Talk(index)) => {
             if let Some(option) = dialogue
@@ -1540,7 +1956,7 @@ pub(super) fn drive_panels(
                 talk_choices.write(crate::dialogue::DialogueChosen(option.key));
                 sound.write(SfxEvent::Ui { confirm: true });
             }
-            state.view = None;
+            state.show(None);
         }
         Some(Action::Loot(take)) => {
             if let Some(target) = &scavenge.target {
@@ -1667,6 +2083,7 @@ pub(super) fn render_panels(
     world: PanelRenderWorld,
     roots: Query<Entity, With<SurvivalUiRoot>>,
     mut cache: ResMut<RenderCache>,
+    mut nodes: Query<&mut Node>,
 ) {
     let PanelRenderWorld {
         shelter,
@@ -1723,13 +2140,30 @@ pub(super) fn render_panels(
         };
     apply_interaction_label(&mut frame, hint.as_deref());
     apply_binding_labels(&mut frame, controls.as_deref(), *lang);
-    if cache.0 == frame && (!roots.is_empty() || frame.widgets.is_empty()) {
+    let built = !roots.is_empty() || frame.widgets.is_empty();
+    if built && cache.frame == frame {
+        return;
+    }
+    if built && cache.frame.same_layout(&frame) {
+        // Only the scroll moved: slide the rows and the thumb.
+        if let Some(mut node) = cache.content.and_then(|id| nodes.get_mut(id).ok()) {
+            node.top = px(-frame.scroll);
+        }
+        if let (Some(mut node), Some((_, thumb))) = (
+            cache.thumb.and_then(|id| nodes.get_mut(id).ok()),
+            frame.scrollbar(),
+        ) {
+            node.top = px(thumb.min.y);
+        }
+        cache.frame.scroll = frame.scroll;
         return;
     }
     for entity in &roots {
         commands.entity(entity).despawn();
     }
-    cache.0 = frame.clone();
+    cache.frame = frame.clone();
+    cache.content = None;
+    cache.thumb = None;
     if frame.widgets.is_empty() {
         return;
     }
@@ -1737,11 +2171,23 @@ pub(super) fn render_panels(
         .iter()
         .next()
         .map_or(Vec2::new(1280.0, 720.0), |window| window.size());
-    let buttons: Vec<_> = frame.widgets.iter().filter_map(|widget| widget.action.as_ref().map(|action| serde_json::json!({"action":format!("{action:?}"),"rect":[widget.rect.min.x,widget.rect.min.y,widget.rect.max.x,widget.rect.max.y],"enabled":widget.enabled}))).collect();
+    let buttons: Vec<_> = frame
+        .widgets
+        .iter()
+        .filter_map(|widget| {
+            let action = widget.action.as_ref()?;
+            let rect = frame.shown(widget)?;
+            Some(serde_json::json!({"action":format!("{action:?}"),"rect":[rect.min.x,rect.min.y,rect.max.x,rect.max.y],"enabled":widget.enabled}))
+        })
+        .collect();
     println!(
         "DTPANEL layout={}",
         serde_json::json!({"viewport":[viewport.x,viewport.y],"view":format!("{:?}",state.view),"buttons":buttons})
     );
+    let panel_open = frame.panel.is_some();
+    let font = font.0.clone();
+    let mut content = None;
+    let mut thumb = None;
     commands
         .spawn((
             SurvivalUiRoot,
@@ -1754,52 +2200,135 @@ pub(super) fn render_panels(
                 height: percent(100.0),
                 ..default()
             },
-            GlobalZIndex(if frame.panel.is_some() { 60 } else { 25 }),
+            GlobalZIndex(if panel_open { 60 } else { 25 }),
             Pickable::IGNORE,
         ))
         .with_children(|parent| {
             if let Some(panel) = frame.panel {
                 parent.spawn((
                     node_at(panel),
-                    BackgroundColor(Color::srgb(0.055, 0.065, 0.07)),
+                    BackgroundColor(Color::srgba(0.045, 0.054, 0.058, 0.97)),
                     BorderColor::all(Color::srgb(0.5, 0.43, 0.25)),
                 ));
             }
-            for (rect, selected) in frame.cards {
+            for widget in frame.widgets.iter().filter(|widget| !widget.scrolls) {
+                spawn_widget(parent, widget, Vec2::ZERO, panel_open, &font);
+            }
+            let Some(list) = frame.list else { return };
+            parent
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(list.min.x),
+                        top: px(list.min.y),
+                        width: px(list.width()),
+                        height: px(list.height()),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|clip| {
+                    let mut rows = clip.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(0.0),
+                            top: px(-frame.scroll),
+                            width: percent(100.0),
+                            height: px(frame.content_h.max(list.height())),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                    content = Some(rows.id());
+                    let origin = -list.min;
+                    rows.with_children(|rows| {
+                        for (rect, selected) in &frame.cards {
+                            rows.spawn((
+                                node_at(shift(*rect, origin)),
+                                BackgroundColor(if *selected {
+                                    Color::srgb(0.20, 0.20, 0.15)
+                                } else {
+                                    Color::srgb(0.105, 0.122, 0.13)
+                                }),
+                                BorderColor::all(if *selected {
+                                    Color::srgb(0.62, 0.51, 0.29)
+                                } else {
+                                    Color::srgba(0.24, 0.27, 0.26, 0.55)
+                                }),
+                                Pickable::IGNORE,
+                            ));
+                        }
+                        for widget in frame.widgets.iter().filter(|widget| widget.scrolls) {
+                            spawn_widget(rows, widget, origin, panel_open, &font);
+                        }
+                    });
+                });
+            if let Some((track, bar)) = frame.scrollbar() {
                 parent.spawn((
-                    node_at(rect),
-                    BackgroundColor(if selected {
-                        Color::srgb(0.20, 0.20, 0.15)
-                    } else {
-                        Color::srgb(0.105, 0.122, 0.13)
-                    }),
-                    BorderColor::all(if selected {
-                        Color::srgb(0.62, 0.51, 0.29)
-                    } else {
-                        Color::srgba(0.24, 0.27, 0.26, 0.55)
-                    }),
+                    node_at(track),
+                    BackgroundColor(Color::srgba(0.32, 0.33, 0.30, 0.35)),
+                    BorderColor::all(Color::NONE),
                     Pickable::IGNORE,
                 ));
-            }
-            for widget in frame.widgets {
-                let button = widget.action.is_some();
-                let (bg, border, text_color) = widget_colors(&widget, frame.panel.is_some());
-                parent.spawn((
-                    node_at(widget.rect),
-                    BackgroundColor(bg),
-                    BorderColor::all(border),
-                    Text::new(widget.text),
-                    TextFont::from_font_size(FontSize::Px(widget.font_size))
-                        .with_font(font.0.clone()),
-                    TextColor(text_color),
-                    TextLayout::justify(if button || matches!(widget.tone, Tone::Badge(_)) {
-                        Justify::Center
-                    } else {
-                        Justify::Left
-                    }),
-                ));
+                thumb = Some(
+                    parent
+                        .spawn((
+                            Node {
+                                padding: UiRect::ZERO,
+                                border: UiRect::ZERO,
+                                ..node_at(bar)
+                            },
+                            BackgroundColor(Color::srgba(0.82, 0.68, 0.40, 0.85)),
+                            Pickable::IGNORE,
+                        ))
+                        .id(),
+                );
             }
         });
+    cache.content = content;
+    cache.thumb = thumb;
+}
+
+/// A widget's box, with its text in a child so it can sit in the middle.
+fn spawn_widget(
+    parent: &mut ChildSpawnerCommands,
+    widget: &Widget,
+    offset: Vec2,
+    panel: bool,
+    font: &Handle<Font>,
+) {
+    let centred = widget.action.is_some() || matches!(widget.tone, Tone::Badge(_));
+    let (bg, border, text_color) = widget_colors(widget, panel);
+    let mut node = node_at(shift(widget.rect, offset));
+    node.justify_content = if centred {
+        JustifyContent::Center
+    } else {
+        JustifyContent::FlexStart
+    };
+    node.align_items = if centred || widget.middle {
+        AlignItems::Center
+    } else {
+        AlignItems::FlexStart
+    };
+    parent
+        .spawn((node, BackgroundColor(bg), BorderColor::all(border)))
+        .with_child((
+            Node {
+                width: if centred { Val::Auto } else { percent(100.0) },
+                max_width: percent(100.0),
+                ..default()
+            },
+            Text::new(widget.text.clone()),
+            TextFont::from_font_size(FontSize::Px(widget.font_size)).with_font(font.clone()),
+            TextColor(text_color),
+            TextLayout::justify(if centred {
+                Justify::Center
+            } else {
+                Justify::Left
+            }),
+            Pickable::IGNORE,
+        ));
 }
 
 fn node_at(rect: ScreenRect) -> Node {
@@ -1857,17 +2386,16 @@ mod tests {
                     assert!(!rect.intersects(*other));
                 }
             }
-            let available = panel_rect(viewport).height() - 250.0;
-            let rows = (0..31)
+            let rows: Vec<_> = (0..31)
                 .map(|_| {
                     Row::text("A longer journal entry that wraps safely on a narrow phone screen.")
                 })
                 .collect();
-            let pages = pages(rows, panel_rect(viewport).width() - 20.0, available);
-            assert_eq!(pages.iter().map(Vec::len).sum::<usize>(), 31);
-            for page in pages {
-                assert!(page.iter().map(|(_, h)| h).sum::<f32>() <= available + 0.01);
-            }
+            let width = panel_rect(viewport).width() - 20.0;
+            let mut frame = Frame::default();
+            let height = list_rows(&mut frame, &rows, 0.0, width, 0.0, Language::En);
+            assert_eq!(frame.cards.len(), 31);
+            assert!(height >= 31.0 * 52.0);
         }
     }
 
@@ -1908,10 +2436,10 @@ mod tests {
                 View::Moral,
             ] {
                 for lang in [Language::ZhTw, Language::En] {
-                    for page in 0..40 {
+                    for step in 0..40 {
                         let state = PanelState {
-                            view: Some(view),
-                            page,
+                            scroll: step as f32 * 90.0,
+                            ..PanelState::showing(view)
                         };
                         let frame = make_frame(
                             viewport,
@@ -1930,16 +2458,17 @@ mod tests {
                             .widgets
                             .iter()
                             .filter(|w| w.action.is_some())
+                            .filter_map(|w| Some((frame.shown(w)?, w)))
                             .collect();
-                        for (i, widget) in actions.iter().enumerate() {
-                            assert!(widget.rect.min.x >= 0.0 && widget.rect.min.y >= 0.0);
+                        for (i, (rect, widget)) in actions.iter().enumerate() {
+                            assert!(rect.min.x >= 0.0 && rect.min.y >= 0.0);
                             assert!(
-                                widget.rect.max.x <= viewport.x && widget.rect.max.y <= viewport.y,
+                                rect.max.x <= viewport.x && rect.max.y <= viewport.y,
                                 "{view:?}: {widget:?}"
                             );
-                            for other in &actions[i + 1..] {
+                            for (other_rect, other) in &actions[i + 1..] {
                                 assert!(
-                                    !widget.rect.intersects(other.rect),
+                                    !rect.intersects(*other_rect),
                                     "{view:?}: {} / {}",
                                     widget.text,
                                     other.text
@@ -1965,10 +2494,8 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ConsumedPresses>()
             .init_resource::<UiModal>()
-            .insert_resource(PanelState {
-                view: Some(View::Shelter),
-                page: 0,
-            })
+            .insert_resource(PanelState::showing(View::Shelter))
+            .add_message::<bevy::input::mouse::MouseWheel>()
             .init_resource::<Shelter>()
             .init_resource::<Inventory>()
             .init_resource::<Campaign>()
@@ -2107,10 +2634,7 @@ mod tests {
         for barricaded in [false, true] {
             let frame = make_frame(
                 Vec2::new(390.0, 844.0),
-                &PanelState {
-                    view: Some(View::Inventory),
-                    page: 0,
-                },
+                &PanelState::showing(View::Inventory),
                 &Shelter::default(),
                 &inventory,
                 &Campaign::default(),

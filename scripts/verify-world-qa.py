@@ -57,8 +57,8 @@ ALL_CLEAR = {
     "en": "Wanhua Mutual Aid: militia checkpoints in all fifteen districts are cleared and the relief corridor is connected again. This all-clear applies to the route, not the infection disaster. Those still in the city need your help.",
 }
 BUILD_SCOPE = {
-    "zh-TW": "第四波・避難所圍攻測試。夜裡屍群會撞門，同伴可能被咬；封鎖武裝仍控制各街區。",
-    "en": "Wave 4 shelter siege test. Infected batter the door at night and companions can be bitten; the militia still hold the districts.",
+    "zh-TW": "萬華被封鎖後的生存遊戲。搜刮物資、守住避難所、照顧一起住的人，一區一區接通互助路線。夜裡屍群會撞門，同伴可能被咬；封鎖線上的武裝還守著各個街區。",
+    "en": "Survival in Wanhua after the cordon. Scavenge, hold your shelter, look after the people who live with you and reconnect the relief routes one area at a time. At night the infected batter the door and companions can be bitten; armed men still hold the cordon in every area.",
 }
 PREMISE = {
     "zh-TW": "原因未明的感染事件封鎖了萬華。照顧同伴、尋找物資，與街坊接通互助路線。",
@@ -200,19 +200,18 @@ def check_text(capture, kind, language):
         if not zh:
             require(all(text in ("繁中", "繁體中文") or not re.search(r"[\u3400-\u9fff]", text)
                         for text in texts), f"{stage}: English title retained a Chinese notice")
-        critical_text(capture, "第四波" if zh else "Wave 4 shelter",
-                      "撞門" if zh else "batter the door",
-                      "同伴可能被咬" if zh else "companions",
-                      "封鎖武裝" if zh else "can be bitten")
+        critical_text(capture, "原因不明的感染" if zh else "An outbreak nobody can explain",
+                      "萬華整區被封鎖" if zh else "sealed Wanhua off",
+                      "守住避難所" if zh else "hold your shelter",
+                      "照顧一起住的人" if zh else "look after the people")
         critical_text(capture, "第一波存檔已保留" if zh else "Wave 1 save retained")
     elif kind == "about":
         critical_text(capture, BUILD_SCOPE[language])
-        critical_text(capture, "原因與發生日期未明" if zh else "cause and date are unknown")
-        critical_text(capture, "第一波分開存檔" if zh else "Outbreak and Wave 1 saves are separate")
+        critical_text(capture, "感染的原因與日期不明" if zh else "cause and date are unknown")
+        critical_text(capture, "OpenStreetMap")
     elif kind == "briefing":
-        critical_text(capture, "感染原因未明" if zh else "Outbreak cause unknown",
-                      "15 個互助區" if zh else "reconnect 15 zones",
-                      "感染者遊蕩" if zh else "Infected roam")
+        critical_text(capture, "接通 15 個互助區" if zh else "reconnect 15 aid zones",
+                      "一天 = 現實" if zh else "One day =")
     elif kind in ("prologue", "prologue-wide", "prologue-small"):
         emergency = critical_text(capture, "緊急廣播" if zh else "Emergency broadcast",
                                   "原因與起始日期仍未確認" if zh else "cause and starting date remain unknown",
@@ -234,7 +233,8 @@ def check_text(capture, kind, language):
         critical_text(capture, "救援走廊恢復" if zh else "Relief corridor restored")
         critical_text(capture, "萬華互助網" if zh else "Wanhua Mutual Aid",
                       "街區守望隊" if zh else "Neighbourhood Watch", "15")
-        critical_text(capture, "感染事件仍未解決" if zh else "outbreak remains unresolved")
+        critical_text(capture, "感染事件仍未解決" if zh else "outbreak remains unresolved",
+                      "已達成的結局" if zh else "Endings reached")
 
 
 def check_png(root, capture, size):

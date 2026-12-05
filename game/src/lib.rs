@@ -15,6 +15,7 @@ pub mod combat;
 pub mod device;
 pub mod dialogue;
 pub mod doors;
+mod endings;
 pub mod game_flow;
 mod geom;
 pub mod heli;
@@ -179,6 +180,7 @@ pub fn run() {
             map::temple::TemplePlugin,
             map::landmarks::LandmarkPlugin,
             map::huaxi::HuaxiPlugin,
+            endings::EndingsPlugin,
         ));
     #[cfg(not(target_os = "android"))]
     if qa_mode {

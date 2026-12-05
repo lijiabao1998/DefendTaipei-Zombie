@@ -15,9 +15,9 @@ spec.loader.exec_module(qa)
 
 class NativeShardTests(unittest.TestCase):
     def make_parts(self, root):
-        groups = ["shared"] * 5 + ["campaign"] * 31 + ["scenery"] * 33 + ["campaign"] * 23 + ["encounters"] * 9
+        groups = ["shared"] * 5 + ["campaign"] * 34 + ["scenery"] * 33 + ["campaign"] * 23 + ["encounters"] * 9
         manifest = [[f"stage-{i}", [2, 1], group] for i, group in enumerate(groups)]
-        manifest[95][0] = "12w04-river-relief-airdrop-landscape"
+        manifest[98][0] = "12w04-river-relief-airdrop-landscape"
         fixture_dir = Path(__file__).resolve().parents[2] / "game" / "tests" / "fixtures"
         provenance = json.loads((fixture_dir / "outbreak-qa-save-v2.provenance.json").read_text(encoding="utf-8"))
         fixture = dict(file=provenance["fixture_file"], sha256=provenance["fixture_sha256"],
@@ -67,7 +67,7 @@ class NativeShardTests(unittest.TestCase):
             qa.join(root, output, "a" * 40)
             joined = json.loads((output / "qa-report.json").read_text(encoding="utf-8"))
             self.assertEqual([c["stage"] for c in joined["captures"]], [item[0] for item in manifest])
-            self.assertEqual(joined["source_shards"], {"campaign": 59, "scenery": 38, "encounters": 9})
+            self.assertEqual(joined["source_shards"], {"campaign": 62, "scenery": 38, "encounters": 9})
             self.assertEqual(joined["build_revision"], "a" * 40)
             self.assertEqual(joined["world_id"], "wanhua-outbreak-v1")
             self.assertEqual(joined["stage_manifest"], manifest)

@@ -36,8 +36,8 @@ pub const PREMISE: LocalizedText = LocalizedText {
 };
 
 pub const BUILD_SCOPE: LocalizedText = LocalizedText {
-    zh: "第四波・避難所圍攻測試。夜裡屍群會撞門，同伴可能被咬；封鎖武裝仍控制各街區。",
-    en: "Wave 4 shelter siege test. Infected batter the door at night and companions can be bitten; the militia still hold the districts.",
+    zh: "萬華被封鎖後的生存遊戲。搜刮物資、守住避難所、照顧一起住的人，一區一區接通互助路線。夜裡屍群會撞門，同伴可能被咬；封鎖線上的武裝還守著各個街區。",
+    en: "Survival in Wanhua after the cordon. Scavenge, hold your shelter, look after the people who live with you and reconnect the relief routes one area at a time. At night the infected batter the door and companions can be bitten; armed men still hold the cordon in every area.",
 };
 
 /// Applied to actual human actors, not a replacement for their existing AI.

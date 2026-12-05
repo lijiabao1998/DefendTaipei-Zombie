@@ -1,6 +1,6 @@
 //! Selective scavenging uses the same saved stock as the visible furniture.
-//! All buttons fit inside the safe viewport; short landscapes paginate one
-//! readable card at a time instead of clipping the take / close controls.
+//! The stock scrolls in its own list; the take / bag / save controls stay
+//! put below it, and a phone on its side keeps them all in one row.
 
 use bevy::prelude::*;
 
@@ -14,9 +14,11 @@ use crate::worldplay::{
 
 use super::shelter::{Action, Frame, Tone, View, item_category, panel_rect};
 
+const ROW_H: f32 = 74.0;
+
 pub(super) fn make_frame(
     viewport: Vec2,
-    requested_page: usize,
+    scroll: f32,
     source: Option<(&ScavengeSession, &ScavengeState)>,
     inventory: &Inventory,
     lang: Language,
@@ -24,10 +26,9 @@ pub(super) fn make_frame(
     save: &SaveStatus,
 ) -> Frame {
     let panel = panel_rect(viewport);
-    let mut frame = Frame {
-        panel: Some(panel),
-        ..default()
-    };
+    let compact = panel.height() <= 480.0;
+    let mut frame = Frame::default();
+    frame.panel = Some(panel);
     let x = panel.min.x + 10.0;
     let width = (panel.width() - 20.0).max(1.0);
     let top = panel.min.y + 8.0;
@@ -53,6 +54,7 @@ pub(super) fn make_frame(
     );
     frame.text(ScreenRect::new(x, top, width - 64.0, 48.0), title, 19.0);
     frame.tone(Tone::Heading);
+    frame.middle();
     frame.button(
         ScreenRect::new(x + width - 60.0, top, 60.0, 42.0),
         tr(lang, "關閉", "Close").into(),
@@ -61,27 +63,33 @@ pub(super) fn make_frame(
     );
 
     let mut y = top + 54.0;
+    // The Web's column header: 背包（3.6 / 15 kg）.
     frame.text(
         ScreenRect::new(x, y, width, 28.0),
-        format!(
-            "{} {:.2} / {:.0} kg · {} {}",
-            tr(lang, "背包", "Bag"),
-            inventory.weight(),
-            LOOT_CAPACITY_KG,
-            entries.len(),
-            tr(lang, "種物資", "stacks")
-        ),
+        match lang {
+            Language::ZhTw => format!(
+                "背包（{:.1} / {:.0} kg）",
+                inventory.weight(),
+                LOOT_CAPACITY_KG
+            ),
+            Language::En => format!(
+                "Pack ({:.1} / {:.0} kg)",
+                inventory.weight(),
+                LOOT_CAPACITY_KG
+            ),
+        },
         14.0,
     );
     frame.tone(Tone::Muted);
+    frame.middle();
     y += 30.0;
-    if panel.height() > 480.0 {
+    if !compact {
         frame.text(
             ScreenRect::new(x, y, width, 38.0),
             tr(
                 lang,
-                "逐件挑選，未拿取的物資會留在原處。世界仍在運作。",
-                "Choose what to carry; leftovers stay here. The world keeps running.",
+                "一件一件挑，沒拿的會留在原處。",
+                "Pick piece by piece; whatever you leave stays here.",
             )
             .into(),
             13.0,
@@ -90,76 +98,76 @@ pub(super) fn make_frame(
         y += 42.0;
     }
     let nav_y = panel.max.y - 50.0;
-    let action_y = nav_y - 48.0;
-    let status_y = action_y - 38.0;
-    let area_h = (status_y - y - 4.0).max(1.0);
-    let row_h = 74.0_f32.min(area_h);
-    let rows_per_page = ((area_h / 74.0).floor() as usize).max(1);
-    let page_count = entries.len().div_ceil(rows_per_page).max(1);
-    let page = requested_page.min(page_count - 1);
-    for (id, count) in entries
-        .iter()
-        .skip(page * rows_per_page)
-        .take(rows_per_page)
-        .copied()
-    {
+    let (action_y, list_bottom) = if compact {
+        (nav_y, nav_y - 26.0)
+    } else {
+        (nav_y - 48.0, nav_y - 52.0)
+    };
+    frame.begin_list(ScreenRect::new(
+        x,
+        y,
+        width,
+        (list_bottom - y).max(ROW_H.min(40.0)),
+    ));
+    let mut row_y = y;
+    for (id, count) in entries.iter().copied() {
         let Some(definition) = item(id) else { continue };
         let can_take = reachable && pickable_count(inventory, id, *count) > 0;
         frame
             .cards
-            .push((ScreenRect::new(x, y, width, row_h - 4.0), false));
+            .push((ScreenRect::new(x, row_y, width, ROW_H - 4.0), false));
         let button_w = 56.0;
         let buttons_x = x + width - button_w * 2.0 - 9.0;
         let text_w = (buttons_x - x - 12.0).max(1.0);
         frame.text(
-            ScreenRect::new(x + 6.0, y + 4.0, text_w, 34.0),
+            ScreenRect::new(x + 6.0, row_y + 4.0, text_w, 34.0),
             format!("{} ×{}", definition.name(lang), count),
             14.0,
         );
+        frame.middle();
         frame.text(
-            ScreenRect::new(x + 6.0, y + 39.0, text_w, (row_h - 47.0).max(16.0)),
+            ScreenRect::new(x + 6.0, row_y + 36.0, text_w, ROW_H - 42.0),
             format!(
-                "{} · {:.2} kg\n{} {}",
+                "{} · {:.2} kg · {} {}",
                 item_category(definition.kind, lang),
                 definition.weight * *count as f32,
-                tr(lang, "已攜帶", "Carried"),
+                tr(lang, "身上有", "carrying"),
                 inventory.count(id)
             ),
             11.0,
         );
         frame.tone(Tone::Muted);
-        frame.button(
-            ScreenRect::new(buttons_x, y + 6.0, button_w, (row_h - 16.0).max(36.0)),
-            tr(lang, "拿 1", "Take 1").into(),
-            Action::Loot(LootTake::One(id.clone())),
-            can_take,
-        );
-        frame.button(
-            ScreenRect::new(
-                buttons_x + button_w + 5.0,
-                y + 6.0,
-                button_w,
-                (row_h - 16.0).max(36.0),
-            ),
-            tr(lang, "整疊", "Stack").into(),
-            Action::Loot(LootTake::Stack(id.clone())),
-            can_take,
-        );
-        y += row_h;
+        for (i, (label, take)) in [
+            (tr(lang, "拿 1", "Take 1"), LootTake::One(id.clone())),
+            (tr(lang, "整疊", "Stack"), LootTake::Stack(id.clone())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            frame.button(
+                ScreenRect::new(
+                    buttons_x + i as f32 * (button_w + 5.0),
+                    row_y + 6.0,
+                    button_w,
+                    ROW_H - 16.0,
+                ),
+                label.into(),
+                Action::Loot(take),
+                can_take,
+            );
+        }
+        row_y += ROW_H;
     }
     if entries.is_empty() {
         frame.text(
-            ScreenRect::new(x + 8.0, y + 8.0, width - 16.0, (area_h - 16.0).min(84.0)),
-            tr(
-                lang,
-                "已經搜刮一空。這裡不會因為重開遊戲而補貨。",
-                "Already looted. Reloading the game will not refill this container.",
-            )
-            .into(),
+            ScreenRect::new(x + 8.0, row_y + 8.0, width - 16.0, 40.0),
+            tr(lang, "已經搜刮一空。", "Already looted.").into(),
             16.0,
         );
         frame.tone(Tone::Muted);
+        row_y += 56.0;
     }
+    frame.end_list(row_y - y, scroll);
     let any_fit = reachable
         && entries
             .iter()
@@ -167,8 +175,8 @@ pub(super) fn make_frame(
     let status = if !reachable {
         tr(
             lang,
-            "已離開物資附近，請關閉後靠近再搜尋。",
-            "Out of reach. Close this panel and approach the supplies.",
+            "離物資太遠了，關掉再走近一點。",
+            "Too far from the supplies. Close this and step closer.",
         )
         .into()
     } else if let Some(error) = &save.error {
@@ -178,52 +186,59 @@ pub(super) fn make_frame(
     } else if !entries.is_empty() && !any_fit {
         tr(
             lang,
-            "已達負重上限，剩餘物資會留在原處。",
-            "Bag full. Remaining supplies stay here.",
+            "背包滿了，剩下的留在原處。",
+            "Your pack is full. The rest stays here.",
         )
         .into()
     } else {
         save.notice.clone()
     };
-    frame.text(ScreenRect::new(x, status_y, width, 34.0), status, 12.0);
+    let arrow_w = 52.0;
+    let arrows = frame.max_scroll() > 0.0;
+    let mut left = x;
+    if arrows {
+        frame.scroll_buttons(
+            ScreenRect::new(x, nav_y, arrow_w, 42.0),
+            ScreenRect::new(x + arrow_w + 5.0, nav_y, arrow_w, 42.0),
+        );
+        left = x + arrow_w * 2.0 + 12.0;
+    }
+    let (status_rect, controls_x) = if compact {
+        (ScreenRect::new(x, nav_y - 24.0, width, 22.0), left)
+    } else {
+        (
+            ScreenRect::new(left, nav_y, (x + width - left).max(1.0), 42.0),
+            x,
+        )
+    };
+    frame.text(status_rect, status, 12.0);
     frame.tone(Tone::Muted);
-    let take_w = width * 0.5;
-    let small_w = (width - take_w - 10.0) / 2.0;
+    frame.middle();
+    let controls_w = x + width - controls_x;
+    let take_w = controls_w * 0.5;
+    let small_w = (controls_w - take_w - 10.0) / 2.0;
     frame.button(
-        ScreenRect::new(x, action_y, take_w, 42.0),
-        tr(lang, "拿取可攜帶物資", "Take what fits").into(),
+        ScreenRect::new(controls_x, action_y, take_w, 42.0),
+        tr(lang, "全部拿取", "Take all").into(),
         Action::Loot(LootTake::All),
         any_fit,
     );
     frame.button(
-        ScreenRect::new(x + take_w + 5.0, action_y, small_w, 42.0),
+        ScreenRect::new(controls_x + take_w + 5.0, action_y, small_w, 42.0),
         tr(lang, "背包", "Bag").into(),
         Action::Open(View::Inventory),
         true,
     );
     frame.button(
-        ScreenRect::new(x + take_w + small_w + 10.0, action_y, small_w, 42.0),
+        ScreenRect::new(
+            controls_x + take_w + small_w + 10.0,
+            action_y,
+            small_w,
+            42.0,
+        ),
         tr(lang, "儲存", "Save").into(),
         Action::Save,
         true,
-    );
-    let nav_w = (width * 0.3).min(140.0);
-    frame.button(
-        ScreenRect::new(x, nav_y, nav_w, 42.0),
-        tr(lang, "上一頁", "Previous").into(),
-        Action::Page(page.saturating_sub(1)),
-        page > 0,
-    );
-    frame.text(
-        ScreenRect::new(x + nav_w, nav_y, width - nav_w * 2.0, 42.0),
-        format!("{} / {}", page + 1, page_count),
-        15.0,
-    );
-    frame.button(
-        ScreenRect::new(x + width - nav_w, nav_y, nav_w, 42.0),
-        tr(lang, "下一頁", "Next").into(),
-        Action::Page(page + 1),
-        page + 1 < page_count,
     );
     frame
 }
@@ -259,10 +274,10 @@ mod tests {
             Vec2::new(844.0, 390.0),
         ] {
             for lang in [Language::ZhTw, Language::En] {
-                for page in 0..8 {
+                for step in 0..8 {
                     let frame = make_frame(
                         viewport,
-                        page,
+                        step as f32 * 60.0,
                         Some((&session, &progress)),
                         &Inventory::default(),
                         lang,
@@ -274,18 +289,19 @@ mod tests {
                         .widgets
                         .iter()
                         .filter(|widget| widget.action.is_some())
+                        .filter_map(|widget| Some((frame.shown(widget)?, widget)))
                         .collect();
-                    for (index, widget) in controls.iter().enumerate() {
+                    for (index, (rect, widget)) in controls.iter().enumerate() {
                         assert!(
-                            widget.rect.min.cmpge(panel.min).all()
-                                && widget.rect.max.cmple(panel.max).all(),
+                            rect.min.cmpge(panel.min).all() && rect.max.cmple(panel.max).all(),
                             "{viewport:?}: {:?}",
                             widget.action
                         );
-                        assert!(widget.rect.width() >= 44.0 && widget.rect.height() >= 36.0);
-                        for other in &controls[index + 1..] {
-                            let overlap = widget.rect.min.cmplt(other.rect.max).all()
-                                && other.rect.min.cmplt(widget.rect.max).all();
+                        assert!(rect.width() >= 44.0);
+                        assert!(rect.height() >= 36.0 || widget.scrolls);
+                        for (other_rect, other) in &controls[index + 1..] {
+                            let overlap = rect.min.cmplt(other_rect.max).all()
+                                && other_rect.min.cmplt(rect.max).all();
                             assert!(
                                 !overlap,
                                 "{viewport:?}: {:?} overlaps {:?}",
@@ -296,14 +312,12 @@ mod tests {
                     assert!(
                         controls
                             .iter()
-                            .any(|widget| widget.action == Some(Action::Close))
+                            .any(|(_, widget)| widget.action == Some(Action::Close))
                     );
-                    assert!(
-                        controls.iter().any(|widget| matches!(
-                            widget.action,
-                            Some(Action::Loot(LootTake::All))
-                        ))
-                    );
+                    assert!(controls.iter().any(|(_, widget)| matches!(
+                        widget.action,
+                        Some(Action::Loot(LootTake::All))
+                    )));
                 }
             }
         }
@@ -333,7 +347,7 @@ mod tests {
             }
             let frame = make_frame(
                 Vec2::new(390.0, 844.0),
-                0,
+                0.0,
                 Some((&session, &progress)),
                 &inventory,
                 Language::ZhTw,
@@ -373,7 +387,7 @@ mod tests {
         progress.loot.push(("x814_3".into(), stock));
         let frame = make_frame(
             Vec2::new(390.0, 844.0),
-            0,
+            0.0,
             Some((&session, &progress)),
             &Inventory::default(),
             Language::ZhTw,

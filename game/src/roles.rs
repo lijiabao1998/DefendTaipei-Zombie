@@ -133,6 +133,22 @@ impl Role {
         }
     }
 
+    /// The Web's perks this build actually plays: no map reveal, no other
+    /// starting points and no one-battery radio yet.
+    pub fn played_perks(self, lang: Language) -> Vec<&'static str> {
+        let played: &[usize] = match self.id {
+            "office" | "nurse" => &[0],
+            "student" | "jp" => &[0, 1],
+            "courier" | "tech" => &[1, 2],
+            _ => &[],
+        };
+        let perks = self.perks(lang);
+        played
+            .iter()
+            .filter_map(|&i| perks.get(i).copied())
+            .collect()
+    }
+
     pub fn card_line(self, gender: Gender, lang: Language) -> String {
         format!("{}・{}", self.given(gender, lang), self.name(lang))
     }
