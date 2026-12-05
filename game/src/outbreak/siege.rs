@@ -22,7 +22,7 @@ use crate::city::Lcg;
 use crate::combat::EnemyKind;
 use crate::i18n::{Language, tr};
 use crate::inventory::Inventory;
-use crate::map::data::Door;
+use crate::map::{Obstacles, data::Door};
 use crate::survival::{Shelter, Stash, Survivor, Upgrade};
 
 pub const DOOR_BASE: f32 = 60.0;
