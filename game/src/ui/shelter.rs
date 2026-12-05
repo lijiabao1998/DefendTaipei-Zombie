@@ -1765,9 +1765,9 @@ pub(super) fn drive_panels(
             talk: dialogue.0.as_ref(),
             outbreak: outbreak.as_deref(),
             home_barricaded,
-            home_cover: obstacles.as_deref().and_then(|o| {
-                crate::outbreak::siege::shelter_cover(o, Vec2::from_array(pos))
-            }),
+            home_cover: obstacles
+                .as_deref()
+                .and_then(|o| crate::outbreak::siege::shelter_cover(o, Vec2::from_array(pos))),
         },
     );
     apply_interaction_label(&mut frame, hint.as_deref());
@@ -2127,41 +2127,43 @@ pub(super) fn render_panels(
     let home_barricaded = obstacles.as_deref().is_some_and(|o| {
         crate::outbreak::siege::home_door().is_some_and(|(id, _)| o.doors().is_barricaded(id))
     });
-    let mut frame =
-        if flow.get() == &GameFlow::Playing && !pause.0 && !map.as_ref().is_some_and(|m| m.0) {
-            let viewport = windows
-                .iter()
-                .next()
-                .map(|w| Vec2::new(w.width(), w.height()))
-                .unwrap_or(Vec2::new(1280.0, 720.0));
-            make_frame(
-                viewport,
-                &state,
-                &shelter,
-                &inventory,
-                &campaign,
-                &needs,
-                position(&player),
-                *lang,
-                &notice,
-                &save,
-                PanelExtras {
-                    loot: progress.as_deref().map(|progress| (&*scavenge, progress)),
-                    door: obstacles.as_deref().and_then(|obstacles| {
-                        crate::doors::nearest_door(Vec2::from_array(position(&player)), obstacles)
-                            .map(|door| obstacles.doors().is_barricaded(door.id))
-                    }),
-                    talk: dialogue.as_deref().and_then(|d| d.0.as_ref()),
-                    outbreak: outbreak.as_deref(),
-                    home_barricaded,
-                    home_cover: obstacles.as_deref().and_then(|o| {
-                        crate::outbreak::siege::shelter_cover(o, Vec2::from_array(position(&player)))
-                    }),
-                },
-            )
-        } else {
-            Frame::default()
-        };
+    let mut frame = if flow.get() == &GameFlow::Playing
+        && !pause.0
+        && !map.as_ref().is_some_and(|m| m.0)
+    {
+        let viewport = windows
+            .iter()
+            .next()
+            .map(|w| Vec2::new(w.width(), w.height()))
+            .unwrap_or(Vec2::new(1280.0, 720.0));
+        make_frame(
+            viewport,
+            &state,
+            &shelter,
+            &inventory,
+            &campaign,
+            &needs,
+            position(&player),
+            *lang,
+            &notice,
+            &save,
+            PanelExtras {
+                loot: progress.as_deref().map(|progress| (&*scavenge, progress)),
+                door: obstacles.as_deref().and_then(|obstacles| {
+                    crate::doors::nearest_door(Vec2::from_array(position(&player)), obstacles)
+                        .map(|door| obstacles.doors().is_barricaded(door.id))
+                }),
+                talk: dialogue.as_deref().and_then(|d| d.0.as_ref()),
+                outbreak: outbreak.as_deref(),
+                home_barricaded,
+                home_cover: obstacles.as_deref().and_then(|o| {
+                    crate::outbreak::siege::shelter_cover(o, Vec2::from_array(position(&player)))
+                }),
+            },
+        )
+    } else {
+        Frame::default()
+    };
     apply_interaction_label(&mut frame, hint.as_deref());
     apply_binding_labels(&mut frame, controls.as_deref(), *lang);
     let built = !roots.is_empty() || frame.widgets.is_empty();
