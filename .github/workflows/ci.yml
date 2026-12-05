@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, onna/qa-zombie-first-night]
   pull_request:
   workflow_dispatch:
 
