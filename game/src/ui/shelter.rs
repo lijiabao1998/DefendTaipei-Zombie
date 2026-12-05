@@ -802,6 +802,7 @@ fn shelter_rows(
             inventory,
             outbreak,
             extras.home_barricaded,
+            here.then_some(extras.home_cover).flatten(),
             campaign.game_min,
             here,
             lang,
@@ -1197,6 +1198,7 @@ struct PanelExtras<'a> {
     /// Wave 4: the outbreak record and whether the shelter door is barricaded.
     outbreak: Option<&'a crate::outbreak::OutbreakState>,
     home_barricaded: bool,
+    home_cover: Option<crate::outbreak::siege::ShelterCover>,
 }
 
 /// Wave 4: urgent rows for each infected companion (treat / isolate).
@@ -1266,6 +1268,7 @@ fn defense_rows(
     inventory: &Inventory,
     outbreak: &crate::outbreak::OutbreakState,
     barricaded: bool,
+    cover: Option<crate::outbreak::siege::ShelterCover>,
     now: f32,
     here: bool,
     lang: Language,
@@ -1289,6 +1292,9 @@ fn defense_rows(
             ""
         }
     );
+    let exposure = cover
+        .and_then(|cover| cover.unsafe_night_notice(lang))
+        .map_or_else(String::new, |notice| format!("{notice}\n"));
     let planks = inventory.count("plank");
     let plan = crate::outbreak::siege::next_wave_minute(now).map_or_else(String::new, |at| {
         let hour = at / 60 % 24;
@@ -1300,7 +1306,7 @@ fn defense_rows(
     });
     vec![Row::action(
         format!(
-            "{state}\n{plan}{}",
+            "{state}\n{exposure}{plan}{}",
             tr(
                 lang,
                 "每塊木板修復 30 點；封門（槌子＋木板）與「釘木板封窗」提高耐久上限。",
@@ -1759,6 +1765,9 @@ pub(super) fn drive_panels(
             talk: dialogue.0.as_ref(),
             outbreak: outbreak.as_deref(),
             home_barricaded,
+            home_cover: obstacles.as_deref().and_then(|o| {
+                crate::outbreak::siege::shelter_cover(o, Vec2::from_array(pos))
+            }),
         },
     );
     apply_interaction_label(&mut frame, hint.as_deref());
@@ -2145,6 +2154,9 @@ pub(super) fn render_panels(
                     talk: dialogue.as_deref().and_then(|d| d.0.as_ref()),
                     outbreak: outbreak.as_deref(),
                     home_barricaded,
+                    home_cover: obstacles.as_deref().and_then(|o| {
+                        crate::outbreak::siege::shelter_cover(o, Vec2::from_array(position(&player)))
+                    }),
                 },
             )
         } else {

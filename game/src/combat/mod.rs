@@ -506,11 +506,35 @@ impl Plugin for CombatPlugin {
             .add_plugins(standin::StandinPlugin);
         app.add_systems(Update, input::player_input_to_weapon.in_set(CombatInputSet));
         #[cfg(not(target_os = "android"))]
+        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_DAMAGE_QA").is_some() {
+            app.add_systems(Update, damage_qa_trace.after(CombatSet));
+        }
+        #[cfg(not(target_os = "android"))]
         app.add_systems(
             Update,
             input::desktop_mouse_aim
                 .after(input::player_input_to_weapon)
                 .in_set(CombatInputSet),
+        );
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn damage_qa_trace(
+    mut hits: MessageReader<PlayerHit>,
+    game: Res<GameState>,
+    campaign: Res<crate::game_flow::Campaign>,
+    player: Query<&Transform, With<crate::player::Player>>,
+    obstacles: Option<Res<crate::map::Obstacles>>,
+) {
+    for hit in hits.read() {
+        let pos = player.single().ok().map(|tf| tf.translation.xz());
+        let cover = obstacles.as_deref().zip(pos).and_then(|(obstacles, pos)| {
+            crate::outbreak::siege::shelter_cover(obstacles, pos)
+        });
+        println!(
+            "DTDAMAGE minute={:.2} cause={:?} damage={:.1} hp={:.1} pos={pos:?} cover={cover:?}",
+            campaign.game_min, hit.cause, hit.dmg, game.hp,
         );
     }
 }

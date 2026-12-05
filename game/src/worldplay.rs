@@ -713,6 +713,8 @@ fn danger_speed(
     input: Res<crate::input::PlayerInput>,
     mut notice: ResMut<WorldNotice>,
     lang: Res<Language>,
+    shelter: Option<Res<Shelter>>,
+    obstacles: Option<Res<Obstacles>>,
 ) {
     if flow.get() != &GameFlow::Playing {
         return;
@@ -720,20 +722,20 @@ fn danger_speed(
     let Ok(transform) = player.single() else {
         return;
     };
-    let danger = danger_near(
-        transform.translation.xz(),
-        &enemies,
-        is_night(f64::from(campaign.game_min)),
-    );
-    if (campaign.speed > 1 || campaign.sleeping) && (danger || game.stun > 0.0) {
+    let pos = transform.translation.xz();
+    let night = is_night(f64::from(campaign.game_min));
+    let exposed = shelter.as_deref().zip(obstacles.as_deref()).and_then(|(s, o)| {
+        crate::outbreak::siege::shelter_night_warning(s, o, pos, night, *lang)
+    });
+    let danger = danger_near(pos, &enemies, night);
+    if (campaign.speed > 1 || campaign.sleeping) && (danger || game.stun > 0.0 || exposed.is_some()) {
         campaign.speed = 1;
         campaign.sleeping = false;
-        notice.text = tr(
-            *lang,
-            "附近有危險，恢復正常速度。",
-            "Danger nearby. Normal speed restored.",
-        )
-        .into();
+        notice.text = if let Some(exposed) = exposed {
+            exposed.into()
+        } else {
+            tr(*lang, "附近有危險，恢復正常速度。", "Danger nearby. Normal speed restored.").into()
+        };
     }
     if campaign.sleeping && (input.r#move.length_squared() > 0.0 || input.fire) {
         campaign.sleeping = false;
@@ -1826,6 +1828,15 @@ fn apply_actions(
             WorldAction::Speed(speed) => {
                 if [1, 3, 20].contains(speed) {
                     campaign.sleeping = false;
+                    if *speed > 1
+                        && let Some(message) = crate::outbreak::siege::shelter_night_warning(
+                            &shelter, &obstacles, pos, night, *lang,
+                        )
+                    {
+                        campaign.speed = 1;
+                        notice.text = message.into();
+                        continue;
+                    }
                     campaign.speed = if danger_near(pos, &enemies, night) {
                         1
                     } else {

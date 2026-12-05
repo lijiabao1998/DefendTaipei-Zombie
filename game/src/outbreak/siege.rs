@@ -267,15 +267,61 @@ pub fn exposed(group: &[Survivor], list: &[CompanionInfection]) -> Vec<String> {
 /// The shelter building's door: the entrance nearest the survivor's start,
 /// exactly as the new-run setup chooses the home.
 pub fn home_door() -> Option<(u32, Door)> {
-    let world = crate::map::world();
-    world
-        .blds
-        .iter()
-        .filter_map(|b| b.door.map(|d| (b.id, d)))
-        .min_by(|(_, a), (_, b)| {
-            a.p.distance_squared(world.spawn)
-                .total_cmp(&b.p.distance_squared(world.spawn))
-        })
+    static HOME: std::sync::OnceLock<Option<(u32, Door)>> = std::sync::OnceLock::new();
+    *HOME.get_or_init(|| {
+        let world = crate::map::world();
+        world
+            .blds
+            .iter()
+            .filter_map(|b| b.door.map(|d| (b.id, d)))
+            .min_by(|(_, a), (_, b)| {
+                a.p.distance_squared(world.spawn)
+                    .total_cmp(&b.p.distance_squared(world.spawn))
+            })
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShelterCover {
+    Outside,
+    DoorOpen,
+    DoorClosed,
+}
+
+pub(crate) fn shelter_cover(obstacles: &Obstacles, pos: Vec2) -> Option<ShelterCover> {
+    let (id, _) = home_door()?;
+    Some(if !obstacles.world().live_bld_at(pos).is_some_and(|b| b.id == id) {
+        ShelterCover::Outside
+    } else if obstacles.doors().is_open(id) {
+        ShelterCover::DoorOpen
+    } else {
+        ShelterCover::DoorClosed
+    })
+}
+
+impl ShelterCover {
+    pub(crate) fn unsafe_night_notice(self, lang: Language) -> Option<&'static str> {
+        match self {
+            Self::Outside => Some(tr(lang, "你還在避難所外，先進屋關門。", "Still outside. Go in and close the shelter door.")),
+            Self::DoorOpen => Some(tr(lang, "避難所的門還開著，先關門。", "The shelter door is open. Close it first.")),
+            Self::DoorClosed => None,
+        }
+    }
+}
+
+/// Being within reach of the shelter's supplies is not the same as taking cover.
+pub(crate) fn shelter_night_warning(
+    shelter: &Shelter,
+    obstacles: &Obstacles,
+    pos: Vec2,
+    night: bool,
+    lang: Language,
+) -> Option<&'static str> {
+    if night && shelter.at_home(pos.to_array()) {
+        shelter_cover(obstacles, pos)?.unsafe_night_notice(lang)
+    } else {
+        None
+    }
 }
 
 /// Where a besieging infected stands to batter the door.
@@ -748,6 +794,23 @@ mod tests {
 
     fn group() -> Vec<Survivor> {
         Shelter::default().group
+    }
+
+    #[test]
+    fn shelter_cover_uses_the_actual_building_and_live_door() {
+        let world = crate::map::world();
+        let obstacles = Obstacles::new(world.clone());
+        let (id, door) = home_door().unwrap();
+        let outside = door.p + door.n * 1.5;
+        let inside = door.p - door.n * 1.5;
+        assert_eq!(shelter_cover(&obstacles, outside), Some(ShelterCover::Outside));
+        assert_eq!(shelter_cover(&obstacles, inside), Some(ShelterCover::DoorOpen));
+        obstacles.doors().set_open(id, false);
+        assert_eq!(shelter_cover(&obstacles, inside), Some(ShelterCover::DoorClosed));
+        let shelter = Shelter { home: Some(outside.to_array()), ..default() };
+        assert!(shelter_night_warning(&shelter, &obstacles, outside, false, Language::En).is_none());
+        assert!(shelter_night_warning(&shelter, &obstacles, outside, true, Language::En).is_some());
+        assert!(shelter_night_warning(&shelter, &obstacles, inside, true, Language::En).is_none());
     }
 
     #[test]

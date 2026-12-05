@@ -655,11 +655,12 @@ fn draw_paper(
     }
     // Public landmarks on a paper map are known before exploring their streets.
     // This does not reveal fog, loot, or checkpoints.
-    for (position, zh, en) in wanhua_landmarks(data) {
-        if rect.contains(view.screen(position, rect)) {
-            marker(&mut c, &px, position, css("#776084"), ratio, true);
-            add_marker_label(&mut labels, view, rect, position, tr(lang, zh, en), INK);
-        }
+    let landmarks: Vec<_> = wanhua_landmarks(data)
+        .into_iter()
+        .filter(|(position, _, _)| rect.contains(view.screen(*position, rect)))
+        .collect();
+    for (position, _, _) in &landmarks {
+        marker(&mut c, &px, *position, css("#776084"), ratio, true);
     }
     marker(&mut c, &px, home, css("#c39842"), ratio, true);
     add_marker_label(
@@ -746,7 +747,75 @@ fn draw_paper(
     // image alone cannot protect it from a road-name backing at the same location.
     let player_bounds = pointer.bounds();
     labels.retain(|label| !label.rect.intersects(player_bounds));
+    let pin_boxes: Vec<_> = landmarks
+        .iter()
+        .map(|(p, _, _)| view.screen(*p, rect))
+        .chain([view.screen(home, rect)])
+        .map(|p| ScreenRect::new(p.x - 7.0, p.y - 7.0, 14.0, 14.0))
+        .chain([player_bounds])
+        .collect();
+    for (position, zh, en) in landmarks {
+        let anchor = view.screen(position, rect);
+        let copy = tr(lang, zh, en);
+        if let Some(label_rect) = landmark_label_rect(rect, anchor, copy, &labels, &pin_boxes) {
+            let edge = anchor.clamp(label_rect.min, label_rect.max);
+            let from = (anchor - rect.min) * ratio;
+            let to = (edge - rect.min) * ratio;
+            c.line(from.x, from.y, to.x, to.y, ratio, css("#776084"));
+            labels.push(Label {
+                rect: label_rect,
+                copy: copy.into(),
+                color: INK,
+                size: 11.0,
+                backing: true,
+            });
+        }
+    }
     (c, labels)
+}
+
+
+/// Keep a readable callout beside each visible landmark even at an edge or
+/// where the home label and the other landmarks crowd together.
+fn landmark_label_rect(
+    rect: ScreenRect,
+    p: Vec2,
+    copy: &str,
+    labels: &[Label],
+    pins: &[ScreenRect],
+) -> Option<ScreenRect> {
+    let width = (copy.chars().map(|ch| if ch.is_ascii() { 7.0 } else { 12.0 }).sum::<f32>() + 10.0)
+        .max(36.0)
+        .min(rect.width() - 4.0);
+    let height = 18.0;
+    if width <= 0.0 || rect.height() < height + 4.0 {
+        return None;
+    }
+    for gap in [10.0, 19.0, 30.0, 44.0, 60.0, 80.0] {
+        for (dx, dy) in [
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (1.0, -1.0),
+            (-1.0, -1.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+        ] {
+            let center = p + Vec2::new(dx * (width * 0.5 + gap), dy * (height * 0.5 + gap));
+            let min = (center - Vec2::new(width, height) * 0.5).clamp(
+                rect.min + 2.0,
+                rect.max - Vec2::new(width, height) - 2.0,
+            );
+            let candidate = ScreenRect::new(min.x, min.y, width, height);
+            if !pins.iter().any(|pin| pin.intersects(candidate))
+                && !labels.iter().any(|label| label.rect.intersects(candidate))
+            {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 fn marker(
@@ -948,6 +1017,27 @@ mod tests {
             assert!(position.is_finite());
         }
         assert!(crate::map::huaxi::on_walkway(places[3].0));
+    }
+
+    #[test]
+    fn zoomed_out_landmark_labels_survive_the_home_label_and_lower_edge() {
+        let data = crate::map::world();
+        let home = Vec2::new(160.67, -129.86);
+        for lang in [Language::ZhTw, Language::En] {
+            let rect = map_layout(Vec2::new(800.0, 450.0)).content;
+            let view = MapView { center: home, scale: 0.19, ..default() };
+            let (_, labels) = draw_paper(
+                data, &view, &MapProgress::default(), rect, home,
+                std::f32::consts::FRAC_PI_2, data.spawn, None, 0, lang,
+            );
+            for (_, zh, en) in wanhua_landmarks(data) {
+                let name = tr(lang, zh, en);
+                let text = labels.iter().find(|label| label.copy == name).unwrap_or_else(|| {
+                    panic!("missing landmark label: {name}")
+                });
+                assert!(rect.contains(text.rect.min) && rect.contains(text.rect.max));
+            }
+        }
     }
 
     #[test]

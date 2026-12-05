@@ -31,3 +31,19 @@ Record four evidence frames: daylight navigation, the illuminated night market,
 the shelter panel during an assault, and the resumed state. Record Git SHA,
 viewport, platform, route and result. Desktop and Android emulator evidence
 does not establish phone touch comfort, heat, or frame pacing.
+
+
+## Shelter exposure regression
+
+Home services have a reach radius; being within it is not proof of being inside
+the shelter. A new run also starts with the shelter exit open. The shelter panel
+now distinguishes outside from inside with an open entrance. At night near home
+the in-game speed control will return to 1× if the survivor is exposed. Enter and
+close the actual door before using accelerated time. A closed door is cover, not
+immunity.
+
+The 04:18 run established that the player was badly injured with zero door
+damage and no bite or breach. It did not identify the attacker. For a rerun use
+the opt-in desktop log `DEFEND_TAIPEI_ZOMBIE_DAMAGE_QA=1`: each hit records its
+type, the current location and shelter-cover classification. No balance changes
+or immunity were added.
