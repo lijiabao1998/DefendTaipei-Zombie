@@ -1179,7 +1179,10 @@ mod tests {
             app.update();
 
             let world = app.world();
-            assert_eq!(world.resource::<State<GameFlow>>().get(), &GameFlow::Playing);
+            assert_eq!(
+                world.resource::<State<GameFlow>>().get(),
+                &GameFlow::Playing
+            );
             assert_eq!(world.resource::<Inventory>().count("plank"), 2);
             assert_eq!(world.resource::<Shelter>().stash.count("antiviral"), 1);
             let actual = world.resource::<OutbreakState>();
