@@ -406,6 +406,19 @@ fn zone(building: &Bld) -> [f32; 4] {
     }
 }
 
+fn wanhua_landmarks(data: &WorldData) -> Vec<(Vec2, &'static str, &'static str)> {
+    use crate::map::landmarks::{Kind, SITES};
+    let mut places = vec![(crate::map::temple::ORIGIN, "龍山寺", "Longshan Temple")];
+    places.extend(SITES.iter().map(|site| match site.kind {
+        Kind::RedHouse => (site.origin, "西門紅樓", "Red House"),
+        Kind::Bopiliao => (site.origin, "剝皮寮", "Bopiliao"),
+    }));
+    if let Some(street) = crate::map::huaxi::street(data) {
+        places.push((street[street.len() / 2], "華西街夜市", "Huaxi Night Market"));
+    }
+    places
+}
+
 fn draw_paper(
     data: &WorldData,
     view: &MapView,
@@ -639,6 +652,14 @@ fn draw_paper(
         let p = Vec2::from_array(note.position);
         marker(&mut c, &px, p, note_color(note.kind), ratio, false);
         add_marker_label(&mut labels, view, rect, p, note_label(note.kind, lang), INK);
+    }
+    // Public landmarks on a paper map are known before exploring their streets.
+    // This does not reveal fog, loot, or checkpoints.
+    for (position, zh, en) in wanhua_landmarks(data) {
+        if rect.contains(view.screen(position, rect)) {
+            marker(&mut c, &px, position, css("#776084"), ratio, true);
+            add_marker_label(&mut labels, view, rect, position, tr(lang, zh, en), INK);
+        }
     }
     marker(&mut c, &px, home, css("#c39842"), ratio, true);
     add_marker_label(
@@ -917,6 +938,17 @@ fn button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_four_known_places_anchor_to_the_playable_city() {
+        let places = wanhua_landmarks(crate::map::world());
+        assert_eq!(places.len(), 4);
+        assert_eq!(places[0].0, crate::map::temple::ORIGIN);
+        for (position, _, _) in &places {
+            assert!(position.is_finite());
+        }
+        assert!(crate::map::huaxi::on_walkway(places[3].0));
+    }
 
     #[test]
     fn spawn_map_labels_leave_the_actual_player_pointer_visible() {

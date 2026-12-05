@@ -75,6 +75,18 @@ pub fn wave_minutes(day: u32) -> [f32; 3] {
     ]
 }
 
+/// Next strictly future wave, including the early-morning waves of the prior night.
+pub(crate) fn next_wave_minute(now: f32) -> Option<u32> {
+    if !now.is_finite() || now < 0.0 {
+        return None;
+    }
+    let day = ((now / 1440.0).floor() as u32).saturating_add(1);
+    (day.saturating_sub(1).max(1)..=day.saturating_add(1))
+        .flat_map(wave_minutes)
+        .find(|minute| *minute > now)
+        .map(|minute| minute as u32)
+}
+
 /// The wave that has come due at `now` and has not been handled, as
 /// (id, minute, stale). A stale wave was missed by more than the grace time
 /// (fast sleep, loading) and is resolved off-screen.
@@ -736,6 +748,18 @@ mod tests {
 
     fn group() -> Vec<Survivor> {
         Shelter::default().group
+    }
+
+    #[test]
+    fn next_wave_preview_keeps_the_same_schedule_across_midnight() {
+        assert_eq!(next_wave_minute(7.0 * 60.0 + 20.0), Some(1350));
+        assert_eq!(next_wave_minute(1349.9), Some(1350));
+        assert_eq!(next_wave_minute(1350.0), Some(1530));
+        assert_eq!(next_wave_minute(1440.0), Some(1530));
+        assert_eq!(next_wave_minute(1530.0), Some(1680));
+        assert_eq!(next_wave_minute(1680.0), Some(2790));
+        assert_eq!(next_wave_minute(f32::NAN), None);
+        assert_eq!(next_wave_minute(-1.0), None);
     }
 
     #[test]
