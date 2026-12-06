@@ -229,16 +229,15 @@ fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Re
         let obstacles = world.resource::<crate::map::Obstacles>();
         let mut director = world.resource::<OutbreakDirector>().next_id;
         for (i, kind) in kinds.iter().enumerate() {
-            let mut placed = None;
-            for t in 0..24 {
+            let candidate = |t: usize| {
                 let a = (i as f32 * 2.399 + t as f32 * 0.7).rem_euclid(std::f32::consts::TAU);
                 let r = radius.0 + (radius.1 - radius.0) * ((i * 7 + t) % 10) as f32 / 10.0;
-                let p = here + Vec2::from_angle(a) * r;
-                if !obstacles.blocked(p, 0.6) {
-                    placed = Some(p);
-                    break;
-                }
-            }
+                here + Vec2::from_angle(a) * r
+            };
+            let placed = (0..24)
+                .map(candidate)
+                .find(|p| !obstacles.blocked(*p, 0.6) && obstacles.los_static(here, *p))
+                .or_else(|| (0..24).map(candidate).find(|p| !obstacles.blocked(*p, 0.6)));
             if let Some(p) = placed {
                 let face = (here - p).to_angle();
                 commands_queue.push(outbreak::new_infected(director, *kind, p, face));
@@ -407,6 +406,23 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         }
         Stage::CloseUp => {
             if !run.placed && run.frames > 10 {
+                // Starting inside a sealed shelter isolates the survivor from street crowds;
+                // step onto open street beside the shelter so close-up and bite stages can reach.
+                let street = crate::map::world().spawn;
+                if !world
+                    .resource::<crate::map::Obstacles>()
+                    .blocked(street, 0.5)
+                {
+                    for mut t in world
+                        .query_filtered::<&mut Transform, With<Player>>()
+                        .iter_mut(world)
+                    {
+                        t.translation.x = street.x;
+                        t.translation.z = street.y;
+                    }
+                } else {
+                    step_outside(world)?;
+                }
                 place_group(
                     world,
                     &[
