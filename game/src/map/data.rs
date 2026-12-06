@@ -258,6 +258,8 @@ fn cells(min: Vec2, max: Vec2, size: f32) -> impl Iterator<Item = (i32, i32)> {
 
 impl WorldData {
     pub fn load() -> Self {
+        use crate::boot::{WorldPhase, world_phase};
+        world_phase(WorldPhase::Roads);
         let raw: Raw = serde_json::from_slice(include_bytes!("../../../assets/data/wanhua.json"))
             .expect("wanhua.json");
         let roads: Vec<Road> = raw
@@ -326,12 +328,14 @@ impl WorldData {
                 )
             })
             .collect();
+        world_phase(WorldPhase::Frontage);
         let fill = frontage_infill(&src, &w.roads, Vec2::new(70.0, 40.0), 220.0, 200);
         src.extend(
             fill.into_iter()
                 .map(|(p, l)| (p, l, String::new(), String::new(), true)),
         );
         // v24.6 block interiors of the whole core (blocks.ts; the original streams these per district tile)
+        world_phase(WorldPhase::Blocks);
         let fp: Vec<(Vec<Vec2>, bool)> = src.iter().map(|b| (b.0.clone(), b.4)).collect();
         let bb = [CORE[0] + 4.0, CORE[1] + 4.0, CORE[2] - 4.0, CORE[3] - 4.0];
         let lots = super::blocks::block_infill(&fp, &w.roads, bb, 2400);
@@ -339,12 +343,17 @@ impl WorldData {
             lots.into_iter()
                 .map(|(p, l)| (p, l, String::new(), String::new(), true)),
         );
+        world_phase(WorldPhase::Buildings);
         w.plan_buildings(src);
+        world_phase(WorldPhase::Streets);
         w.pick_spawn();
         super::fortify::install(&mut w);
         w.props = w.plan_props();
+        world_phase(WorldPhase::Wreckage);
         super::wreckage::install(&mut w);
+        world_phase(WorldPhase::Rooms);
         super::interiors::install(&mut w);
+        world_phase(WorldPhase::Stairs);
         super::upstairs::install(&mut w);
         // after all planning, so nothing planned above can see the temple
         w.replaced = super::landmarks::replaced_ids(&w);
@@ -481,7 +490,11 @@ impl WorldData {
         let mut rng = WorldRng(20261024);
         let mut seed0: Option<u32> = None;
         let mut pending_segs: Vec<Seg> = Vec::new();
+        let total = src.len();
         for (id, (pts, l, name, s, fill)) in src.into_iter().enumerate() {
+            if id % 64 == 0 {
+                crate::boot::world_part(id, total);
+            }
             // v23.9 infill lots come last and use their own RNG stream
             if fill && seed0.is_none() {
                 seed0 = Some(rng.0);

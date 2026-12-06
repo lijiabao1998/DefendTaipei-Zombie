@@ -242,10 +242,11 @@ pub struct JapanPlugin;
 
 impl Plugin for JapanPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
         app.init_resource::<JapanState>()
             .init_resource::<JapanStats>()
             .add_message::<CallSupport>()
-            .add_systems(Startup, (setup_art, spawn_liaison))
+            .add_systems(stage, (setup_art, spawn_liaison))
             .add_systems(OnEnter(GameFlow::Prologue), reset_run)
             .add_systems(
                 Update,

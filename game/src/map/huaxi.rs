@@ -968,8 +968,11 @@ pub struct HuaxiPlugin;
 
 impl Plugin for HuaxiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_huaxi)
-            .add_systems(PostUpdate, (cut_huaxi, light_huaxi));
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Landmarks);
+        app.add_systems(stage, spawn_huaxi).add_systems(
+            PostUpdate,
+            (cut_huaxi, light_huaxi).run_if(crate::boot::done),
+        );
     }
 }
 

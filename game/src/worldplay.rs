@@ -240,6 +240,7 @@ pub struct WorldPlayPlugin;
 
 impl Plugin for WorldPlayPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::World);
         app.init_resource::<Inventory>()
             .init_resource::<PlayerNeeds>()
             .init_resource::<ScavengeState>()
@@ -254,10 +255,13 @@ impl Plugin for WorldPlayPlugin {
             .add_message::<crate::war::ThrowGrenade>()
             .add_message::<WorldAction>()
             .configure_sets(Update, WorldSet.after(ShelterSet).after(combat::CombatSet))
-            .add_systems(Startup, (plan_world, setup_loot_art))
+            .add_systems(stage, (plan_world, setup_loot_art))
             // Continue is serviced in Last. Restore the world before the next
             // clock/dawn update, including when loading just before 06:00.
-            .add_systems(PreUpdate, (restore_world, pause_on_background))
+            .add_systems(
+                PreUpdate,
+                (restore_world, pause_on_background).run_if(crate::boot::done),
+            )
             .add_systems(
                 Update,
                 weather_before_dawn.after(FlowSet).before(ShelterSet),

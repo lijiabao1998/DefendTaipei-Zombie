@@ -169,10 +169,11 @@ pub struct HeliPlugin;
 
 impl Plugin for HeliPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
         app.init_resource::<HeliStats>()
             .init_resource::<HeliThreat>()
             .init_resource::<HeliClock>()
-            .add_systems(Startup, setup_art)
+            .add_systems(stage, setup_art)
             .add_systems(OnEnter(GameFlow::Prologue), reset)
             .add_systems(OnExit(GameFlow::Playing), clear)
             .add_systems(

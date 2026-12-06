@@ -6,13 +6,16 @@
 //! state. Pointer presses on those screens are consumed here; the flow module's
 //! own overlay is left in place.
 
+pub(crate) mod backdrop;
 mod layout;
+pub(crate) mod loading;
 mod pause;
 mod portrait;
 mod scavenge;
 mod screens;
 pub(crate) mod settings;
 mod shelter;
+pub(crate) mod style;
 mod title;
 
 pub(crate) use layout::prologue_layout;
@@ -106,7 +109,9 @@ impl Plugin for FlowUiPlugin {
             )
             .add_systems(
                 PreUpdate,
-                consume_ui_clicks.after(bevy::input::InputSystems),
+                consume_ui_clicks
+                    .after(bevy::input::InputSystems)
+                    .run_if(crate::boot::done),
             )
             .add_systems(
                 Update,
@@ -129,6 +134,7 @@ impl Plugin for FlowUiPlugin {
                 )
                     .after(crate::i18n::apply_font),
             );
+        app.init_resource::<backdrop::BackdropImages>();
         app.add_systems(
             PostUpdate,
             ApplyDeferred
@@ -140,9 +146,22 @@ impl Plugin for FlowUiPlugin {
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                 .before(TransformSystems::Propagate),
         );
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            // The game's loading screen: up from the first frame, back for Continue.
+            app.init_resource::<loading::LoadingScreen>()
+                .add_systems(
+                    crate::boot::BootStartup,
+                    loading::spawn
+                        .after(crate::i18n::load_font)
+                        .after(crate::settings::LoadSettings),
+                )
+                .add_systems(PostUpdate, loading::update.in_set(UiBuildSet));
+        }
         app.add_systems(
             PostUpdate,
-            (shelter::render_panels, title::render, settings::render).in_set(UiBuildSet),
+            (shelter::render_panels, title::render, settings::render)
+                .in_set(UiBuildSet)
+                .run_if(crate::boot::done),
         );
     }
 }

@@ -200,10 +200,22 @@ pub struct SniperPlugin;
 
 impl Plugin for SniperPlugin {
     fn build(&self, app: &mut App) {
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            // The posts are planned from the world, which is built on its own thread.
+            app.add_systems(
+                crate::boot::BootStage::People,
+                (
+                    |mut commands: Commands| commands.insert_resource(Posts(find_posts(5))),
+                    spawn,
+                )
+                    .chain(),
+            );
+        } else {
+            app.insert_resource(Posts(find_posts(5)))
+                .add_systems(Startup, spawn);
+        }
         app.init_resource::<SniperState>()
             .init_resource::<SniperLock>()
-            .insert_resource(Posts(find_posts(5)))
-            .add_systems(Startup, spawn)
             .add_systems(OnEnter(GameFlow::Prologue), |mut s: ResMut<SniperState>| {
                 *s = SniperState::default();
             })

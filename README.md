@@ -8,6 +8,12 @@ The shelter is no longer a safe room. **Every night three waves of infected (22:
 
 Infected now navigate streets and open doorways (closed doors seal a building), and Settings → Game → **Outbreak** sets how many infected roam and besiege you and how fast infection grows. See [the Wave 4 design](docs/SHELTER-WAVE4.md).
 
+## Synced engine upgrades (async loading, paving, doors & 24 weapons)
+
+- **Async cold boot & real loading progress:** city planning runs on a background thread (`dt-world`) while [`BootPlugin`](game/src/boot.rs) steps startup work stage-by-stage behind a live loading bar (`LoadingScreen`) backed by six real HUD-free Zombie Wanhua captures and 14 outbreak survival tips. Preferences load in `BootStartup` before the loading screen reads language, and `Continue`/departure wait for nearby chunks without freezing.
+- **Single-leaf Taiwanese doors & 騎樓 cutaway:** replaced double saloon doors with full-width single hinged doors, kept 騎樓 walkways outdoors for both building cutaway and shelter cover, and sealed the starting home door on a fresh run while keeping Zombie's landmark map markers and cold-continue safeguards.
+- **Taipei street paving, terrazzo floors & 24 Web firearms:** batched alley green sidewalks, red/yellow curbs, yellow tactile paving, and open-lot micro-scenes alongside seamless terrazzo interiors, backlit fade, all 24 Web firearms (`GunFam::Launcher` included), sculpted 3D weapon models, and pooled casing/swing FX.
+
 ## The walk-in Longshan Temple
 
 The solid block at 艋舺龍山寺 is now the temple of the [Web game](https://github.com/lijiabao1998/defendtaipei) (v24.15), by way of [DefendTaipei-Android #30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30). It has a granite square with stone lions, banyans and an arch, and a front hall with dragon pillars. Side corridors run round a courtyard with bell and drum towers, an incense burner and lanterns. The main and rear halls stand under curved swallowtail roofs. You can search four offering tables and two donation boxes.

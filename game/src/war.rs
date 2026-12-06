@@ -288,11 +288,12 @@ pub struct WarPlugin;
 
 impl Plugin for WarPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
         app.init_resource::<WarClock>()
             .init_resource::<WarStats>()
             .add_message::<ThrowGrenade>()
             .add_message::<WarCall>()
-            .add_systems(Startup, (setup_art, spawn_drones))
+            .add_systems(stage, (setup_art, spawn_drones))
             .add_systems(OnEnter(GameFlow::Prologue), reset)
             .add_systems(OnExit(GameFlow::Playing), clear)
             .add_systems(

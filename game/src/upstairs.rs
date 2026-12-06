@@ -157,11 +157,12 @@ pub struct UpstairsPlugin;
 
 impl Plugin for UpstairsPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<Upstairs>()
-            .add_systems(Startup, (setup_art, spawn_ground_flights).chain())
+            .add_systems(stage, (setup_art, spawn_ground_flights).chain())
             .add_systems(OnEnter(GameFlow::Prologue), go_down_silently)
             .add_systems(OnExit(GameFlow::Playing), go_down_silently)
-            .add_systems(PreUpdate, reset_on_load)
+            .add_systems(PreUpdate, reset_on_load.run_if(crate::boot::done))
             .add_systems(
                 Update,
                 (publish_stairs, climb)
@@ -171,7 +172,9 @@ impl Plugin for UpstairsPlugin {
             )
             .add_systems(
                 PostUpdate,
-                hold_height.before(bevy::transform::TransformSystems::Propagate),
+                hold_height
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(crate::boot::done),
             );
     }
 }

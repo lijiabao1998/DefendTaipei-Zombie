@@ -142,7 +142,8 @@ impl Plugin for HudPlugin {
                 update_hud
                     .in_set(HudSet)
                     .in_set(crate::ui::UiBuildSet)
-                    .before(crate::vehicles::ui::update),
+                    .before(crate::vehicles::ui::update)
+                    .run_if(crate::boot::done),
             );
     }
 }

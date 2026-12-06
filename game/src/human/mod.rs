@@ -212,9 +212,10 @@ pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
         // the real rig replaces the combat stand-in bodies (the vision cones stay)
         app.insert_resource(StandinSettings { soldiers: false })
-            .add_systems(Startup, (setup, spawn_civilians))
+            .add_systems(stage, (setup, spawn_civilians))
             .add_systems(
                 Update,
                 (

@@ -1201,10 +1201,20 @@ pub const SHADOW_ONLY_LAYER: usize = 1;
 impl bevy::prelude::Plugin for TemplePlugin {
     fn build(&self, app: &mut bevy::prelude::App) {
         use bevy::prelude::*;
-        app.add_systems(Startup, spawn_temple)
-            // the map materials exist once Startup has run
-            .add_systems(PostStartup, spawn_banyans)
-            .add_systems(PostUpdate, (cut_temple, fade_banyans));
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            app.add_systems(
+                crate::boot::BootStage::Temple,
+                (spawn_temple, spawn_banyans).chain(),
+            );
+        } else {
+            app.add_systems(Startup, spawn_temple)
+                // the map materials exist once Startup has run
+                .add_systems(PostStartup, spawn_banyans);
+        }
+        app.add_systems(
+            PostUpdate,
+            (cut_temple, fade_banyans).run_if(crate::boot::done),
+        );
     }
 }
 

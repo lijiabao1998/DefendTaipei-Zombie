@@ -166,7 +166,8 @@ impl Plugin for GameFlowPlugin {
                 PostUpdate,
                 sync_playing_banner
                     .in_set(crate::ui::UiBuildSet)
-                    .after(crate::hud::HudSet),
+                    .after(crate::hud::HudSet)
+                    .run_if(crate::boot::done),
             );
     }
 }

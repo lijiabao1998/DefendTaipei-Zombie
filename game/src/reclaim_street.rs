@@ -124,10 +124,11 @@ pub struct ReclaimStreetPlugin;
 
 impl Plugin for ReclaimStreetPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<StreetStats>()
-            .add_systems(Startup, build)
+            .add_systems(stage, build)
             .add_systems(OnEnter(GameFlow::Prologue), reset_run)
-            .add_systems(PreUpdate, regather_on_load)
+            .add_systems(PreUpdate, regather_on_load.run_if(crate::boot::done))
             .add_systems(Update, (sync, gather).chain());
     }
 }

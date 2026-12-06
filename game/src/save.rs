@@ -498,7 +498,12 @@ impl Plugin for SavePlugin {
             .add_systems(OnEnter(GameFlow::GameOver(Ending::Death)), clear_slot)
             // Capture after every gameplay system, including that frame's dawn,
             // inventory actions and damage. Load before the next state transition.
-            .add_systems(Last, (collect_requests, service_requests).chain());
+            .add_systems(
+                Last,
+                (collect_requests, service_requests)
+                    .chain()
+                    .run_if(crate::boot::done),
+            );
     }
 }
 

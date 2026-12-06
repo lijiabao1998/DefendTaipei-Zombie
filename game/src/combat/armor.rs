@@ -633,13 +633,22 @@ pub struct ArmorPlugin;
 
 impl Plugin for ArmorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ArmorFleet>()
-            .init_resource::<ArmorShield>()
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            // The fleet is planned on the city, which is still being built.
+            app.insert_resource(ArmorFleet { units: vec![] })
+                .add_systems(stage, |mut commands: Commands| {
+                    commands.insert_resource(ArmorFleet::default());
+                });
+        } else {
+            app.init_resource::<ArmorFleet>();
+        }
+        app.init_resource::<ArmorShield>()
             .init_resource::<ArmorProximity>()
             .init_resource::<ArmorRamContacts>()
             .init_resource::<ArmorQaFreeze>()
-            .add_systems(Startup, setup_art)
-            .add_systems(PreUpdate, clear_loaded_contacts)
+            .add_systems(stage, setup_art)
+            .add_systems(PreUpdate, clear_loaded_contacts.run_if(crate::boot::done))
             .add_systems(OnEnter(crate::game_flow::GameFlow::Prologue), reset_armor)
             .add_systems(
                 Update,
@@ -663,7 +672,12 @@ impl Plugin for ArmorPlugin {
                     .before(super::player_vitals)
                     .in_set(super::CombatSet),
             )
-            .add_systems(PostUpdate, sync_art.before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                sync_art
+                    .before(TransformSystems::Propagate)
+                    .run_if(crate::boot::done),
+            );
     }
 }
 

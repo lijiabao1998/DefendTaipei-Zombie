@@ -498,10 +498,11 @@ pub struct DoorPlugin;
 
 impl Plugin for DoorPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<DoorPrompt>()
             .init_resource::<DoorViews>()
             .init_resource::<BarricadeViews>()
-            .add_systems(Startup, setup)
+            .add_systems(stage, setup)
             .add_systems(
                 Update,
                 (apply_barricades, show_doors, show_barricades)
