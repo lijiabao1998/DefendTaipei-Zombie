@@ -18,6 +18,7 @@ pub enum GunFam {
     Lmg,
     Smg,
     Shotgun,
+    Launcher,
 }
 
 /// One firearm from items.ts. `dmg` is per hit (×0.8–1.2 roll), `range` in metres,
@@ -49,7 +50,7 @@ macro_rules! gun {
     };
 }
 
-/// Small arms ported so far (items.ts). Launchers / AT (`at: true`) are not ported yet.
+/// All 24 handheld firearms and anti-armor launchers matching Web `items.ts`.
 pub const GUNS: &[Gun] = &[
     gun!("pistol", "手槍", Pistol, 48.0, 28.0, 0.4, 40.0, 15),
     gun!("rifle", "突擊步槍", Rifle, 62.0, 45.0, 0.18, 55.0, 30),
@@ -106,6 +107,74 @@ pub const GUNS: &[Gun] = &[
         50
     ),
     gun!("qbs09", "QBS-09 霰彈槍", Shotgun, 110.0, 14.0, 0.6, 65.0, 5),
+    gun!("huntsg", "獵用霰彈槍", Shotgun, 120.0, 13.0, 0.85, 62.0, 2),
+    gun!("t91", "T91 戰鬥步槍", Rifle, 62.0, 46.0, 0.14, 55.0, 30),
+    gun!("t65k2", "T65K2 步槍", Rifle, 60.0, 44.0, 0.16, 55.0, 30),
+    gun!("t75saw", "T75 班用機槍", Lmg, 58.0, 50.0, 0.08, 65.0, 200),
+    gun!("t93", "T93 狙擊槍", Sniper, 160.0, 75.0, 1.3, 70.0, 5),
+    gun!("t75p", "T75 手槍", Pistol, 34.0, 20.0, 0.3, 40.0, 15),
+    gun!(
+        "kestrel",
+        "紅隼 反裝甲火箭",
+        Launcher,
+        90.0,
+        60.0,
+        2.5,
+        80.0,
+        1
+    ),
+    gun!("at4", "AT4 反裝甲火箭", Launcher, 90.0, 55.0, 2.0, 85.0, 1),
+    gun!(
+        "jav",
+        "標槍飛彈（Javelin）",
+        Launcher,
+        120.0,
+        130.0,
+        4.0,
+        85.0,
+        1
+    ),
+    gun!(
+        "type20",
+        "20 式 5.56 mm 小銃",
+        Rifle,
+        64.0,
+        48.0,
+        0.13,
+        55.0,
+        30
+    ),
+    gun!(
+        "type89",
+        "89 式 5.56 mm 小銃",
+        Rifle,
+        60.0,
+        46.0,
+        0.14,
+        55.0,
+        30
+    ),
+    gun!(
+        "minimi",
+        "5.56 mm 機關銃 MINIMI",
+        Lmg,
+        54.0,
+        50.0,
+        0.08,
+        68.0,
+        200
+    ),
+    gun!("p220", "9 mm 拳銃", Pistol, 32.0, 20.0, 0.3, 38.0, 9),
+    gun!(
+        "lmat",
+        "01 式輕對戰車誘導彈",
+        Launcher,
+        120.0,
+        120.0,
+        4.0,
+        85.0,
+        1
+    ),
 ];
 
 pub fn gun(id: &str) -> Option<&'static Gun> {
@@ -149,6 +218,7 @@ pub fn recoil(f: GunFam) -> Recoil {
         GunFam::Dmr => r(0.32, 0.15, 0.06, 1.15, 0.05, 0.35, 0.05),
         GunFam::Sniper => r(0.5, 0.1, 0.08, 1.5, 0.04, 0.6, 0.08),
         GunFam::Shotgun => r(0.55, 0.12, 0.08, 1.6, 0.06, 0.6, 0.08),
+        GunFam::Launcher => r(0.30, 0.05, 0.10, 1.40, 0.03, 0.70, 0.10),
     }
 }
 

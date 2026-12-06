@@ -958,6 +958,7 @@ fn return_fire(
             GunFam::Lmg | GunFam::Sniper => 32.0,
             GunFam::Dmr => 24.0,
             GunFam::Rifle | GunFam::Bullpup => 12.0,
+            GunFam::Launcher => 80.0,
             _ => 5.0,
         };
         let bonus = match inventory.equipped.as_str() {

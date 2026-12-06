@@ -1081,3 +1081,19 @@ fn an_empty_reusable_at_launcher_cannot_damage_armor_or_emit_an_impact() {
         assert_eq!(app.world().resource::<Inventory>().count(weapon_id), 1);
     }
 }
+
+#[test]
+fn all_catalog_guns_have_tuning_and_models() {
+    for def in crate::inventory::ITEMS {
+        if def.kind == crate::inventory::ItemKind::Gun {
+            let tuned = super::tuning::gun(def.id)
+                .unwrap_or_else(|| panic!("missing tuning::GUNS entry for {}", def.id));
+            assert_eq!(tuned.id, def.id);
+            assert!(
+                crate::human::rig::gun_model(def.id).is_some(),
+                "missing 3D rig gun_model for {}",
+                def.id
+            );
+        }
+    }
+}

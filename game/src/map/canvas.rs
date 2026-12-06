@@ -44,6 +44,88 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// RGBA8 → Image with linear-light RGB mipmaps and a mip-stable Bayer screen-door
+    /// alpha mask so alpha-tested dithered wall/door fades never sort-flicker or
+    /// disappear at mip distances on mobile TBDR GPUs.
+    #[allow(dead_code)]
+    pub fn to_image_dither_mask(&self, keep_ratio: f32, repeat: bool) -> Image {
+        const BAYER4: [[f32; 4]; 4] = [
+            [0.0, 8.0, 2.0, 10.0],
+            [12.0, 4.0, 14.0, 6.0],
+            [3.0, 11.0, 1.0, 9.0],
+            [15.0, 7.0, 13.0, 5.0],
+        ];
+        let mut cur = self.bytes();
+        let (mut cw, mut ch) = (self.w, self.h);
+        let apply_bayer = |buf: &mut [u8], w: usize, h: usize| {
+            for y in 0..h {
+                for x in 0..w {
+                    let keep = if w <= 2 || h <= 2 {
+                        (x ^ y) == 0
+                    } else {
+                        ((BAYER4[y & 3][x & 3] + 0.5) / 16.0) <= keep_ratio
+                    };
+                    buf[(y * w + x) * 4 + 3] = if keep { 255 } else { 0 };
+                }
+            }
+        };
+        let mut base = cur.clone();
+        apply_bayer(&mut base, cw, ch);
+        let mut data = base.clone();
+        let mut levels = 1u32;
+        while cw > 1 || ch > 1 {
+            let (nw, nh) = ((cw / 2).max(1), (ch / 2).max(1));
+            let mut next = vec![0u8; nw * nh * 4];
+            for y in 0..nh {
+                for x in 0..nw {
+                    for k in 0..3 {
+                        let mut acc = 0.0;
+                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            let sx = (x * 2 + dx).min(cw - 1);
+                            let sy = (y * 2 + dy).min(ch - 1);
+                            acc += to_lin(cur[(sy * cw + sx) * 4 + k]);
+                        }
+                        next[(y * nw + x) * 4 + k] = to_srgb(acc / 4.0);
+                    }
+                    next[(y * nw + x) * 4 + 3] = 255;
+                }
+            }
+            cur = next.clone();
+            apply_bayer(&mut next, nw, nh);
+            data.extend_from_slice(&next);
+            cw = nw;
+            ch = nh;
+            levels += 1;
+        }
+        let mut img = Image::new(
+            Extent3d {
+                width: self.w as u32,
+                height: self.h as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            base,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        img.data = Some(data);
+        img.texture_descriptor.mip_level_count = levels;
+        let mode = if repeat {
+            ImageAddressMode::Repeat
+        } else {
+            ImageAddressMode::ClampToEdge
+        };
+        img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: mode,
+            address_mode_v: mode,
+            mag_filter: ImageFilterMode::Nearest,
+            min_filter: ImageFilterMode::Nearest,
+            mipmap_filter: ImageFilterMode::Nearest,
+            ..default()
+        });
+        img
+    }
+
     pub fn new(w: usize, h: usize) -> Self {
         Self {
             w,

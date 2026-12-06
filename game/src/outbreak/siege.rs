@@ -264,21 +264,27 @@ pub fn exposed(group: &[Survivor], list: &[CompanionInfection]) -> Vec<String> {
         .collect()
 }
 
-/// The shelter building's door: the entrance nearest the survivor's start,
-/// exactly as the new-run setup chooses the home.
+/// The default residential shelter building's door: exact entrance of
+/// [`crate::worldplay::start_home_bld`].
 pub fn home_door() -> Option<(u32, Door)> {
     static HOME: std::sync::OnceLock<Option<(u32, Door)>> = std::sync::OnceLock::new();
     *HOME.get_or_init(|| {
         let world = crate::map::world();
-        world
-            .blds
-            .iter()
-            .filter_map(|b| b.door.map(|d| (b.id, d)))
-            .min_by(|(_, a), (_, b)| {
-                a.p.distance_squared(world.spawn)
-                    .total_cmp(&b.p.distance_squared(world.spawn))
-            })
+        let b = crate::worldplay::start_home_bld(world);
+        b.door.map(|d| (b.id, d))
     })
+}
+
+/// Resolves the door protecting `shelter.home` (e.g. Nurse hospital dorm vs Office home).
+pub fn home_door_for(home: Option<[f32; 2]>) -> Option<(u32, Door)> {
+    if let Some(pos) = home {
+        let p = Vec2::from_array(pos);
+        let world = crate::map::world();
+        if let Some((id, d)) = world.live_bld_at(p).and_then(|b| b.door.map(|d| (b.id, d))) {
+            return Some((id, d));
+        }
+    }
+    home_door()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,12 +294,16 @@ pub(crate) enum ShelterCover {
     DoorClosed,
 }
 
-pub(crate) fn shelter_cover(obstacles: &Obstacles, pos: Vec2) -> Option<ShelterCover> {
-    let (id, _) = home_door()?;
+pub(crate) fn shelter_cover(
+    obstacles: &Obstacles,
+    home: Option<[f32; 2]>,
+    pos: Vec2,
+) -> Option<ShelterCover> {
+    let (id, _) = home_door_for(home)?;
     Some(
         if !obstacles
             .world()
-            .live_bld_at(pos)
+            .indoor_bld_at(pos)
             .is_some_and(|b| b.id == id)
         {
             ShelterCover::Outside
@@ -332,7 +342,7 @@ pub(crate) fn shelter_night_warning(
     lang: Language,
 ) -> Option<&'static str> {
     if night && shelter.at_home(pos.to_array()) {
-        shelter_cover(obstacles, pos)?.unsafe_night_notice(lang)
+        shelter_cover(obstacles, shelter.home, pos)?.unsafe_night_notice(lang)
     } else {
         None
     }
@@ -460,7 +470,7 @@ pub(super) fn siege_schedule(
     w.outbreak.siege_waves.push(wave);
     let excess = w.outbreak.siege_waves.len().saturating_sub(24);
     w.outbreak.siege_waves.drain(..excess);
-    let Some((door_id, door)) = home_door() else {
+    let Some((door_id, door)) = home_door_for(w.shelter.home) else {
         return;
     };
     let lang = *w.lang;
@@ -543,7 +553,7 @@ pub(super) fn siege_doors(
     let Some(obstacles) = w.obstacles.as_deref() else {
         return;
     };
-    let Some((door_id, door)) = home_door() else {
+    let Some((door_id, door)) = home_door_for(w.shelter.home) else {
         return;
     };
     let lang = *w.lang;
@@ -654,7 +664,7 @@ pub(super) fn siege_bites(
     mut w: SiegeWorld,
     infected: Query<&crate::combat::Enemy, With<super::Infected>>,
 ) {
-    let Some((door_id, _)) = home_door() else {
+    let Some((door_id, _)) = home_door_for(w.shelter.home) else {
         return;
     };
     let world = crate::map::world();
@@ -750,7 +760,7 @@ pub(super) fn companion_clock(
     if turned.is_empty() {
         return;
     }
-    let home = home_door().map(|(_, d)| d.p - d.n * 3.0);
+    let home = home_door_for(w.shelter.home).map(|(_, d)| d.p - d.n * 3.0);
     let here = player.single().map(|t| t.translation.xz()).ok();
     for (id, isolated) in turned {
         w.outbreak.companions.retain(|c| c.id != id);
@@ -818,16 +828,16 @@ mod tests {
         let outside = door.p + door.n * 1.5;
         let inside = door.p - door.n * 1.5;
         assert_eq!(
-            shelter_cover(&obstacles, outside),
+            shelter_cover(&obstacles, None, outside),
             Some(ShelterCover::Outside)
         );
         assert_eq!(
-            shelter_cover(&obstacles, inside),
+            shelter_cover(&obstacles, None, inside),
             Some(ShelterCover::DoorOpen)
         );
         obstacles.doors().set_open(id, false);
         assert_eq!(
-            shelter_cover(&obstacles, inside),
+            shelter_cover(&obstacles, None, inside),
             Some(ShelterCover::DoorClosed)
         );
         let shelter = Shelter {
@@ -839,6 +849,22 @@ mod tests {
         );
         assert!(shelter_night_warning(&shelter, &obstacles, outside, true, Language::En).is_some());
         assert!(shelter_night_warning(&shelter, &obstacles, inside, true, Language::En).is_none());
+
+        if let Some(arcade_b) = world
+            .blds
+            .iter()
+            .find(|b| !world.is_replaced(b.id) && b.arcade.is_some() && b.door.is_some())
+        {
+            let d = arcade_b.door.unwrap();
+            let arcade_walkway = d.p + d.n * 0.6;
+            if world.live_bld_at(arcade_walkway).is_some() && !arcade_b.is_indoors(arcade_walkway) {
+                assert_eq!(
+                    shelter_cover(&obstacles, Some(arcade_b.c.to_array()), arcade_walkway),
+                    Some(ShelterCover::Outside),
+                    "open 騎樓 walkway must never count as indoor shelter cover"
+                );
+            }
+        }
     }
 
     #[test]

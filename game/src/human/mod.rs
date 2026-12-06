@@ -8,10 +8,12 @@ pub mod rig;
 #[cfg(test)]
 mod briefcase_tests;
 
+use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use anim::{Anim, AnimState};
@@ -229,7 +231,8 @@ impl Plugin for HumanPlugin {
                 )
                     .chain()
                     .after(crate::combat::CombatSet),
-            );
+            )
+            .add_systems(Update, update_weapon_fx.after(crate::combat::CombatSet));
     }
 }
 
@@ -341,10 +344,216 @@ fn setup(
         cache: HashMap::new(),
         infected: infected_look(&mut mats, &mut meshes),
     });
+    let mut fx_mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    fx_mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new());
+    fx_mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new());
+    fx_mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, Vec::<[f32; 2]>::new());
+    fx_mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new());
+    fx_mesh.insert_indices(Indices::U32(Vec::new()));
+    let fx_handle = meshes.add(fx_mesh);
+    let fx_mat = mats.add(StandardMaterial {
+        base_color: Color::WHITE,
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let fx_entity = commands
+        .spawn((
+            Mesh3d(fx_handle.clone()),
+            MeshMaterial3d(fx_mat),
+            Transform::default(),
+            Visibility::Hidden,
+            NotShadowCaster,
+        ))
+        .id();
+    commands.insert_resource(WeaponFxPool {
+        casings: [CasingSlot::default(); 48],
+        cursor: 0,
+        rng: 0x2468_ace1,
+        mesh: fx_handle,
+        entity: fx_entity,
+    });
+}
+
+#[derive(Clone, Copy, Default)]
+struct CasingSlot {
+    active: bool,
+    red: bool,
+    age: f32,
+    life: f32,
+    pos: Vec3,
+    vel: Vec3,
+    yaw: f32,
+    spin: f32,
+}
+
+#[derive(Resource)]
+struct WeaponFxPool {
+    casings: [CasingSlot; 48],
+    cursor: usize,
+    rng: u32,
+    mesh: Handle<Mesh>,
+    entity: Entity,
+}
+
+fn update_weapon_fx(
+    time: Res<Time>,
+    pool: Option<ResMut<WeaponFxPool>>,
+    mut shots: MessageReader<Gunshot>,
+    player_gun: Option<Res<crate::combat::PlayerGun>>,
+    player: Query<&Transform, With<Player>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut vis: Query<&mut Visibility>,
+) {
+    let Some(mut pool) = pool else { return };
+    for shot in shots.read() {
+        if shot.fam == GunFam::Launcher {
+            continue;
+        }
+        let seed_a = lcg(&mut pool.rng);
+        let seed_b = lcg(&mut pool.rng);
+        let seed_c = lcg(&mut pool.rng);
+        let ang = seed_a * TAU;
+        let idx = pool.cursor;
+        pool.cursor = (idx + 1) % pool.casings.len();
+        pool.casings[idx] = CasingSlot {
+            active: true,
+            red: shot.fam == GunFam::Shotgun,
+            age: 0.0,
+            life: 1.5,
+            pos: shot.pos,
+            vel: Vec3::new(
+                ang.cos() * (1.2 + seed_b * 1.1),
+                2.1 + seed_c * 1.0,
+                ang.sin() * (1.2 + seed_b * 1.1),
+            ),
+            yaw: seed_b * TAU,
+            spin: (seed_c - 0.5) * 14.0,
+        };
+    }
+
+    let dt = time.delta_secs().min(0.05);
+    let mut buf = MeshBuf::default();
+    let box_mesh = crate::geom::cuboid(0.011, 0.011, 0.026);
+    for slot in &mut pool.casings {
+        if !slot.active {
+            continue;
+        }
+        slot.age += dt;
+        if slot.age >= slot.life {
+            slot.active = false;
+            continue;
+        }
+        slot.vel.y -= 9.8 * dt;
+        slot.pos += slot.vel * dt;
+        if slot.pos.y < 0.025 {
+            slot.pos.y = 0.025;
+            slot.vel.y = -slot.vel.y * 0.36;
+            slot.vel.x *= 0.72;
+            slot.vel.z *= 0.72;
+        }
+        slot.yaw += slot.spin * dt;
+        let fade = ((slot.life - slot.age) / 0.35).clamp(0.0, 1.0);
+        let mut col = if slot.red {
+            crate::geom::hex(0xb82924)
+        } else {
+            crate::geom::hex(0xd4ad42)
+        };
+        col[3] = fade;
+        buf.add(
+            &box_mesh,
+            Mat4::from_translation(slot.pos) * Mat4::from_rotation_y(slot.yaw),
+            col,
+        );
+    }
+
+    if let Some(p) = player_gun.and_then(|g| g.melee_progress())
+        && (0.12..=0.84).contains(&p)
+        && let Ok(ptf) = player.single()
+    {
+        let center = ptf.translation + Vec3::Y * 1.05;
+        let f = ptf.forward();
+        let fwd_ang = f.z.atan2(f.x);
+        let base_ang = fwd_ang + (p - 0.45) * 1.9;
+        let alpha = (1.0 - (p - 0.45).abs() * 2.1).clamp(0.0, 1.0) * 0.55;
+        let col = [0.85, 0.90, 0.96, alpha];
+        let segs = 6usize;
+        let r_in = 0.50f32;
+        let r_out = 0.88f32;
+        let b = buf.pos.len() as u32;
+        for i in 0..=segs {
+            let t = i as f32 / segs as f32;
+            let a = base_ang - 0.55 + t * 1.1;
+            let (s, c) = a.sin_cos();
+            let pin = [center.x + c * r_in, center.y, center.z + s * r_in];
+            let pout = [center.x + c * r_out, center.y, center.z + s * r_out];
+            let fade_edge = (t * PI).sin();
+            let vcol = [col[0], col[1], col[2], col[3] * fade_edge];
+            buf.pos.push(pin);
+            buf.nrm.push([0.0, 1.0, 0.0]);
+            buf.uv.push([t, 0.0]);
+            buf.col.push(vcol);
+            buf.pos.push(pout);
+            buf.nrm.push([0.0, 1.0, 0.0]);
+            buf.uv.push([t, 1.0]);
+            buf.col.push(vcol);
+        }
+        for i in 0..segs as u32 {
+            let i0 = b + i * 2;
+            buf.idx
+                .extend_from_slice(&[i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2]);
+        }
+    }
+
+    if let Ok(mut v) = vis.get_mut(pool.entity) {
+        if buf.is_empty() {
+            v.set_if_neq(Visibility::Hidden);
+            return;
+        }
+        v.set_if_neq(Visibility::Visible);
+    }
+    if let Some(mut m) = meshes.get_mut(&pool.mesh) {
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, buf.pos);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, buf.nrm);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, buf.uv);
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, buf.col);
+        m.insert_indices(Indices::U32(buf.idx));
+    }
 }
 
 fn soldier_gun(id: &str) -> &'static str {
-    if id == "qbz95" { "qbz95" } else { "rifle" }
+    match id {
+        "pistol" => "pistol",
+        "qsz92" => "qsz92",
+        "t75p" => "t75p",
+        "p220" => "p220",
+        "rifle" => "rifle",
+        "qbz191" => "qbz191",
+        "qbz95" => "qbz95",
+        "qbu191" => "qbu191",
+        "qbu88" => "qbu88",
+        "t91" => "t91",
+        "t65k2" => "t65k2",
+        "t93" => "t93",
+        "t75saw" => "t75saw",
+        "minimi" => "minimi",
+        "qjy88" => "qjy88",
+        "qcw05" => "qcw05",
+        "qbs09" => "qbs09",
+        "huntsg" => "huntsg",
+        "type20" => "type20",
+        "type89" => "type89",
+        "kestrel" => "kestrel",
+        "at4" => "at4",
+        "jav" => "jav",
+        "lmat" => "lmat",
+        _ => "rifle",
+    }
 }
 
 fn gun_fam(id: &str) -> Option<GunFam> {
@@ -1075,6 +1284,31 @@ fn drive_civilians(
             r.speed = c.speed;
             r.yaw = dir.x.atan2(dir.y);
             r.state = AnimState::Walk;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_melee_and_firearm_models_build_valid_geometry() {
+        for melee in ["knife", "bat", "pipe", "hammer"] {
+            let buf = rig::melee_model(melee)
+                .unwrap_or_else(|| panic!("missing melee_model for {melee}"));
+            assert!(!buf.is_empty(), "{melee} mesh should not be empty");
+            assert_eq!(buf.idx.len() % 3, 0);
+            assert!(buf.idx.iter().all(|&i| (i as usize) < buf.pos.len()));
+        }
+        for def in crate::inventory::ITEMS {
+            if def.kind == crate::inventory::ItemKind::Gun {
+                let (buf, _) = rig::gun_model(def.id)
+                    .unwrap_or_else(|| panic!("missing gun_model for {}", def.id));
+                assert!(!buf.is_empty(), "{} mesh should not be empty", def.id);
+                assert_eq!(buf.idx.len() % 3, 0);
+                assert!(buf.idx.iter().all(|&i| (i as usize) < buf.pos.len()));
+            }
         }
     }
 }

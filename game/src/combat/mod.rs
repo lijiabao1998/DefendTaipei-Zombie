@@ -524,15 +524,16 @@ fn damage_qa_trace(
     mut hits: MessageReader<PlayerHit>,
     game: Res<GameState>,
     campaign: Res<crate::game_flow::Campaign>,
+    shelter: Option<Res<crate::survival::Shelter>>,
     player: Query<&Transform, With<crate::player::Player>>,
     obstacles: Option<Res<crate::map::Obstacles>>,
 ) {
+    let home = shelter.as_deref().and_then(|s| s.home);
     for hit in hits.read() {
         let pos = player.single().ok().map(|tf| tf.translation.xz());
-        let cover = obstacles
-            .as_deref()
-            .zip(pos)
-            .and_then(|(obstacles, pos)| crate::outbreak::siege::shelter_cover(obstacles, pos));
+        let cover = obstacles.as_deref().zip(pos).and_then(|(obstacles, pos)| {
+            crate::outbreak::siege::shelter_cover(obstacles, home, pos)
+        });
         println!(
             "DTDAMAGE minute={:.2} cause={:?} damage={:.1} hp={:.1} pos={pos:?} cover={cover:?}",
             campaign.game_min, hit.cause, hit.dmg, game.hp,
@@ -837,13 +838,14 @@ pub(crate) fn gun_fam(id: &str) -> GunFam {
         return gun.fam;
     }
     match id {
-        "t75p" | "qsz92" | "pistol" => GunFam::Pistol,
+        "t75p" | "qsz92" | "p220" | "pistol" => GunFam::Pistol,
         "qbu191" | "qbu88" => GunFam::Dmr,
         "t93" | "js762" => GunFam::Sniper,
-        "t75mg" | "t75saw" | "qjy88" | "qjb95" => GunFam::Lmg,
+        "t75mg" | "t75saw" | "minimi" | "qjy88" | "qjb95" => GunFam::Lmg,
         "qcw05" => GunFam::Smg,
         "qbs09" | "huntsg" => GunFam::Shotgun,
         "qbz95" => GunFam::Bullpup,
+        "kestrel" | "at4" | "jav" | "lmat" => GunFam::Launcher,
         _ => GunFam::Rifle,
     }
 }
@@ -1262,6 +1264,11 @@ fn player_fire(
                 kind: crate::audio::GunKind::At,
                 dist: 0.0,
                 indoor: w.building_at(p0).is_some(),
+            });
+            shots.write(Gunshot {
+                pos: ptf.translation + Vec3::Y * SHOT_FROM_H,
+                by_player: true,
+                fam: family,
             });
             context.sound.write(crate::audio::SfxEvent::ShellBoom {
                 dist: end.distance(p0),

@@ -232,6 +232,10 @@ pub struct WorldSet;
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WorldInputSet;
 
+/// Role-aware spawn setup on entering a fresh run (runs after [`crate::vehicles::reset_fleet`]).
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NewRunSet;
+
 pub struct WorldPlayPlugin;
 
 impl Plugin for WorldPlayPlugin {
@@ -260,7 +264,9 @@ impl Plugin for WorldPlayPlugin {
             )
             .add_systems(
                 OnEnter(GameFlow::Prologue),
-                reset_new_run.after(crate::survival::reset),
+                reset_new_run
+                    .in_set(NewRunSet)
+                    .after(crate::survival::reset),
             )
             .add_systems(
                 Update,
@@ -302,24 +308,85 @@ fn next(seed: &mut u32) -> f64 {
     f64::from(*seed) / 4_294_967_296.0
 }
 
+/// Exact starting home building matching Web `pickSpawn` (non-fill `"home"`).
+pub(crate) fn start_home_bld(map: &crate::map::data::WorldData) -> &crate::map::data::Bld {
+    map.blds
+        .iter()
+        .find(|b| {
+            !b.fill
+                && !map.is_replaced(b.id)
+                && b.kind == "home"
+                && b.door.is_some_and(|d| {
+                    let out = if b.arcade.is_some() {
+                        crate::map::data::ARC + 2.0
+                    } else {
+                        2.0
+                    };
+                    (d.p + d.n * out).distance_squared(map.spawn) < 0.04
+                })
+        })
+        .or_else(|| {
+            map.blds
+                .iter()
+                .filter(|b| {
+                    !b.fill && !map.is_replaced(b.id) && b.kind == "home" && b.door.is_some()
+                })
+                .min_by(|a, b| {
+                    a.door
+                        .unwrap()
+                        .p
+                        .distance_squared(map.spawn)
+                        .total_cmp(&b.door.unwrap().p.distance_squared(map.spawn))
+                })
+        })
+        .expect("Wanhua core contains a starting home building")
+}
+
+fn clear_indoor_spot(
+    map: &crate::map::data::WorldData,
+    obstacles: &Obstacles,
+    b: &crate::map::data::Bld,
+    avoid: &[Vec2],
+) -> Vec2 {
+    let mut candidates = Vec::new();
+    for f in &map.interiors {
+        if f.building == b.id && f.kind == crate::map::interiors::FixtureKind::Bed {
+            candidates.push(f.approach);
+        }
+    }
+    if let Some(d) = b.door {
+        candidates.push(d.p - d.n * 1.5);
+        candidates.push(d.p - d.n * 2.3);
+    }
+    candidates.push(b.c);
+    for gx in 1..=7 {
+        for gz in 1..=7 {
+            let fx = gx as f32 / 8.0;
+            let fz = gz as f32 / 8.0;
+            candidates.push(b.min + (b.max - b.min) * Vec2::new(fx, fz));
+        }
+    }
+    let valid = |p: Vec2| b.is_indoors(p) && !obstacles.blocked(p, crate::player::PLAYER_RADIUS);
+    candidates
+        .iter()
+        .copied()
+        .find(|&p| valid(p) && avoid.iter().all(|&q| q.distance(p) >= 0.7))
+        .or_else(|| candidates.iter().copied().find(|&p| valid(p)))
+        .unwrap_or_else(|| b.door.map_or(b.c, |d| d.p - d.n * 1.4))
+}
+
 pub(crate) fn plan_world(mut commands: Commands) {
     let map = world();
-    let home = map
-        .blds
-        .iter()
-        .filter_map(|b| b.door.map(|d| (b, d)))
-        .min_by(|(_, a), (_, b)| {
-            a.p.distance_squared(map.spawn)
-                .total_cmp(&b.p.distance_squared(map.spawn))
+    let obs_plan = Obstacles::new(map.clone());
+    let home_bld = start_home_bld(map);
+    let home = home_bld
+        .door
+        .and_then(|door| {
+            let p = door.p - door.n * 1.5;
+            (home_bld.is_indoors(p) && !obs_plan.blocked(p, 0.35)).then_some(p)
         })
-        .map_or(map.spawn, |(b, door)| {
-            let p = door.p - door.n * 1.4;
-            if crate::map::data::pip(p, &b.pts) {
-                p
-            } else {
-                b.c
-            }
-        });
+        .unwrap_or_else(|| clear_indoor_spot(map, &obs_plan, home_bld, &[]));
+    let start_bag_pos = clear_indoor_spot(map, &obs_plan, home_bld, &[home]);
     let mut containers: Vec<_> = map
         .blds
         .iter()
@@ -413,6 +480,54 @@ pub(crate) fn plan_world(mut commands: Commands) {
         label_zh: "避難所飲水設備",
         label_en: "Shelter water fixture",
     });
+    // Web starter emergency bag inside the player's home + 3 outdoor rain buckets.
+    containers.push(Container {
+        id: "start".into(),
+        pos: start_bag_pos,
+        kind: "start",
+        cabinet: false,
+        furnished: false,
+        label_zh: "家中應急背包",
+        label_en: "Home emergency bag",
+    });
+    if let Some(door) = home_bld.door {
+        let out = if home_bld.arcade.is_some() {
+            crate::map::data::ARC + 1.15
+        } else {
+            1.15
+        };
+        let t = door.tangent();
+        let mut bucket_spots = Vec::new();
+        for (along, depth) in [
+            (-1.45, out),
+            (1.45, out),
+            (-2.35, out + 0.35),
+            (2.35, out + 0.35),
+            (0.0, out + 0.8),
+        ] {
+            if bucket_spots.len() >= 3 {
+                break;
+            }
+            let p = door.p + door.n * depth + t * along;
+            if map.indoor_bld_at(p).is_none()
+                && !obs_plan.blocked(p, 0.35)
+                && p.distance(map.spawn) >= 0.85
+            {
+                bucket_spots.push(p);
+            }
+        }
+        for (idx, pos) in bucket_spots.into_iter().enumerate() {
+            containers.push(Container {
+                id: format!("rb{idx}"),
+                pos,
+                kind: "rainbucket",
+                cabinet: false,
+                furnished: false,
+                label_zh: "門口接水桶",
+                label_en: "Outdoor rain bucket",
+            });
+        }
+    }
     let roads: Vec<_> = map
         .roads
         .iter()
@@ -498,7 +613,12 @@ fn setup_loot_art(
     });
 }
 
-fn spawn_patrols(commands: &mut Commands, catalog: &WorldCatalog, dead: &[u32]) {
+fn spawn_patrols(
+    commands: &mut Commands,
+    catalog: &WorldCatalog,
+    dead: &[u32],
+    safe_origin: Option<(Vec2, &Obstacles)>,
+) {
     for patrol in &catalog.patrols {
         if dead.contains(&patrol.id) {
             continue;
@@ -510,33 +630,61 @@ fn spawn_patrols(commands: &mut Commands, catalog: &WorldCatalog, dead: &[u32]) 
         } else {
             EnemyKind::Patrol
         };
-        combat::spawn_enemy_with_route(
-            commands,
-            patrol.id,
-            patrol.route[0],
-            kind,
-            patrol.route.clone(),
-        );
+        let mut route = patrol.route.clone();
+        if !patrol.post
+            && let Some((origin, obstacles)) = safe_origin
+            && route[0].distance(origin) < 25.0
+        {
+            if let Some(far_i) = route
+                .iter()
+                .position(|p| p.distance(origin) >= 26.0 && !obstacles.blocked(*p, 0.4))
+            {
+                route.rotate_left(far_i);
+            } else {
+                let dir = (route[0] - origin).normalize_or(Vec2::X);
+                let pushed = origin + dir * 35.0;
+                if !obstacles.blocked(pushed, 0.4) {
+                    route[0] = pushed;
+                }
+            }
+        }
+        combat::spawn_enemy_with_route(commands, patrol.id, route[0], kind, route);
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct NewRunEnv<'w> {
+    catalog: Res<'w, WorldCatalog>,
+    selected: Res<'w, SelectedRole>,
+    lang: Option<Res<'w, Language>>,
+    vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
+    campaign: Res<'w, Campaign>,
+    obstacles: Res<'w, Obstacles>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn reset_new_run(
     mut commands: Commands,
-    catalog: Res<WorldCatalog>,
-    selected: Res<SelectedRole>,
+    env: NewRunEnv,
     mut inventory: ResMut<Inventory>,
     mut needs: ResMut<PlayerNeeds>,
     mut progress: ResMut<ScavengeState>,
     mut shelter: ResMut<Shelter>,
     mut frame: ResMut<FrameProgress>,
-    campaign: Res<Campaign>,
     mut prompt: ResMut<MoralPrompt>,
     mut notice: ResMut<WorldNotice>,
     mut player: Query<&mut Transform, With<Player>>,
     old: Query<Entity, With<Enemy>>,
     markers: Query<Entity, With<LootMarker>>,
-    obstacles: Res<Obstacles>,
 ) {
+    let NewRunEnv {
+        catalog,
+        selected,
+        lang,
+        vehicles,
+        campaign,
+        obstacles,
+    } = env;
     *inventory = Inventory::from_role(selected.role());
     *needs = PlayerNeeds::default();
     *progress = ScavengeState::default();
@@ -544,30 +692,104 @@ fn reset_new_run(
     obstacles
         .doors()
         .replace_state(&obstacles.doors().all_ids(), &[]);
-    // The player's shelter has an open exit on a fresh run. Every other door
-    // starts closed, as in the Web game, without modifying the world planner.
-    if let Some(home) = world()
-        .blds
-        .iter()
-        .filter_map(|b| b.door.map(|d| (b.id, d)))
-        .min_by(|(_, a), (_, b)| {
-            a.p.distance_squared(world().spawn)
-                .total_cmp(&b.p.distance_squared(world().spawn))
-        })
-    {
-        obstacles.doors().set_open(home.0, true);
-    }
-    crate::doors::protect_position(&obstacles, catalog.home);
+    let map = world();
+    let home_bld = start_home_bld(map);
+    prompt.0 = None;
+    notice.text.clear();
+    let lang = lang.as_deref().copied().unwrap_or_default();
+
+    let (spawn_pos, shelter_home) = match selected.role().spawn {
+        crate::roles::Spawn::Home => {
+            let pos = clear_indoor_spot(map, &obstacles, home_bld, &[]);
+            if home_bld.door.is_some() {
+                notice.text = tr(
+                    lang,
+                    "家門目前是關的 — 靠近紅鐵門點「開門」外出探索，或先搜家中應急背包。",
+                    "Your front door is closed — walk to the red door and tap Open, or search your emergency bag.",
+                )
+                .into();
+            }
+            (pos, catalog.home)
+        }
+        crate::roles::Spawn::Hospital => {
+            let hospital = map
+                .blds
+                .iter()
+                .filter(|b| {
+                    !map.is_replaced(b.id) && (b.name.contains("醫院") || b.kind == "hospital")
+                })
+                .min_by(|a, b| {
+                    a.c.distance_squared(map.spawn)
+                        .total_cmp(&b.c.distance_squared(map.spawn))
+                });
+            let dorm = hospital
+                .and_then(|hosp| {
+                    map.blds
+                        .iter()
+                        .filter(|b| {
+                            !b.fill
+                                && !map.is_replaced(b.id)
+                                && b.kind == "home"
+                                && b.door.is_some()
+                                && (25.0..=180.0).contains(&b.c.distance(hosp.c))
+                        })
+                        .min_by(|a, b| {
+                            a.c.distance_squared(hosp.c)
+                                .total_cmp(&b.c.distance_squared(hosp.c))
+                        })
+                })
+                .unwrap_or(home_bld);
+            let pos = clear_indoor_spot(map, &obstacles, dorm, &[]);
+            if dorm.door.is_some() {
+                notice.text = tr(
+                    lang,
+                    "宿舍門目前是關的 — 靠近紅鐵門點「開門」外出探索，或先搜屋內物資。",
+                    "Your dorm door is closed — walk to the red door and tap Open, or check indoor supplies.",
+                )
+                .into();
+            }
+            (pos, pos)
+        }
+        crate::roles::Spawn::Scooter => {
+            let bike = vehicles.as_deref().and_then(|fleet| {
+                fleet
+                    .vehicles
+                    .iter()
+                    .find(|v| {
+                        v.kind == crate::vehicles::VehicleKind::Delivery
+                            && v.position().distance(map.spawn) < 25.0
+                    })
+                    .map(|v| v.position())
+            });
+            let pos = bike
+                .and_then(|bp| {
+                    (0..16).find_map(|i| {
+                        let a = i as f32 * std::f32::consts::TAU / 16.0;
+                        let cand = bp + Vec2::from_angle(a) * 1.6;
+                        (!obstacles.blocked(cand, crate::player::PLAYER_RADIUS)
+                            && obstacles.los(cand, bp))
+                        .then_some(cand)
+                    })
+                })
+                .unwrap_or(map.spawn);
+            notice.text = tr(
+                lang,
+                "你的外送機車就停在門口，鑰匙在身上。",
+                "Your delivery scooter is parked outside. You have the key.",
+            )
+            .into();
+            (pos, catalog.home)
+        }
+    };
+    crate::doors::protect_position(&obstacles, spawn_pos);
     progress.closed_doors = obstacles.doors().closed_ids();
-    shelter.home = Some(catalog.home.to_array());
+    shelter.home = Some(shelter_home.to_array());
     *frame = FrameProgress {
         minute: Some(campaign.game_min),
         day: shelter.day,
     };
-    prompt.0 = None;
-    notice.text.clear();
     for mut transform in &mut player {
-        transform.translation = Vec3::new(catalog.home.x, 0.0, catalog.home.y);
+        transform.translation = Vec3::new(spawn_pos.x, 0.0, spawn_pos.y);
     }
     for entity in &old {
         commands.entity(entity).despawn();
@@ -575,7 +797,7 @@ fn reset_new_run(
     for entity in &markers {
         commands.entity(entity).despawn();
     }
-    spawn_patrols(&mut commands, &catalog, &[]);
+    spawn_patrols(&mut commands, &catalog, &[], Some((spawn_pos, &obstacles)));
 }
 
 fn restore_world(
@@ -607,7 +829,7 @@ fn restore_world(
         minute: Some(campaign.game_min),
         day: shelter.day,
     };
-    spawn_patrols(&mut commands, &catalog, &progress.dead);
+    spawn_patrols(&mut commands, &catalog, &progress.dead, None);
 }
 
 fn pause_on_background(
@@ -1141,6 +1363,23 @@ fn roll_loot(id: &str, kind: &str, minute: f32) -> Stash {
             stock.add(key, *n);
         }
         return stock;
+    }
+    if id == "start" {
+        let mut stock = Stash::default();
+        for (key, n) in [
+            ("knife", 1),
+            ("water", 1),
+            ("plank", 2),
+            ("hammer", 1),
+            ("bandage", 1),
+            ("rice", 1),
+        ] {
+            stock.add(key, n);
+        }
+        return stock;
+    }
+    if id.starts_with("rb") {
+        return Stash::default();
     }
     let mut seed = id_hash(id).wrapping_add(20_261_024);
     let mut stock = roll_loot_with(kind, minute, &mut seed);
@@ -1897,7 +2136,7 @@ fn weather_before_dawn(
     }
     let minute = campaign.game_min;
     let gm = ((minute - frame.minute.unwrap_or(minute)) / 60.0).max(0.0);
-    let weather = &mut progress.weather;
+    let ScavengeState { weather, loot, .. } = &mut *progress;
     if minute >= weather.next && minute >= weather.until {
         let storm = (13.0..19.0).contains(&(minute / 60.0 % 24.0));
         weather.intensity = if storm {
@@ -1919,6 +2158,17 @@ fn weather_before_dawn(
             "Rain begins in Taipei. Rain collectors will gather water.",
         )
         .into();
+        for bucket_id in ["rb0", "rb1", "rb2"] {
+            if let Some((_, stock)) = loot.iter_mut().find(|(id, _)| id == bucket_id) {
+                if stock.count("water") < 2 {
+                    stock.add("water", 1);
+                }
+            } else {
+                let mut stock = Stash::default();
+                stock.add("water", 1);
+                loot.push((bucket_id.into(), stock));
+            }
+        }
     }
     let raining = minute < weather.until;
     weather.amount += ((if raining { weather.intensity } else { 0.0 }) - weather.amount)
@@ -2147,15 +2397,15 @@ fn stream_loot(
                 .iter()
                 .find(|(id, _)| id == &marker.0)
                 .is_some_and(|(_, stock)| stock.stacks().iter().all(|(_, n)| *n == 0));
-            commands
-                .entity(entity)
-                .insert(MeshMaterial3d(if marker.0 == HOME_TAP_ID {
+            commands.entity(entity).insert(MeshMaterial3d(
+                if marker.0 == HOME_TAP_ID || marker.0.starts_with("rb") {
                     art.water.clone()
                 } else if empty {
                     art.empty.clone()
                 } else {
                     art.full.clone()
-                }));
+                },
+            ));
         }
     }
     let mut spawn = |id: &str, q: Vec2| {
@@ -2163,7 +2413,7 @@ fn stream_loot(
             commands.spawn((
                 LootMarker(id.to_string()),
                 Mesh3d(art.mesh.clone()),
-                MeshMaterial3d(if id == HOME_TAP_ID {
+                MeshMaterial3d(if id == HOME_TAP_ID || id.starts_with("rb") {
                     art.water.clone()
                 } else if progress
                     .loot
@@ -2951,5 +3201,88 @@ mod tests {
             0
         );
         assert_eq!(app.world().resource::<Inventory>().equipped, "knife");
+    }
+
+    #[test]
+    fn role_spawns_place_office_nurse_and_courier_cleanly() {
+        for (role_id, expect_indoors, expect_scooter) in [
+            ("office", true, false),
+            ("nurse", true, false),
+            ("courier", false, true),
+        ] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<Language>()
+                .insert_resource(SelectedRole {
+                    id: role_id,
+                    gender: crate::roles::Gender::Male,
+                })
+                .init_resource::<Inventory>()
+                .init_resource::<PlayerNeeds>()
+                .init_resource::<ScavengeState>()
+                .init_resource::<Shelter>()
+                .init_resource::<ShelterEnvironment>()
+                .init_resource::<crate::survival::DawnTracker>()
+                .init_resource::<FrameProgress>()
+                .init_resource::<Campaign>()
+                .init_resource::<MoralPrompt>()
+                .init_resource::<WorldNotice>()
+                .init_resource::<crate::vehicles::VehicleFleet>()
+                .init_resource::<crate::vehicles::VehicleRuntime>()
+                .insert_resource(Obstacles::new(world().clone()))
+                .insert_resource(world().plan_evac())
+                .add_systems(
+                    Startup,
+                    (
+                        plan_world,
+                        crate::survival::reset,
+                        crate::vehicles::reset_fleet,
+                        reset_new_run,
+                    )
+                        .chain(),
+                );
+            app.world_mut().spawn((Player, Transform::default()));
+            app.update();
+
+            let pos = app
+                .world_mut()
+                .query_filtered::<&Transform, With<Player>>()
+                .single(app.world())
+                .unwrap()
+                .translation
+                .xz();
+            let inside = world().indoor_bld_at(pos).is_some();
+            assert_eq!(
+                inside, expect_indoors,
+                "role {role_id} indoor check at {pos:?}"
+            );
+            assert!(
+                app.world().resource::<Shelter>().at_home(pos.to_array()),
+                "role {role_id} spawn should satisfy at_home"
+            );
+            let catalog = app.world().resource::<WorldCatalog>();
+            assert!(catalog.containers.iter().any(|c| c.id == "start"));
+            assert!(catalog.containers.iter().any(|c| c.id == "rb0"));
+            if role_id == "office" {
+                let home_bld = start_home_bld(world());
+                assert!(
+                    !app.world()
+                        .resource::<Obstacles>()
+                        .doors()
+                        .is_open(home_bld.id),
+                    "starting residential home door should begin closed"
+                );
+            }
+            if expect_scooter {
+                let fleet = app.world().resource::<crate::vehicles::VehicleFleet>();
+                assert!(
+                    fleet
+                        .nearest(pos, 2.5)
+                        .is_some_and(|v| v.kind == crate::vehicles::VehicleKind::Delivery && v.key),
+                    "courier should spawn next to unlocked Delivery scooter"
+                );
+                assert!(!app.world().resource::<WorldNotice>().text.is_empty());
+            }
+        }
     }
 }

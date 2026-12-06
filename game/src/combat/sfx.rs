@@ -20,6 +20,7 @@ pub fn gun_kind(fam: GunFam) -> GunKind {
         GunFam::Sniper => GunKind::Sniper,
         GunFam::Lmg | GunFam::Smg => GunKind::Mg,
         GunFam::Shotgun => GunKind::Shotgun,
+        GunFam::Launcher => GunKind::At,
         GunFam::Rifle | GunFam::Bullpup | GunFam::Dmr => GunKind::Rifle,
     }
 }
@@ -40,6 +41,10 @@ pub(super) fn combat_sfx(
     let pp = player.single().map_or(Vec3::ZERO, |t| t.translation);
     let dist = |p: Vec3| p.xz().distance(pp.xz());
     for s in shots.read() {
+        // Player anti-armor launchers emit GunKind::At directly inside combat::player_fire.
+        if s.fam == GunFam::Launcher {
+            continue;
+        }
         play_gunshot_sfx(
             &mut sfx,
             s.fam,

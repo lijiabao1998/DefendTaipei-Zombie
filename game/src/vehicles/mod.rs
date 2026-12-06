@@ -55,18 +55,21 @@ impl Plugin for VehiclePlugin {
                     .before(crate::combat::CombatSet),
             )
             .add_systems(Startup, (visual::setup_art, ui::spawn))
-            .add_systems(OnEnter(GameFlow::Prologue), reset_fleet)
+            .add_systems(
+                OnEnter(GameFlow::Prologue),
+                reset_fleet.before(crate::worldplay::NewRunSet),
+            )
             .add_systems(PreUpdate, clear_loaded_transients)
             .add_systems(Update, tick.in_set(VehicleSet))
             .add_systems(Update, apply_actions.after(crate::worldplay::WorldSet))
             .add_systems(Update, ui::button_actions.before(crate::input::InputSet))
             .add_systems(
                 PostUpdate,
-                (visual::sync_visuals, ui::update)
+                visual::sync_visuals
                     .before(TransformSystems::Propagate)
-                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-                    .before(bevy::ui::UiSystems::Prepare),
-            );
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            )
+            .add_systems(PostUpdate, ui::update.in_set(crate::ui::UiBuildSet));
     }
 }
 
@@ -82,7 +85,7 @@ fn clear_loaded_transients(
     fleet.publish_colliders(&obstacles);
 }
 
-fn reset_fleet(
+pub(crate) fn reset_fleet(
     mut fleet: ResMut<VehicleFleet>,
     mut runtime: ResMut<VehicleRuntime>,
     selected: Res<SelectedRole>,
@@ -91,7 +94,7 @@ fn reset_fleet(
     *fleet = VehicleFleet::default();
     *runtime = VehicleRuntime::default();
     fleet.publish_colliders(&obstacles);
-    if selected.role().id == "courier" {
+    if selected.role().spawn == crate::roles::Spawn::Scooter {
         let start = crate::map::world().spawn;
         let mut rng = crate::map::data::Park(125977);
         'search: for radius in [1.4, 2.5, 4.0, 6.0, 9.0, 12.0] {

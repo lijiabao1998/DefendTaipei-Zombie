@@ -492,92 +492,122 @@ fn grime(c: &mut Canvas, r: &mut Lehmer, w: f32, h: f32, n: usize) {
     }
 }
 
-/// Taipei 10 × 20 cm concrete pavers, paired in alternating directions. Each
-/// 20 × 20 cm cell is filled once: the old overlapping dominoes left dark pinholes.
-/// The 2 m repeat stays aligned across streamed road pieces.
+/// Taipei 10 × 20 cm terracotta-red & cement-grey herringbone permeable pavers
+/// (臺北人字拼紅灰透水磚). An exact `(gx - gy) mod 4` partition on a 32 × 32 torus
+/// guarantees zero pinholes and seamless 2 m tiling across streamed chunks.
 fn sidewalk_tex() -> Canvas {
     let mut r = Lehmer(7);
     let mut c = Canvas::new(512, 512);
-    c.fill_rect(0.0, 0.0, 512.0, 512.0, css("#514e47"));
-    let u = 25.6;
-    let pal = [
-        SIDE_COL[0],
-        SIDE_COL[1],
-        SIDE_COL[2],
-        SIDE_COL[0],
-        SIDE_COL[3],
+    c.fill_rect(0.0, 0.0, 512.0, 512.0, css("#4b463f"));
+    let u = 16.0;
+    let red_pal = [
+        [166.0, 92.0, 76.0],
+        [154.0, 84.0, 70.0],
+        [174.0, 101.0, 84.0],
     ];
-    for cy in 0..10 {
-        for cx in 0..10 {
-            let vertical = (cx + cy) % 2 == 1;
-            for half in 0..2 {
-                let px = (cx * 2) as f32 * u + if vertical { half as f32 * u } else { 0.0 };
-                let py = (cy * 2) as f32 * u + if vertical { 0.0 } else { half as f32 * u };
-                let (bw, bh) = if vertical { (u, 2.0 * u) } else { (2.0 * u, u) };
-                let col = jit(
-                    pal[(r.f() * pal.len() as f32) as usize % pal.len()],
-                    0.18,
+    let grey_pal = [SIDE_COL[0], SIDE_COL[2], [142.0, 138.0, 131.0]];
+    for gy in 0..32i32 {
+        for gx in 0..32i32 {
+            let d = (gx - gy).rem_euclid(4);
+            let (bw, bh) = match d {
+                0 => (2.0 * u, u),
+                3 => (u, 2.0 * u),
+                _ => continue,
+            };
+            let px = gx as f32 * u;
+            let py = gy as f32 * u;
+            let band = ((gx + gy).div_euclid(2)).rem_euclid(4);
+            let col = if band < 2 {
+                jit(
+                    red_pal[(r.f() * red_pal.len() as f32) as usize % red_pal.len()],
+                    0.14,
                     &mut r,
-                );
-                c.fill_rect(px + 0.9, py + 0.9, bw - 1.8, bh - 1.8, col);
+                )
+            } else {
+                jit(
+                    grey_pal[(r.f() * grey_pal.len() as f32) as usize % grey_pal.len()],
+                    0.12,
+                    &mut r,
+                )
+            };
+            let chip = r.f() < 0.08;
+            let chip_off = r.f();
+            let crack = r.f() < 0.04;
+            let offsets = match (px + bw > 512.0, py + bh > 512.0) {
+                (true, true) => vec![(0.0, 0.0), (-512.0, 0.0), (0.0, -512.0), (-512.0, -512.0)],
+                (true, false) => vec![(0.0, 0.0), (-512.0, 0.0)],
+                (false, true) => vec![(0.0, 0.0), (0.0, -512.0)],
+                (false, false) => vec![(0.0, 0.0)],
+            };
+            for (ox, oy) in offsets {
+                let x0 = (px + ox + 1.05).max(0.0);
+                let y0 = (py + oy + 1.05).max(0.0);
+                let x1 = (px + ox + bw - 1.05).min(512.0);
+                let y1 = (py + oy + bh - 1.05).min(512.0);
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                c.fill_rect(x0, y0, x1 - x0, y1 - y0, col);
                 c.line(
-                    px + 1.6,
-                    py + 1.6,
-                    px + bw - 1.6,
-                    py + 1.6,
-                    0.65,
-                    rgba(214.0, 207.0, 192.0, 0.28),
+                    x0 + 0.5,
+                    y0 + 0.6,
+                    x1 - 0.5,
+                    y0 + 0.6,
+                    0.6,
+                    rgba(224.0, 214.0, 198.0, 0.24),
                 );
-                if r.f() < 0.12 {
-                    let x = px + 2.0 + r.f() * (bw - 4.0);
+                if chip && y0 <= py + oy + 1.2 {
+                    let cx = (px + ox + 2.0 + chip_off * (bw - 4.0)).clamp(3.0, 509.0);
                     c.fill_poly(
                         &[
-                            (x - 3.0, py + 0.8),
-                            (x + 4.0, py + 0.8),
-                            (x + 1.5, py + 4.6),
+                            (cx - 2.2, y0),
+                            (cx + 2.8, y0),
+                            (cx + 1.0, (y0 + 3.2).min(y1)),
                         ],
-                        rgba(65.0, 62.0, 55.0, 0.65),
+                        rgba(58.0, 54.0, 49.0, 0.6),
                     );
                 }
-                if r.f() < 0.045 {
+                if crack {
+                    let mx = (x0 + x1) * 0.52;
+                    let my = (y0 + y1) * 0.54;
                     c.line(
-                        px + 2.0,
-                        py + bh * 0.22,
-                        px + bw * 0.53,
-                        py + bh * 0.55,
-                        0.8,
-                        rgba(54.0, 52.0, 46.0, 0.6),
+                        x0 + 1.0,
+                        y0 + (y1 - y0) * 0.25,
+                        mx,
+                        my,
+                        0.75,
+                        rgba(50.0, 48.0, 42.0, 0.55),
                     );
                     c.line(
-                        px + bw * 0.53,
-                        py + bh * 0.55,
-                        px + bw - 1.0,
-                        py + bh * 0.8,
-                        0.8,
-                        rgba(54.0, 52.0, 46.0, 0.6),
+                        mx,
+                        my,
+                        x1 - 1.0,
+                        y0 + (y1 - y0) * 0.8,
+                        0.75,
+                        rgba(50.0, 48.0, 42.0, 0.55),
                     );
                 }
             }
         }
     }
-    grime(&mut c, &mut r, 512.0, 512.0, 26);
-    for _ in 0..4200 {
+    grime(&mut c, &mut r, 512.0, 512.0, 24);
+    for _ in 0..4500 {
         let (x, y) = (r.f() * 512.0, r.f() * 512.0);
-        let v = 60.0 + r.f() * 160.0;
-        c.fill_rect(x, y, 0.9, 0.9, rgba(v, v - 2.0, v - 5.0, 0.24));
+        let v = 64.0 + r.f() * 155.0;
+        c.fill_rect(x, y, 0.85, 0.85, rgba(v, v - 2.0, v - 5.0, 0.22));
     }
     c
 }
 
-/// Paved lots (paving.ts `lotTex`): worn concrete slabs, old 30×30 tiles and brick repairs,
-/// 1 texture = 8 m.
+/// Paved lots (paving.ts `lotTex`): worn Taipei concrete slabs, old brick/tile repairs,
+/// rainwater runoff stains, planter pot rust rings and joint moss; 1 texture = 8 m.
 fn lot_tex() -> Canvas {
     let mut r = Lehmer(31);
     let mut c = Canvas::new(512, 512);
-    c.fill_rect(0.0, 0.0, 512.0, 512.0, css("#77766d"));
+    c.fill_rect(0.0, 0.0, 512.0, 512.0, css("#747269"));
     for row in 0..4 {
         for col in 0..4 {
-            let base = jit([132.0, 128.0, 117.0], 0.24, &mut r);
+            let base = jit([130.0, 126.0, 115.0], 0.22, &mut r);
             c.fill_rect(
                 col as f32 * 128.0 + 1.0,
                 row as f32 * 128.0 + 1.0,
@@ -587,27 +617,29 @@ fn lot_tex() -> Canvas {
             );
         }
     }
-    for _ in 0..3200 {
-        let v = 110.0 + r.f() * 70.0;
+    for _ in 0..3600 {
+        let v = 105.0 + r.f() * 75.0;
         let (x, y, w, h) = (
             r.f() * 512.0,
             r.f() * 512.0,
-            1.0 + r.f() * 3.0,
-            1.0 + r.f() * 3.0,
+            1.0 + r.f() * 2.8,
+            1.0 + r.f() * 2.8,
         );
-        c.fill_rect(x, y, w, h, rgba(v, v - 3.0, v - 9.0, 0.25));
+        c.fill_rect(x, y, w, h, rgba(v, v - 3.0, v - 9.0, 0.24));
     }
     let u = 6.4;
-    // Small, faded repairs sit within the worn concrete, rather than forming a
-    // conspicuous repeating checker across the whole lot at gameplay distance.
-    for _ in 0..2 {
+    for patch_idx in 0..3 {
         let w = (2.0 + (r.f() * 4.0).floor()) * u * 3.0;
         let h = (2.0 + (r.f() * 3.0).floor()) * u * 3.0;
         let x0 = (r.f() * 512.0 / (u * 3.0)).floor() * u * 3.0;
         let y0 = (r.f() * 512.0 / (u * 3.0)).floor() * u * 3.0;
-        let source = SIDE_COL[(r.f() * SIDE_COL.len() as f32) as usize % SIDE_COL.len()];
-        let col = std::array::from_fn(|i| [132.0, 128.0, 117.0][i] * 0.65 + source[i] * 0.35);
-        let brick = r.f() < 0.4;
+        let source = if patch_idx == 0 {
+            [158.0, 88.0, 72.0]
+        } else {
+            SIDE_COL[(r.f() * SIDE_COL.len() as f32) as usize % SIDE_COL.len()]
+        };
+        let col = std::array::from_fn(|i| [130.0, 126.0, 115.0][i] * 0.58 + source[i] * 0.42);
+        let brick = r.f() < 0.45 || patch_idx == 0;
         let (sx, sy) = if brick {
             (u * 2.0, u)
         } else {
@@ -623,23 +655,47 @@ fn lot_tex() -> Canvas {
                 };
             while x < x0 + w {
                 let (xx, yy) = (x.rem_euclid(512.0), y.rem_euclid(512.0));
-                c.fill_rect(xx, yy, sx, sy, rgba(78.0, 75.0, 67.0, 0.38));
-                let cc = jit(col, 0.10, &mut r);
-                c.fill_rect(xx + 1.2, yy + 1.2, sx - 2.4, sy - 2.4, cc);
+                c.fill_rect(xx, yy, sx, sy, rgba(74.0, 71.0, 63.0, 0.40));
+                let cc = jit(col, 0.12, &mut r);
+                c.fill_rect(xx + 1.1, yy + 1.1, sx - 2.2, sy - 2.2, cc);
                 x += sx;
             }
             y += sy;
         }
     }
+    // Rainwater runoff streaks & terracotta pot rust rings
+    for _ in 0..6 {
+        let jx = (r.f() * 4.0).floor() * 128.0;
+        let jy = r.f() * 512.0;
+        c.radial(
+            jx,
+            jy,
+            22.0 + r.f() * 28.0,
+            1.6,
+            rgba(38.0, 42.0, 35.0, 0.20),
+            rgba(38.0, 42.0, 35.0, 0.0),
+        );
+    }
+    for _ in 0..4 {
+        let (rx, ry) = (32.0 + r.f() * 448.0, 32.0 + r.f() * 448.0);
+        c.radial(
+            rx,
+            ry,
+            14.0 + r.f() * 10.0,
+            1.0,
+            rgba(112.0, 68.0, 40.0, 0.15),
+            rgba(112.0, 68.0, 40.0, 0.0),
+        );
+    }
     // slab joints + cracks
-    let joint = rgba(37.0, 36.0, 30.0, 0.65);
+    let joint = rgba(37.0, 36.0, 30.0, 0.68);
     let mut x = 0.0;
     while x <= 512.0 {
-        c.line(x, 0.0, x, 512.0, 1.2, joint);
-        c.line(0.0, x, 512.0, x, 1.2, joint);
+        c.line(x, 0.0, x, 512.0, 1.3, joint);
+        c.line(0.0, x, 512.0, x, 1.3, joint);
         x += 128.0;
     }
-    for _ in 0..12 {
+    for _ in 0..14 {
         let (mut x, mut y) = (r.f() * 512.0, r.f() * 512.0);
         let mut pts = vec![(x, y)];
         for _ in 0..8 {
@@ -647,7 +703,7 @@ fn lot_tex() -> Canvas {
             y += (r.f() - 0.5) * 40.0;
             pts.push((x, y));
         }
-        c.polyline(&pts, 1.2, joint);
+        c.polyline(&pts, 1.15, joint);
         if let Some(&(bx, by)) = pts.get(3) {
             c.polyline(
                 &[(bx, by), (bx - 8.0, by + 9.0), (bx - 20.0, by + 12.0)],
@@ -657,11 +713,11 @@ fn lot_tex() -> Canvas {
         }
     }
     // moss in joints
-    for _ in 0..60 {
-        let a = 0.2 + r.f() * 0.3;
+    for _ in 0..75 {
+        let a = 0.22 + r.f() * 0.32;
         let x = (r.f() * 4.0).floor() * 128.0 - 2.0 + r.f() * 4.0;
-        let (y, h) = (r.f() * 512.0, 4.0 + r.f() * 20.0);
-        c.fill_rect(x, y, 3.0, h, rgba(70.0, 95.0, 50.0, a));
+        let (y, h) = (r.f() * 512.0, 4.0 + r.f() * 22.0);
+        c.fill_rect(x, y, 3.2, h, rgba(66.0, 94.0, 46.0, a));
     }
     grime(&mut c, &mut r, 512.0, 512.0, 38);
     c
@@ -682,12 +738,57 @@ fn curb_tex() -> Canvas {
     c
 }
 
+/// Traditional Taiwanese 磨石子 (terrazzo) floor with Hualien marble & serpentine aggregate chips
+/// partitioned by 64 px brass/slate divider strips.
 fn floor_tex() -> Canvas {
-    let mut c = Canvas::new(64, 64);
-    c.fill_rect(0.0, 0.0, 64.0, 64.0, css("#b9ad98"));
-    let s = css("#8f8572");
-    for (x, y) in [(0.0, 0.0), (32.0, 32.0), (0.0, 32.0), (32.0, 0.0)] {
-        c.stroke_rect(x, y, 32.0, 32.0, 1.0, s);
+    let mut r = Lehmer(53);
+    let mut c = Canvas::new(256, 256);
+    c.fill_rect(0.0, 0.0, 256.0, 256.0, css("#afa694"));
+    for row in 0..4 {
+        for col in 0..4 {
+            let pane = jit([175.0, 166.0, 148.0], 0.05, &mut r);
+            c.fill_rect(
+                col as f32 * 64.0 + 1.0,
+                row as f32 * 64.0 + 1.0,
+                62.0,
+                62.0,
+                pane,
+            );
+        }
+    }
+    let chips: [([f32; 3], f32); 4] = [
+        ([224.0, 219.0, 208.0], 0.78),
+        ([56.0, 66.0, 58.0], 0.74),
+        ([148.0, 124.0, 96.0], 0.62),
+        ([104.0, 100.0, 92.0], 0.65),
+    ];
+    for _ in 0..1800 {
+        let (rgb, base_a) = chips[(r.f() * chips.len() as f32) as usize % chips.len()];
+        let k = 0.86 + r.f() * 0.28;
+        let col = rgba(
+            (rgb[0] * k).min(255.0),
+            (rgb[1] * k).min(255.0),
+            (rgb[2] * k).min(255.0),
+            base_a * (0.75 + r.f() * 0.25),
+        );
+        let (x, y) = (r.f() * 256.0, r.f() * 256.0);
+        let sz = 1.2 + r.f() * 2.3;
+        c.fill_ellipse(
+            x,
+            y,
+            sz * (0.7 + r.f() * 0.5),
+            sz * (0.7 + r.f() * 0.5),
+            col,
+        );
+    }
+    let strip = css("#665f52");
+    let sheen = rgba(218.0, 212.0, 196.0, 0.35);
+    for i in 0..4 {
+        let pos = i as f32 * 64.0;
+        c.stroke_rect(pos, 0.0, 64.0, 256.0, 1.4, strip);
+        c.stroke_rect(0.0, pos, 256.0, 64.0, 1.4, strip);
+        c.line(pos + 1.2, 0.0, pos + 1.2, 256.0, 0.7, sheen);
+        c.line(0.0, pos + 1.2, 256.0, pos + 1.2, 0.7, sheen);
     }
     c
 }
@@ -1181,8 +1282,9 @@ pub fn build_materials(
             .iter()
             .map(|t| {
                 mats.add(StandardMaterial {
-                    base_color: Color::srgba(1.0, 1.0, 1.0, 0.22),
+                    base_color: Color::srgba(0.92, 0.90, 0.87, 0.24),
                     alpha_mode: AlphaMode::Blend,
+                    cull_mode: Some(bevy::render::render_resource::Face::Back),
                     ..std(Some(t.clone()), 0.9)
                 })
             })
@@ -1216,12 +1318,18 @@ pub fn build_materials(
         floor: mats.add(StandardMaterial {
             double_sided: true,
             cull_mode: None,
+            depth_bias: 4.0,
             ..std(Some(floor_t), 0.9)
         }),
         facade_tile: mats.add(std(Some(facade_t), 0.78)),
         arcade_floor: arc_t
             .into_iter()
-            .map(|t| mats.add(std(Some(t), 0.82)))
+            .map(|t| {
+                mats.add(StandardMaterial {
+                    depth_bias: 5.0,
+                    ..std(Some(t), 0.82)
+                })
+            })
             .collect(),
         column: mats.add(std(Some(col_t), 0.85)),
         shutter: mats.add(StandardMaterial {

@@ -356,6 +356,11 @@ impl WorldData {
         self.replaced.binary_search(&id).is_ok()
     }
 
+    /// Building whose true enclosed interior contains `p` (excluding any open street-level 騎樓).
+    pub fn indoor_bld_at(&self, p: Vec2) -> Option<&Bld> {
+        self.live_bld_at(p).filter(|b| b.is_indoors(p))
+    }
+
     /// Inside the footprint of a replaced building, where its furniture stood.
     pub fn in_replaced(&self, p: Vec2) -> bool {
         self.replaced.iter().any(|&id| {
@@ -763,6 +768,22 @@ impl WorldData {
 }
 
 impl Bld {
+    /// True when `p` is inside the building's enclosed ground-floor interior,
+    /// excluding an open street-level 騎樓 walkway outside its recessed shop wall.
+    pub fn is_indoors(&self, p: Vec2) -> bool {
+        if !pip(p, &self.pts) {
+            return false;
+        }
+        if let Some(a) = self.arcade {
+            let along = (p - a.a).dot(a.u);
+            let depth = (a.a - p).dot(a.n);
+            if (-0.25..=a.dl + 0.25).contains(&along) && (-0.25..ARC - 0.2).contains(&depth) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// wallBox: one wall slab (0.25 m thick, centred on the footprint edge) + the window slots
     /// that line up with the painted wall-texture windows.
     #[allow(clippy::too_many_arguments)]

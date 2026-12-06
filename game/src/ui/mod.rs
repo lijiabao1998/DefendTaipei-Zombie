@@ -18,6 +18,13 @@ mod title;
 pub(crate) use layout::prologue_layout;
 pub(crate) use title::{TitleAction, TitleMenu, TitlePage};
 
+/// PostUpdate systems that spawn, despawn, or rebuild UI subtrees. An explicit
+/// `ApplyDeferred` sync point runs immediately after this set and before
+/// `UiSystems::Stack`, `UiSystems::Prepare`, text layout, and visibility
+/// propagation so menu/button switches never lose a frame in `UiStack`.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UiBuildSet;
+
 pub use shelter::{OpenPanel, PanelKind, UiModal};
 
 use bevy::{prelude::*, window::PrimaryWindow};
@@ -124,9 +131,18 @@ impl Plugin for FlowUiPlugin {
             );
         app.add_systems(
             PostUpdate,
-            (shelter::render_panels, title::render, settings::render)
+            ApplyDeferred
+                .after(UiBuildSet)
+                .before(bevy::ui::UiSystems::Stack)
                 .before(bevy::ui::UiSystems::Prepare)
-                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+                .before(bevy::app::PropagateSet::<TextFont>::default())
+                .before(bevy::text::detect_text_needs_rerender)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                .before(TransformSystems::Propagate),
+        );
+        app.add_systems(
+            PostUpdate,
+            (shelter::render_panels, title::render, settings::render).in_set(UiBuildSet),
         );
     }
 }
@@ -322,5 +338,133 @@ mod tests {
         app.update();
         assert!(app.world().resource::<UiModal>().open);
         assert!(controls_hidden(&mut app));
+    }
+
+    #[test]
+    fn menu_and_settings_rebuild_populates_ui_stack_same_frame() {
+        use crate::combat::{GameState, PlayerDied, ResetCombat};
+        use crate::endings::EndingsRecord;
+        use crate::game_flow::GameFlowPlugin;
+        use crate::i18n::{Language, UiFont};
+        use crate::input::{InputPlugin, PlayerInput};
+        use crate::inventory::Inventory;
+        use crate::outbreak::OutbreakDifficulty;
+        use crate::player::MoveInput;
+        use crate::save::SaveStatus;
+        use crate::survival::Shelter;
+        use crate::worldplay::{MoralPrompt, PlayerNeeds, WorldAction, WorldNotice};
+        use bevy::ui::{UiPlugin, UiStack};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            AssetPlugin::default(),
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            },
+            bevy::picking::PickingPlugin,
+            bevy::text::TextPlugin,
+            UiPlugin,
+        ))
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<TextureAtlasLayout>>()
+        .init_resource::<bevy::picking::hover::HoverMap>()
+        .init_resource::<bevy::picking::events::PointerState>()
+        .init_resource::<Language>()
+        .init_resource::<UiFont>()
+        .init_resource::<GameState>()
+        .init_resource::<Inventory>()
+        .init_resource::<Shelter>()
+        .init_resource::<PlayerNeeds>()
+        .init_resource::<MoralPrompt>()
+        .init_resource::<WorldNotice>()
+        .init_resource::<SaveStatus>()
+        .init_resource::<OutbreakDifficulty>()
+        .init_resource::<EndingsRecord>()
+        .init_resource::<MoveInput>()
+        .init_resource::<PlayerInput>()
+        .init_resource::<crate::audio::AudioSettings>()
+        .init_resource::<crate::settings::GamePreferences>()
+        .init_resource::<crate::input::ControlPreferences>()
+        .init_resource::<crate::performance::PerformancePreferences>()
+        .init_resource::<crate::performance::PerformanceStatus>()
+        .init_resource::<crate::settings::SettingsStatus>()
+        .add_message::<ResetCombat>()
+        .add_message::<PlayerDied>()
+        .add_message::<crate::audio::SfxEvent>()
+        .add_message::<WorldAction>()
+        .add_message::<crate::save::SaveGame>()
+        .add_message::<crate::save::ContinueGame>()
+        .add_message::<crate::save::SaveAndMenu>()
+        .add_message::<crate::save::LoadCompleted>()
+        .add_message::<crate::performance::PerformanceAction>()
+        .add_message::<crate::settings::FlushSettings>()
+        .add_plugins((GameFlowPlugin, InputPlugin, FlowUiPlugin));
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut().spawn((Camera2d, IsDefaultUiCamera));
+        app.update();
+
+        let title_count = app
+            .world_mut()
+            .query_filtered::<Entity, With<title::TitleRoot>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(title_count, 1);
+        let stack = &app.world().resource::<UiStack>().uinodes;
+        assert!(
+            !stack.is_empty(),
+            "UiStack must populate in the same frame after TitleRoot spawn"
+        );
+
+        // Switch title page AND open Settings: both spawn new roots after despawning
+        // old ones in PostUpdate; UiStack must reflect the new entities immediately
+        // on that exact update with zero dangling/missing 1-frame strobe gap.
+        app.world_mut().resource_mut::<TitleMenu>().page = TitlePage::Survivor;
+        app.world_mut().resource_mut::<settings::SettingsUi>().open = true;
+        app.update();
+
+        let title_root = app
+            .world_mut()
+            .query_filtered::<Entity, With<title::TitleRoot>>()
+            .single(app.world())
+            .expect("single TitleRoot on page switch");
+        let settings_root = app
+            .world_mut()
+            .query_filtered::<Entity, With<settings::SettingsRoot>>()
+            .single(app.world())
+            .expect("single SettingsRoot when opened");
+        let stack = &app.world().resource::<UiStack>().uinodes;
+        assert!(
+            stack.contains(&title_root) && stack.contains(&settings_root),
+            "UiStack must include freshly spawned roots on the exact transition frame"
+        );
+        assert!(
+            stack.iter().all(|e| app.world().entities().contains(*e)),
+            "UiStack must not retain despawned entities after rebuild"
+        );
+
+        // Switch Settings tab too and verify the replacement root is in UiStack immediately.
+        app.world_mut().resource_mut::<settings::SettingsUi>().page =
+            settings::SettingsPage::Performance;
+        app.update();
+        let next_settings_root = app
+            .world_mut()
+            .query_filtered::<Entity, With<settings::SettingsRoot>>()
+            .single(app.world())
+            .expect("single SettingsRoot after tab switch");
+        assert_ne!(next_settings_root, settings_root);
+        let stack = &app.world().resource::<UiStack>().uinodes;
+        assert!(stack.contains(&next_settings_root));
+        assert!(!stack.contains(&settings_root));
     }
 }

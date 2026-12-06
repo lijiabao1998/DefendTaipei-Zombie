@@ -195,7 +195,7 @@ fn pace_frame(
         let cap = if flow.get() == &GameFlow::Playing && !pause.0 {
             effective.target_fps
         } else {
-            effective.target_fps.min(30)
+            effective.target_fps.min(60)
         };
         let period = Duration::from_secs_f64(1.0 / cap.max(15) as f64);
         if let Some(wait) = period.checked_sub(last.elapsed()) {

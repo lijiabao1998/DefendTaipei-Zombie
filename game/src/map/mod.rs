@@ -28,6 +28,7 @@ pub mod interiors;
 pub mod landmarks;
 pub mod roofs;
 pub mod street;
+pub mod taipei_paving;
 pub mod temple;
 pub mod textures;
 pub mod upstairs;
@@ -321,7 +322,7 @@ pub fn spawn_chunk(
                             meshes,
                             mats,
                             b.base,
-                            (BldBase(id), Visibility::default()),
+                            (BldBase(id), Transform::default(), Visibility::default()),
                         );
                     });
             }
@@ -881,6 +882,100 @@ mod streaming_work_tests {
         ));
         assert_eq!(next_detail_candidate(&mut pending, w, p), None);
     }
+
+    #[test]
+    fn arcade_walkway_does_not_collapse_walls_while_indoor_scales_vertical_base_elements() {
+        let data = world();
+        let b = data
+            .blds
+            .iter()
+            .find(|b| {
+                !data.is_replaced(b.id)
+                    && b.arcade.is_some()
+                    && b.door.is_some()
+                    && b.is_indoors(b.c)
+                    && data
+                        .live_bld_at(b.door.unwrap().p + b.door.unwrap().n * 0.6)
+                        .is_some_and(|at| {
+                            at.id == b.id
+                                && !at.is_indoors(b.door.unwrap().p + b.door.unwrap().n * 0.6)
+                        })
+            })
+            .expect("arcade building with exterior 騎樓 in front of door");
+        let door = b.door.unwrap();
+        let under_arcade = door.p + door.n * 0.6;
+        let indoors = b.c;
+
+        let building = build::building(b, Lod::Near);
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mats = textures::build_materials(&mut images, &mut materials);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut app = App::new();
+        app.insert_resource(mats.clone())
+            .add_systems(Update, cutaway);
+        spawn_chunk(
+            &mut app.world_mut().commands(),
+            &mut meshes,
+            &mats,
+            ChunkMeshes {
+                key: ChunkKey::of(b.c),
+                lod: Lod::Near,
+                merged: Parts::default(),
+                buildings: vec![(b.id, building)],
+            },
+        );
+        app.world_mut().flush();
+        let player = app
+            .world_mut()
+            .spawn((
+                Player,
+                Transform::from_xyz(under_arcade.x, 0.0, under_arcade.y),
+            ))
+            .id();
+
+        app.update();
+        for (walls, tf) in app
+            .world_mut()
+            .query::<(&BldWalls, &Transform)>()
+            .iter(app.world())
+        {
+            assert!(walls.faded, "upper facade still fades under 騎樓");
+            assert_eq!(tf.scale.y, 1.0, "騎樓 must not shrink walls to 0.12");
+        }
+        for (_, tf) in app
+            .world_mut()
+            .query::<(&BldBase, &Transform)>()
+            .iter(app.world())
+        {
+            assert_eq!(tf.scale.y, 1.0);
+        }
+
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation = Vec3::new(indoors.x, 0.0, indoors.y);
+        app.update();
+        for (_, tf) in app
+            .world_mut()
+            .query::<(&BldWalls, &Transform)>()
+            .iter(app.world())
+        {
+            assert_eq!(tf.scale.y, 0.12);
+        }
+        for (mat, tf) in app
+            .world_mut()
+            .query_filtered::<(&MapMeshMaterial, &Transform), With<BldBase>>()
+            .iter(app.world())
+        {
+            let expected = if matches!(mat.0, Mat::Floor | Mat::ArcadeFloor(_)) {
+                1.0
+            } else {
+                0.12
+            };
+            assert_eq!(tf.scale.y, expected);
+        }
+    }
 }
 
 /// Existing fixed-camera obstruction rule, shared with exterior QA selection.
@@ -898,6 +993,7 @@ pub(crate) fn exterior_blocks_camera(b: &data::Bld, p: Vec2) -> bool {
 /// The building cutaway of main.ts: a building between the camera and the player (the camera
 /// sits at +x +z) turns its walls see-through and drops its roof; the building the player is
 /// in does too, and its walls shrink to a low ring.
+#[allow(clippy::too_many_arguments)]
 fn cutaway(
     player: Option<Single<&Transform, With<Player>>>,
     mats: Option<Res<MapMaterials>>,
@@ -907,7 +1003,11 @@ fn cutaway(
             &mut MeshMaterial3d<StandardMaterial>,
             &mut Transform,
         ),
-        Without<Player>,
+        (Without<Player>, Without<BldBase>),
+    >,
+    mut bases: Query<
+        (&BldBase, &MapMeshMaterial, &mut Transform),
+        (Without<Player>, Without<BldWalls>),
     >,
     mut roofs: Query<(&BldRoof, &mut Visibility), Without<BldDetail>>,
     mut details: Query<(&BldDetail, &mut Visibility), Without<BldRoof>>,
@@ -918,7 +1018,13 @@ fn cutaway(
     };
     let p = player.translation.xz();
     let w = world();
-    let inside = w.live_bld_at(p).map(|b| b.id);
+    let inside = w.indoor_bld_at(p).map(|b| b.id);
+    // Walking under a 騎樓 overhang clears the upper facade/roof so the player remains
+    // visible without collapsing the building's recessed front wall or columns.
+    let under_arcade = w
+        .live_bld_at(p)
+        .filter(|b| b.arcade.is_some() && inside != Some(b.id))
+        .map(|b| b.id);
     let mut front: HashSet<u32> = HashSet::new();
     for id in w.live_blds_in(p - 40.0, p + 40.0) {
         let b = &w.blds[id as usize];
@@ -926,8 +1032,21 @@ fn cutaway(
             front.insert(id);
         }
     }
+    let up = upstairs
+        .as_deref()
+        .and_then(|u| u.floor().map(|(b, _)| (b, u.height())));
+    let height_scale = |id: u32| -> f32 {
+        match up {
+            Some((b, h)) if b == id => {
+                let full = w.blds[id as usize].h.max(1.0);
+                ((h + 1.1) / full).min(1.0)
+            }
+            _ if inside == Some(id) => 0.12,
+            _ => 1.0,
+        }
+    };
     for (mut bw, mut mat, mut tf) in &mut walls {
-        let f = front.contains(&bw.id) || inside == Some(bw.id);
+        let f = front.contains(&bw.id) || inside == Some(bw.id) || under_arcade == Some(bw.id);
         if f != bw.faded {
             bw.faded = f;
             mat.0 = if f {
@@ -937,23 +1056,22 @@ fn cutaway(
             };
         }
         // v23.4 upstairs: the walls rise to the floor and stop in a low ring
-        let up = upstairs
-            .as_deref()
-            .and_then(|u| u.floor().map(|(b, _)| (b, u.height())));
-        let sy = match up {
-            Some((b, h)) if b == bw.id => {
-                let full = w.blds[bw.id as usize].h.max(1.0);
-                ((h + 1.1) / full).min(1.0)
-            }
-            _ if inside == Some(bw.id) => 0.12,
-            _ => 1.0,
-        };
+        let sy = height_scale(bw.id);
+        if tf.scale.y != sy {
+            tf.scale.y = sy;
+        }
+    }
+    for (base, mat, mut tf) in &mut bases {
+        if matches!(mat.0, Mat::Floor | Mat::ArcadeFloor(_)) {
+            continue;
+        }
+        let sy = height_scale(base.0);
         if tf.scale.y != sy {
             tf.scale.y = sy;
         }
     }
     for (r, mut v) in &mut roofs {
-        let hide = front.contains(&r.0) || inside == Some(r.0);
+        let hide = front.contains(&r.0) || inside == Some(r.0) || under_arcade == Some(r.0);
         v.set_if_neq(if hide {
             Visibility::Hidden
         } else {
@@ -961,7 +1079,7 @@ fn cutaway(
         });
     }
     for (d, mut v) in &mut details {
-        let hide = front.contains(&d.0) || inside == Some(d.0);
+        let hide = front.contains(&d.0) || inside == Some(d.0) || under_arcade == Some(d.0);
         v.set_if_neq(if hide {
             Visibility::Hidden
         } else {

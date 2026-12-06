@@ -465,7 +465,21 @@ fn js_round(n: f64) -> i32 {
 
 impl Shelter {
     pub fn at_home(&self, position: [f32; 2]) -> bool {
-        self.home.is_some_and(|home| near(position, home))
+        self.home.is_some_and(|home| {
+            if near(position, home) {
+                return true;
+            }
+            let h = Vec2::from_array(home);
+            let p = Vec2::from_array(position);
+            if h.distance_squared(p) > 121.0 {
+                return false;
+            }
+            let w = crate::map::world();
+            let start_home = crate::worldplay::start_home_bld(w);
+            start_home.is_indoors(h)
+                && (w.live_bld_at(p).is_some_and(|b| b.id == start_home.id)
+                    || p.distance(w.spawn) < 2.5)
+        })
     }
 
     pub fn is_valid(&self) -> bool {
