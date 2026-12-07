@@ -508,7 +508,13 @@ fn update_hud(
     } else {
         String::new()
     };
-    let gear = format!("{weapon_name}{ammo} · {:.1} kg", inventory.weight());
+    let armor_pct = (inventory.armor_reduction() * 100.0).round() as u32;
+    let armor = if armor_pct > 0 {
+        format!(" · {}-{armor_pct}%", tr(*lang, "甲", "AR"))
+    } else {
+        String::new()
+    };
+    let gear = format!("{weapon_name}{ammo}{armor} · {:.1} kg", inventory.weight());
     let area = sectors.as_deref().map_or_else(
         || tr(*lang, "萬華", "Wanhua").to_owned(),
         |s| {

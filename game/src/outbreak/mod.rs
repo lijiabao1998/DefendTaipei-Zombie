@@ -753,6 +753,20 @@ struct ThinkWorld<'w> {
     vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
     lang: Res<'w, Language>,
     nav: Res<'w, NavFields>,
+    inventory: Option<Res<'w, crate::inventory::Inventory>>,
+}
+
+/// Scales an infected strike's physical damage and bite viral load for vehicle cover and worn tactical armor.
+pub(crate) fn apply_infected_armor(
+    dmg: f32,
+    infection: f32,
+    shielded: bool,
+    armor_reduction: f32,
+) -> (f32, f32) {
+    let armor_mul = (1.0 - armor_reduction.clamp(0.0, 0.55)).clamp(0.45, 1.0);
+    let out_dmg = dmg * if shielded { 0.35 } else { 1.0 } * armor_mul;
+    let out_inf = if shielded { 0.0 } else { infection * armor_mul };
+    (out_dmg, out_inf)
 }
 
 #[derive(SystemParam)]
@@ -1045,10 +1059,22 @@ fn infected_think(
         }
         // Inside a car the body and doors take it; on two wheels you are exposed.
         let shielded = in_vehicle.is_some_and(|v| !v.spec().two);
-        let dmg = strike.dmg * if shielded { 0.35 } else { 1.0 };
+        let armor_red = w
+            .inventory
+            .as_deref()
+            .map_or(0.0, crate::inventory::Inventory::armor_reduction);
+        let bleed_prot = w
+            .inventory
+            .as_deref()
+            .map_or(0.0, crate::inventory::Inventory::bleed_protection);
+        let (dmg, inf_gain) =
+            apply_infected_armor(strike.dmg, strike.infection, shielded, armor_red);
         state.hp -= dmg;
         state.stun = state.stun.max(strike.hold);
-        let new_bleed = strike.bleed && !shielded && !state.bleed;
+        let new_bleed = strike.bleed
+            && !shielded
+            && !state.bleed
+            && (bleed_prot <= 0.0 || director.rng.next_f32() >= bleed_prot);
         state.bleed |= new_bleed;
         if in_vehicle.is_none() {
             let away = (pp - from).normalize_or_zero() * strike.knock;
@@ -1063,9 +1089,9 @@ fn infected_think(
             cause: HitCause::Infected,
             bleed: new_bleed,
         });
-        let bitten = strike.infection > 0.0 && !shielded;
+        let bitten = inf_gain > 0.0 && !shielded;
         if bitten {
-            outbreak.infect(strike.infection);
+            outbreak.infect(inf_gain);
         }
         out.callouts.write(Callout {
             pos: ptf.translation + Vec3::Y * 1.8,

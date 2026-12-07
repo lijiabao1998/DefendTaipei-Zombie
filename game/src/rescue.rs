@@ -286,6 +286,8 @@ fn place_family(
                 pack: None,
                 outfit: "",
                 gun: "",
+                helmet: "",
+                vest: "",
             },
             driver: Driver::Ally,
         },

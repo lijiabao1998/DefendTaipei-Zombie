@@ -339,3 +339,29 @@ fn nothing_spawns_inside_the_walk_in_landmarks() {
     }
     assert!(tried > 400, "only {tried} spots");
 }
+
+#[test]
+fn worn_armor_reduces_infected_strike_damage_and_bite_viral_load() {
+    // Unarmored baseline remains identical.
+    assert_eq!(apply_infected_armor(20.0, 25.0, false, 0.0), (20.0, 25.0));
+    assert_eq!(apply_infected_armor(20.0, 25.0, true, 0.0), (7.0, 0.0));
+
+    // Full tactical helmet + Level-III vest (0.18 + 0.28 = 0.46) cuts both by 46%.
+    let mut bag = crate::inventory::Inventory::default();
+    bag.add("rochelm", 1);
+    bag.add("rocvest", 1);
+    bag.helmet = "rochelm".into();
+    bag.vest = "rocvest".into();
+    let (dmg, inf) = apply_infected_armor(20.0, 25.0, false, bag.armor_reduction());
+    assert!((dmg - 20.0 * 0.54).abs() < 1e-4, "dmg={dmg}");
+    assert!((inf - 25.0 * 0.54).abs() < 1e-4, "inf={inf}");
+    assert!(
+        inf > 0.0,
+        "armor softens bites without making the survivor immune"
+    );
+
+    // Maximum armor clamp (0.55) leaves 45% of bite load.
+    let (capped_dmg, capped_inf) = apply_infected_armor(20.0, 25.0, false, 0.99);
+    assert!((capped_dmg - 9.0).abs() < 1e-4);
+    assert!((capped_inf - 11.25).abs() < 1e-4);
+}

@@ -476,6 +476,8 @@ fn spawn_liaison(mut commands: Commands) {
                 pack: None,
                 outfit: "",
                 gun: "type20",
+                helmet: "",
+                vest: "",
             },
             driver: Driver::Ally,
         },

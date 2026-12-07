@@ -12,7 +12,7 @@ use crate::worldplay::{
     LOOT_CAPACITY_KG, LootTake, ScavengeSession, ScavengeState, WorldNotice, pickable_count,
 };
 
-use super::shelter::{Action, Frame, Tone, View, item_category, panel_rect};
+use super::shelter::{Action, Frame, Tone, View, item_category_for, panel_rect};
 
 const ROW_H: f32 = 74.0;
 
@@ -129,7 +129,7 @@ pub(super) fn make_frame(
             ScreenRect::new(x + 6.0, row_y + 36.0, text_w, ROW_H - 42.0),
             format!(
                 "{} · {:.2} kg · {} {}",
-                item_category(definition.kind, lang),
+                item_category_for(*definition, lang),
                 definition.weight * *count as f32,
                 tr(lang, "身上有", "carrying"),
                 inventory.count(id)

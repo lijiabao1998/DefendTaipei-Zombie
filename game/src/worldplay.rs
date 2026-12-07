@@ -1645,6 +1645,66 @@ fn apply_scavenge_bonus(id: &str, stock: &mut Stash, scavenge: u8) {
     }
 }
 
+fn apply_tactical_gear_bonus(id: &str, kind: &str, stock: &mut Stash) {
+    if id == HOME_TAP_ID
+        || id == "start"
+        || id.starts_with("rb")
+        || crate::map::temple::fixed_loot(id).is_some()
+        || crate::map::landmarks::fixed_loot(id).is_some()
+        || crate::map::huaxi::fixed_loot(id).is_some()
+    {
+        return;
+    }
+    let hash = id_hash(id);
+    match kind {
+        "armory" => {
+            let pick = [
+                ("xt112", "a556n", 30),
+                ("t77", "a9", 24),
+                ("mp5", "a9", 24),
+                ("m870", "a12", 6),
+                ("t108", "a762n", 8),
+                ("rochelm", "", 0),
+                ("rocvest", "", 0),
+            ][(hash as usize) % 7];
+            if stock.count(pick.0) == 0 {
+                stock.add(pick.0, 1);
+            }
+            if !pick.1.is_empty() && stock.count(pick.1) < pick.2 {
+                stock.add(pick.1, pick.2 - stock.count(pick.1));
+            }
+        }
+        "police" => {
+            let pick = [
+                ("glock19", "a9", 15),
+                ("m870", "a12", 6),
+                ("mp5", "a9", 20),
+                ("pvest", "", 0),
+                ("baton", "", 0),
+            ][(hash as usize) % 5];
+            if stock.count(pick.0) == 0 {
+                stock.add(pick.0, 1);
+            }
+            if !pick.1.is_empty() && stock.count(pick.1) < pick.2 {
+                stock.add(pick.1, pick.2 - stock.count(pick.1));
+            }
+        }
+        "hardware" if hash.is_multiple_of(3) => {
+            let gear = ["fireaxe", "crowbar", "wrench", "machete"][(hash as usize / 3) % 4];
+            if stock.count(gear) == 0 {
+                stock.add(gear, 1);
+            }
+        }
+        "wardrobe" if hash.is_multiple_of(4) => {
+            let gear = ["mhelmet", "tknife", "pvest"][(hash as usize / 4) % 3];
+            if stock.count(gear) == 0 {
+                stock.add(gear, 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn search_container(
     c: &Container,
     progress: &mut ScavengeState,
@@ -1669,6 +1729,7 @@ fn search_container_with_skill(
         .unwrap_or_else(|| {
             let mut stock = preview_loot_at(&c.id, c.kind, minute, progress, night);
             if first_time {
+                apply_tactical_gear_bonus(&c.id, c.kind, &mut stock);
                 apply_scavenge_bonus(&c.id, &mut stock, scavenge);
             }
             progress.loot.push((c.id.clone(), stock));
@@ -3469,5 +3530,40 @@ mod tests {
         assert_eq!(i2_again, i2);
         let second_total: u32 = p2.loot[i2].1.stacks().iter().map(|(_, n)| *n).sum();
         assert_eq!(second_total, bonus_total);
+    }
+
+    #[test]
+    fn armory_and_police_containers_yield_phase3_tactical_gear() {
+        let armory = Container {
+            id: "armory_test_0".into(),
+            pos: Vec2::ZERO,
+            kind: "armory",
+            cabinet: false,
+            furnished: false,
+            label_zh: "軍械庫",
+            label_en: "Armory",
+        };
+        let police = Container {
+            id: "police_test_0".into(),
+            pos: Vec2::ZERO,
+            kind: "police",
+            cabinet: false,
+            furnished: false,
+            label_zh: "警用槍櫃",
+            label_en: "Police locker",
+        };
+        let mut p1 = ScavengeState::default();
+        let ia = search_container(&armory, &mut p1, false, 480.0);
+        let has_roc_gear = ["xt112", "t77", "mp5", "m870", "t108", "rochelm", "rocvest"]
+            .iter()
+            .any(|id| p1.loot[ia].1.count(id) > 0);
+        assert!(has_roc_gear);
+
+        let mut p2 = ScavengeState::default();
+        let ip = search_container(&police, &mut p2, false, 480.0);
+        let has_police_gear = ["glock19", "m870", "mp5", "pvest", "baton"]
+            .iter()
+            .any(|id| p2.loot[ip].1.count(id) > 0);
+        assert!(has_police_gear);
     }
 }

@@ -233,6 +233,8 @@ fn survivor_models(palette: &Palette) -> Vec<GalleryModel> {
                     pack: None,
                     outfit: role.id,
                     gun: "",
+                    helmet: "",
+                    vest: "",
                 });
                 let matrices = joint_matrices(&rig);
                 let mut parts: Vec<_> = rig
@@ -283,6 +285,8 @@ fn melee_models(palette: &Palette) -> Vec<GalleryModel> {
                 pack: None,
                 outfit: role.id,
                 gun: weapon,
+                helmet: "",
+                vest: "",
             });
             let matrices = joint_matrices(&rig);
             GalleryModel {
