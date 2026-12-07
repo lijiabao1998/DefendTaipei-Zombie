@@ -19,6 +19,19 @@ pub(super) fn render(role: &Role, gender: Gender) -> Image {
 fn pixels(role: &Role, gender: Gender) -> Canvas {
     let female = gender == Gender::Female;
     let look = if female { role.look_f } else { role.look_m };
+    let mut helmet = "";
+    let mut vest = "";
+    for &(id, count) in role.inv {
+        if count > 0
+            && let Some(slot) = crate::inventory::item(id).and_then(|d| d.armor_slot)
+        {
+            match slot {
+                crate::inventory::ArmorSlot::Helmet if helmet.is_empty() => helmet = id,
+                crate::inventory::ArmorSlot::Vest if vest.is_empty() => vest = id,
+                _ => {}
+            }
+        }
+    }
     let opts = RigOpts {
         female,
         top: look.top,
@@ -29,6 +42,8 @@ fn pixels(role: &Role, gender: Gender) -> Canvas {
         pack: None,
         outfit: role.id,
         gun: "",
+        helmet,
+        vest,
     };
     let rig = make_rig(&opts);
     let mut canvas = Canvas::new(WIDTH, HEIGHT);

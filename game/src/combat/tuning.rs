@@ -50,7 +50,7 @@ macro_rules! gun {
     };
 }
 
-/// All 24 handheld firearms and anti-armor launchers matching Web `items.ts`.
+/// All 30 handheld firearms and anti-armor launchers matching Web `items.ts` plus Phase 3.
 pub const GUNS: &[Gun] = &[
     gun!("pistol", "手槍", Pistol, 48.0, 28.0, 0.4, 40.0, 15),
     gun!("rifle", "突擊步槍", Rifle, 62.0, 45.0, 0.18, 55.0, 30),
@@ -175,6 +175,39 @@ pub const GUNS: &[Gun] = &[
         85.0,
         1
     ),
+    gun!(
+        "xt112",
+        "XT-112 戰鬥步槍",
+        Rifle,
+        54.0,
+        50.0,
+        0.11,
+        64.0,
+        30
+    ),
+    gun!("t77", "T77 衝鋒槍", Smg, 33.0, 26.0, 0.09, 42.0, 30),
+    gun!("mp5", "MP5 微聲衝鋒槍", Smg, 35.0, 30.0, 0.10, 24.0, 30),
+    gun!(
+        "m870",
+        "M870 警用霰彈槍",
+        Shotgun,
+        74.0,
+        18.0,
+        0.95,
+        68.0,
+        6
+    ),
+    gun!(
+        "glock19",
+        "Glock 19 警用手槍",
+        Pistol,
+        34.0,
+        22.0,
+        0.26,
+        36.0,
+        15
+    ),
+    gun!("t108", "T108 狙擊槍", Sniper, 104.0, 78.0, 1.15, 62.0, 5),
 ];
 
 pub fn gun(id: &str) -> Option<&'static Gun> {

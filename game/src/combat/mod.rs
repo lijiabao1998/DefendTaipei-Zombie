@@ -687,6 +687,18 @@ fn player_mark(pos: Vec2, alive: bool, st: &PlayerStance, firing: bool, stealth:
     }
 }
 
+fn combat_armor_mitigation(
+    selected: Option<&crate::roles::SelectedRole>,
+    inventory: Option<&crate::inventory::Inventory>,
+) -> (f32, f32) {
+    let skill_mul = selected.map_or(1.0, |s| {
+        (1.0 - 0.15 * f32::from(s.role().skills.armor_res)).clamp(0.65, 1.0)
+    });
+    let equip_mul = inventory.map_or(1.0, crate::inventory::Inventory::armor_damage_mul);
+    let bleed_prot = inventory.map_or(0.0, crate::inventory::Inventory::bleed_protection);
+    ((skill_mul * equip_mul).max(0.38), bleed_prot)
+}
+
 #[derive(SystemParam)]
 struct ThinkEnv<'w> {
     env: Res<'w, CombatEnv>,
@@ -695,6 +707,16 @@ struct ThinkEnv<'w> {
     obstacles: Option<Res<'w, Obstacles>>,
     gun: Res<'w, PlayerGun>,
     selected: Option<Res<'w, crate::roles::SelectedRole>>,
+    inventory: Option<Res<'w, crate::inventory::Inventory>>,
+}
+
+#[derive(SystemParam)]
+struct GrenadeEnv<'w> {
+    env: Res<'w, CombatEnv>,
+    world: Res<'w, CombatWorldRes>,
+    fx: Option<Res<'w, standin::CombatFxAssets>>,
+    selected: Option<Res<'w, crate::roles::SelectedRole>>,
+    inventory: Option<Res<'w, crate::inventory::Inventory>>,
 }
 
 fn soldiers_think(
@@ -718,6 +740,7 @@ fn soldiers_think(
         obstacles,
         gun,
         selected,
+        inventory,
     } = think;
     let dt = time.delta_secs();
     timers.radio_cd -= dt;
@@ -725,11 +748,9 @@ fn soldiers_think(
         return;
     };
     let pp = ptf.translation.xz();
-    let skills = selected.as_deref().map(|s| s.role().skills);
-    let stealth = skills.map_or(0, |s| s.stealth);
-    let armor_mul = skills.map_or(1.0, |s| {
-        (1.0 - 0.15 * f32::from(s.armor_res)).clamp(0.65, 1.0)
-    });
+    let stealth = selected.as_deref().map_or(0, |s| s.role().skills.stealth);
+    let (armor_mul, bleed_prot) =
+        combat_armor_mitigation(selected.as_deref(), inventory.as_deref());
     let c = Ctx {
         dt,
         night: env.night,
@@ -765,8 +786,10 @@ fn soldiers_think(
                 let dmg = sh.dmg * armor_mul;
                 state.hp -= dmg;
                 state.stun = 0.35;
-                let new_bleed = sh.bleed && !state.bleed;
-                state.bleed |= sh.bleed;
+                let inflicted_bleed =
+                    sh.bleed && !(bleed_prot > 0.0 && rng.0.next_f32() < bleed_prot);
+                let new_bleed = inflicted_bleed && !state.bleed;
+                state.bleed |= inflicted_bleed;
                 hits.write(PlayerHit {
                     dmg,
                     cause: HitCause::Rifle,
@@ -861,12 +884,12 @@ pub(crate) fn gun_fam(id: &str) -> GunFam {
         return gun.fam;
     }
     match id {
-        "t75p" | "qsz92" | "p220" | "pistol" => GunFam::Pistol,
+        "t75p" | "qsz92" | "p220" | "pistol" | "glock19" => GunFam::Pistol,
         "qbu191" | "qbu88" => GunFam::Dmr,
-        "t93" | "js762" => GunFam::Sniper,
+        "t93" | "js762" | "t108" => GunFam::Sniper,
         "t75mg" | "t75saw" | "minimi" | "qjy88" | "qjb95" => GunFam::Lmg,
-        "qcw05" => GunFam::Smg,
-        "qbs09" | "huntsg" => GunFam::Shotgun,
+        "qcw05" | "t77" | "mp5" => GunFam::Smg,
+        "qbs09" | "huntsg" | "m870" => GunFam::Shotgun,
         "qbz95" => GunFam::Bullpup,
         "kestrel" | "at4" | "jav" | "lmat" => GunFam::Launcher,
         _ => GunFam::Rifle,
@@ -878,9 +901,7 @@ pub(crate) fn gun_fam(id: &str) -> GunFam {
 fn grenades(
     mut commands: Commands,
     time: Res<Time>,
-    env: Res<CombatEnv>,
-    world: Res<CombatWorldRes>,
-    fx: Option<Res<standin::CombatFxAssets>>,
+    g_env: GrenadeEnv,
     mut state: ResMut<GameState>,
     mut timers: ResMut<AiTimers>,
     mut enemies: Query<(Entity, &mut Enemy, &Transform), Without<Grenade>>,
@@ -892,9 +913,18 @@ fn grenades(
     mut rng: ResMut<CombatRng>,
     mut sfx: MessageWriter<crate::audio::SfxEvent>,
 ) {
+    let GrenadeEnv {
+        env,
+        world,
+        fx,
+        selected,
+        inventory,
+    } = g_env;
     let dt = time.delta_secs();
     let Ok(ptf) = player.single() else { return };
     let pp = ptf.translation.xz();
+    let (armor_mul, bleed_prot) =
+        combat_armor_mitigation(selected.as_deref(), inventory.as_deref());
     timers.gren_cd -= dt;
     if pp.distance(timers.camp_at) > 2.5 {
         timers.camp_at = pp;
@@ -1027,8 +1057,10 @@ fn grenades(
         if world.0.cover_near(pp, 1.2) && dp > 1.5 {
             dmg *= 0.6;
         }
+        dmg *= armor_mul;
         state.hp -= dmg;
-        let new_bleed = dmg > 15.0 && !state.bleed;
+        let bleed_thresh = 15.0 / (1.0 - bleed_prot).max(0.4);
+        let new_bleed = dmg > bleed_thresh && !state.bleed;
         state.bleed |= new_bleed;
         hits.write(PlayerHit {
             dmg,
@@ -1398,8 +1430,8 @@ fn player_fire(
             delay: duration * 0.44,
             swish_delay: duration * 0.32,
             swished: false,
-            heavy: matches!(attack.id, "bat" | "pipe"),
-            blunt: attack.id != "knife",
+            heavy: matches!(attack.id, "bat" | "pipe" | "fireaxe" | "crowbar" | "wrench"),
+            blunt: !matches!(attack.id, "knife" | "tknife" | "machete" | "fireaxe"),
             dir,
             damage: attack.damage * melee,
             range: attack.range,

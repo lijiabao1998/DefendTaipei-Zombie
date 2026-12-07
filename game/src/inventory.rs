@@ -32,6 +32,12 @@ impl ItemKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmorSlot {
+    Helmet,
+    Vest,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ItemDef {
     pub id: &'static str,
@@ -56,6 +62,8 @@ pub struct ItemDef {
     pub cap: u32,
     pub mag: u32,
     pub anti_armor: f32,
+    pub armor_slot: Option<ArmorSlot>,
+    pub armor: f32,
     pub cal: Option<&'static str>,
     pub cal_zh: Option<&'static str>,
     pub roc: bool,
@@ -87,12 +95,18 @@ impl ItemDef {
         cap: 0,
         mag: 0,
         anti_armor: 0.0,
+        armor_slot: None,
+        armor: 0.0,
         cal: None,
         cal_zh: None,
         roc: false,
         desc_zh: "",
         desc_en: "",
     };
+
+    pub fn is_armor(self) -> bool {
+        self.armor_slot.is_some()
+    }
 
     pub fn name(self, lang: Language) -> &'static str {
         tr(lang, self.name_zh, self.name_en)
@@ -106,6 +120,7 @@ impl ItemDef {
         self.kind.is_supply()
             || (self.kind.is_weapon()
                 && (self.anti_armor == 0.0 || matches!(self.id, "at4" | "kestrel" | "jav")))
+            || self.is_armor()
             || self.mag > 0
             || self.id == "cstove"
             || self.id == "jpradio"
@@ -229,6 +244,8 @@ pub fn soldier_drop(id: u32, rng: &mut impl FnMut() -> f64) -> Stash {
 pub struct Inventory {
     pub items: Stash,
     pub equipped: String,
+    pub helmet: String,
+    pub vest: String,
 }
 
 impl Inventory {
@@ -236,6 +253,19 @@ impl Inventory {
         let mut inventory = Self::default();
         for &(key, count) in role.inv {
             inventory.add(key, u32::from(count));
+            if count > 0
+                && let Some(slot) = item(key).and_then(|d| d.armor_slot)
+            {
+                match slot {
+                    ArmorSlot::Helmet if inventory.helmet.is_empty() => {
+                        inventory.helmet = key.to_owned();
+                    }
+                    ArmorSlot::Vest if inventory.vest.is_empty() => {
+                        inventory.vest = key.to_owned();
+                    }
+                    _ => {}
+                }
+            }
         }
         inventory
     }
@@ -255,10 +285,48 @@ impl Inventory {
             return false;
         }
         self.items.remove_empty();
-        if self.equipped == key && self.count(key) == 0 {
-            self.equipped.clear();
+        if self.count(key) == 0 {
+            if self.equipped == key {
+                self.equipped.clear();
+            }
+            if self.helmet == key {
+                self.helmet.clear();
+            }
+            if self.vest == key {
+                self.vest.clear();
+            }
         }
         true
+    }
+
+    pub fn is_equipped(&self, key: &str) -> bool {
+        self.equipped == key || self.helmet == key || self.vest == key
+    }
+
+    pub fn armor_reduction(&self) -> f32 {
+        let helm = if self.count(&self.helmet) > 0 {
+            item(&self.helmet)
+                .filter(|d| d.armor_slot == Some(ArmorSlot::Helmet))
+                .map_or(0.0, |d| d.armor)
+        } else {
+            0.0
+        };
+        let vest = if self.count(&self.vest) > 0 {
+            item(&self.vest)
+                .filter(|d| d.armor_slot == Some(ArmorSlot::Vest))
+                .map_or(0.0, |d| d.armor)
+        } else {
+            0.0
+        };
+        (helm + vest).clamp(0.0, 0.55)
+    }
+
+    pub fn armor_damage_mul(&self) -> f32 {
+        (1.0 - self.armor_reduction()).clamp(0.45, 1.0)
+    }
+
+    pub fn bleed_protection(&self) -> f32 {
+        (self.armor_reduction() * 1.15).clamp(0.0, 0.60)
     }
 
     pub fn stacks(&self) -> &[(String, u32)] {
@@ -279,6 +347,12 @@ impl Inventory {
             && (self.equipped.is_empty()
                 || (self.count(&self.equipped) > 0
                     && item(&self.equipped).is_some_and(|d| d.kind.is_weapon())))
+            && (self.helmet.is_empty()
+                || (self.count(&self.helmet) > 0
+                    && item(&self.helmet).is_some_and(|d| d.armor_slot == Some(ArmorSlot::Helmet))))
+            && (self.vest.is_empty()
+                || (self.count(&self.vest) > 0
+                    && item(&self.vest).is_some_and(|d| d.armor_slot == Some(ArmorSlot::Vest))))
     }
 
     /// Uses the original cook order. Explicit items still require a stove and butane.
@@ -356,6 +430,20 @@ impl Inventory {
                 self.equipped = key.to_owned();
             }
             return Ok(UseResult::Equipped(!self.equipped.is_empty()));
+        }
+        if let Some(slot) = d.armor_slot {
+            let target = match slot {
+                ArmorSlot::Helmet => &mut self.helmet,
+                ArmorSlot::Vest => &mut self.vest,
+            };
+            let on = if *target == key {
+                target.clear();
+                false
+            } else {
+                *target = key.to_owned();
+                true
+            };
+            return Ok(UseResult::Equipped(on));
         }
         if d.mag > 0
             && let Some(ammo) = d.ammo
@@ -540,8 +628,8 @@ mod tests {
 
     #[test]
     fn original_catalog_and_role_packs_are_complete() {
-        // 126 Web items plus the native outbreak antiviral.
-        assert_eq!(ITEMS.len(), 127);
+        // 126 Web items plus the native outbreak antiviral plus 16 Phase 3 items.
+        assert_eq!(ITEMS.len(), 143);
         assert_eq!(LOOT.len(), 18);
         for d in ITEMS {
             assert_eq!(ITEMS.iter().filter(|other| other.id == d.id).count(), 1);
@@ -625,5 +713,61 @@ mod tests {
         assert_eq!(bag.count("rawrice"), 4);
         assert_eq!(bag.count("can"), 2);
         assert_eq!(bag.count("rotten"), 3);
+    }
+
+    #[test]
+    fn armor_equip_unequip_and_mitigation() {
+        let mut vitals = Vitals::default();
+        let legacy: Inventory = serde_json::from_str(r#"{"equipped":"knife"}"#).unwrap();
+        assert!(legacy.helmet.is_empty() && legacy.vest.is_empty());
+
+        let mut bag = Inventory::default();
+        bag.add("mhelmet", 1);
+        bag.add("pvest", 1);
+        bag.add("rochelm", 1);
+        bag.add("rocvest", 1);
+
+        assert_eq!(bag.armor_reduction(), 0.0);
+        assert_eq!(
+            bag.use_item("mhelmet", &mut vitals, 1.0, 1.0),
+            Ok(UseResult::Equipped(true))
+        );
+        assert_eq!(
+            bag.use_item("pvest", &mut vitals, 1.0, 1.0),
+            Ok(UseResult::Equipped(true))
+        );
+        assert!(bag.is_equipped("mhelmet"));
+        assert!(bag.is_equipped("pvest"));
+        assert!((bag.armor_reduction() - 0.26).abs() < 1e-5);
+        assert!((bag.armor_damage_mul() - 0.74).abs() < 1e-5);
+
+        // Swap to service Kevlar helmet & Level-III vest.
+        assert_eq!(
+            bag.use_item("rochelm", &mut vitals, 1.0, 1.0),
+            Ok(UseResult::Equipped(true))
+        );
+        assert_eq!(
+            bag.use_item("rocvest", &mut vitals, 1.0, 1.0),
+            Ok(UseResult::Equipped(true))
+        );
+        assert_eq!(bag.helmet, "rochelm");
+        assert_eq!(bag.vest, "rocvest");
+        assert!((bag.armor_reduction() - 0.46).abs() < 1e-5);
+        assert!((bag.armor_damage_mul() - 0.54).abs() < 1e-5);
+
+        // Unequip helmet explicitly and drop vest to verify slot clears.
+        assert_eq!(
+            bag.use_item("rochelm", &mut vitals, 1.0, 1.0),
+            Ok(UseResult::Equipped(false))
+        );
+        assert!(bag.helmet.is_empty());
+        assert!(bag.take("rocvest", 1));
+        assert!(bag.vest.is_empty());
+        assert_eq!(bag.armor_reduction(), 0.0);
+
+        // Validation catches cross-slot mismatch.
+        let mut bad = bag.clone();
+        bad.vest = "mhelmet".into();
+        assert!(!bad.is_valid());
     }
 }

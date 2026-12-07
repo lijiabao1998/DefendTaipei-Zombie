@@ -1097,3 +1097,40 @@ fn all_catalog_guns_have_tuning_and_models() {
         }
     }
 }
+
+#[test]
+fn worn_armor_reduces_gunfire_and_grenade_damage() {
+    let setup = |equipped_armor: bool| {
+        let mut app = test_app();
+        let mut bag = Inventory::default();
+        if equipped_armor {
+            bag.add("rochelm", 1);
+            bag.add("rocvest", 1);
+            bag.helmet = "rochelm".into();
+            bag.vest = "rocvest".into();
+        }
+        app.insert_resource(bag);
+        app.add_systems(Update, grenades);
+        app.world_mut().spawn((
+            Grenade {
+                from: Vec2::new(4.0, 0.0),
+                to: Vec2::new(1.0, 0.0),
+                t: 1.0,
+                fuse: 0.0,
+                landed: true,
+            },
+            Transform::from_xyz(1.0, 0.0, 0.0),
+        ));
+        step(&mut app, 0.05);
+        100.0 - app.world().resource::<GameState>().hp
+    };
+    let unarmored = setup(false);
+    let armored = setup(true);
+    assert!(unarmored > 20.0);
+    assert!(
+        armored < unarmored * 0.65,
+        "armored={armored} unarmored={unarmored}"
+    );
+    let (mul, bleed_prot) = combat_armor_mitigation(None, None);
+    assert_eq!((mul, bleed_prot), (1.0, 0.0));
+}

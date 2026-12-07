@@ -531,11 +531,20 @@ pub static ROLES: [Role; 18] = [
             fortify: 1,
             ..Skills::new()
         },
-        inv: &[("hammer", 1), ("mask", 1), ("bandage", 2), ("water", 1)],
+        inv: &[
+            ("fireaxe", 1),
+            ("helmet", 1),
+            ("mask", 1),
+            ("bandage", 2),
+            ("water", 1),
+        ],
         look_m: look(0x1f2d42, 0x222831, 0x141414, Some(0xc93b2b)),
         look_f: look(0x1f2d42, 0x222831, 0x141414, Some(0xc93b2b)),
-        perks_zh: &["抗傷 Lv2 · 近戰 +25%", "負重 +15% · 防禦 Lv1"],
-        perks_en: &["Armor Lv2 · Melee +25%", "Carry +15% · Fortify Lv1"],
+        perks_zh: &["抗傷 Lv2 · 近戰 +25%", "負重 +15% · 配發消防太平斧與頭盔"],
+        perks_en: &[
+            "Armor Lv2 · Melee +25%",
+            "Carry +15% · Starts with fire axe & helmet",
+        ],
     },
     Role {
         id: "police",
@@ -558,13 +567,19 @@ pub static ROLES: [Role; 18] = [
             sprint: 1.06,
             ..Skills::new()
         },
-        inv: &[("t75p", 1), ("a9", 15), ("water", 1), ("bandage", 1)],
+        inv: &[
+            ("glock19", 1),
+            ("a9", 15),
+            ("baton", 1),
+            ("pvest", 1),
+            ("water", 1),
+        ],
         look_m: look(0x2d4363, 0x1d2633, 0x111111, Some(0x203148)),
         look_f: look(0x2d4363, 0x1d2633, 0x111111, Some(0x203148)),
-        perks_zh: &["射擊 +25% · 抗傷 Lv1", "開局配發 T75 手槍與 15 發 9mm 彈"],
+        perks_zh: &["射擊 +25% · 抗傷 Lv1", "配發 Glock 19、警用甩棍與防彈背心"],
         perks_en: &[
             "Aim +25% · Armor Lv1",
-            "Starts with a T75 pistol and 15x 9mm rounds",
+            "Starts with Glock 19, baton & police vest",
         ],
     },
     Role {
@@ -589,11 +604,23 @@ pub static ROLES: [Role; 18] = [
             iron_will: 1,
             ..Skills::new()
         },
-        inv: &[("knife", 1), ("ration", 1), ("bandage", 2), ("water", 1)],
+        inv: &[
+            ("tknife", 1),
+            ("rocvest", 1),
+            ("ration", 1),
+            ("bandage", 2),
+            ("water", 1),
+        ],
         look_m: look(0x465239, 0x36402c, 0x181915, Some(0x3a4330)),
         look_f: look(0x465239, 0x36402c, 0x181915, Some(0x3a4330)),
-        perks_zh: &["射擊 +18% · 近戰 +15%", "抗傷 Lv1 · 毅力 Lv1"],
-        perks_en: &["Aim +18% · Melee +15%", "Armor Lv1 · Grit Lv1"],
+        perks_zh: &[
+            "射擊 +18% · 近戰 +15%",
+            "抗傷 Lv1 · 配發戰術折刀與三級防彈背心",
+        ],
+        perks_en: &[
+            "Aim +18% · Melee +15%",
+            "Armor Lv1 · Tactical knife & Level-III vest",
+        ],
     },
     Role {
         id: "chef",
@@ -678,13 +705,22 @@ pub static ROLES: [Role; 18] = [
             fortify: 2,
             ..Skills::new()
         },
-        inv: &[("pipe", 1), ("patch", 1), ("gas", 1), ("scrap", 2)],
+        inv: &[
+            ("wrench", 1),
+            ("mhelmet", 1),
+            ("patch", 1),
+            ("gas", 1),
+            ("scrap", 2),
+        ],
         look_m: look(0x46505c, 0x252d3a, 0x241d17, Some(0xb85c28)),
         look_f: look(0x46505c, 0x252d3a, 0x241d17, Some(0xb85c28)),
-        perks_zh: &["修繕 Lv2 · 開鎖 · 防禦 Lv2", "騎行 +18% · 機車旁出發"],
+        perks_zh: &[
+            "修繕 Lv2 · 開鎖 · 防禦 Lv2",
+            "配發大型板手與安全帽 · 機車旁出發",
+        ],
         perks_en: &[
             "Repair Lv2 · Lockpick · Fortify Lv2",
-            "Ride +18% · Starts by scooter",
+            "Heavy wrench & helmet · Starts by scooter",
         ],
     },
     Role {
@@ -767,7 +803,7 @@ pub static ROLES: [Role; 18] = [
             iron_will: 1,
             ..Skills::new()
         },
-        inv: &[("plank", 2), ("hammer", 1), ("tea", 2), ("cracker", 1)],
+        inv: &[("crowbar", 1), ("plank", 2), ("hammer", 1), ("tea", 2)],
         look_m: Look {
             hair: 0x4a4642,
             ..look(0xd4c6aa, 0x2c2824, 0x1c1917, Some(0x7a2b24))
@@ -857,13 +893,16 @@ pub static ROLES: [Role; 18] = [
             armor_res: 1,
             ..Skills::new()
         },
-        inv: &[("poncho", 1), ("ration", 1), ("water", 2), ("knife", 1)],
+        inv: &[("machete", 1), ("poncho", 1), ("ration", 1), ("water", 2)],
         look_m: look(0x355e4b, 0x3a3228, 0x4d3320, Some(0xc47d24)),
         look_f: look(0x355e4b, 0x3a3228, 0x4d3320, Some(0xc47d24)),
-        perks_zh: &["搜刮 Lv2 · 毅力 Lv2 · 負重 +25%", "衝刺 +12% · 抗傷 Lv1"],
+        perks_zh: &[
+            "搜刮 Lv2 · 毅力 Lv2 · 負重 +25%",
+            "衝刺 +12% · 配發開山刀與雨衣",
+        ],
         perks_en: &[
             "Scavenge Lv2 · Grit Lv2 · Carry +25%",
-            "Sprint +12% · Armor Lv1",
+            "Sprint +12% · Taiwanese machete & poncho",
         ],
     },
 ];

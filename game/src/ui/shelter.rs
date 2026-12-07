@@ -141,6 +141,7 @@ pub(super) enum Tone {
     Selected,
     Context,
     Badge(ItemKind),
+    ArmorBadge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +334,7 @@ struct Row {
     buttons: Vec<(String, Action, bool)>,
     item_kind: Option<ItemKind>,
     equipped: bool,
+    armor: bool,
     /// A section title between cards.
     heading: bool,
 }
@@ -344,6 +346,7 @@ impl Row {
             buttons: Vec::new(),
             item_kind: None,
             equipped: false,
+            armor: false,
             heading: false,
         }
     }
@@ -439,6 +442,17 @@ pub(super) fn item_category(kind: ItemKind, lang: Language) -> &'static str {
         ItemKind::Gun => tr(lang, "槍械", "Firearm"),
         ItemKind::Ammo => tr(lang, "彈藥", "Ammunition"),
         ItemKind::Tool => tr(lang, "工具", "Tools"),
+    }
+}
+
+pub(super) fn item_category_for(
+    definition: crate::inventory::ItemDef,
+    lang: Language,
+) -> &'static str {
+    if definition.is_armor() {
+        tr(lang, "防具", "Armor")
+    } else {
+        item_category(definition.kind, lang)
     }
 }
 
@@ -603,6 +617,13 @@ fn widget_colors(widget: &Widget, panel: bool) -> (Color, Color, Color) {
             item_color(kind),
         );
     }
+    if widget.tone == Tone::ArmorBadge {
+        return (
+            Color::srgb(0.065, 0.078, 0.083),
+            Color::srgba(0.37, 0.40, 0.38, 0.7),
+            Color::srgb(0.49, 0.67, 0.78),
+        );
+    }
     if widget.action.is_some() {
         if widget.tone == Tone::Selected {
             return (
@@ -696,6 +717,7 @@ fn inventory_rows(
         text: tr(lang, "時間速度", "Time speed").to_owned(),
         item_kind: None,
         equipped: false,
+        armor: false,
         heading: false,
         buttons: [1, 3, 20]
             .into_iter()
@@ -710,10 +732,12 @@ fn inventory_rows(
     });
     for (id, count) in inventory.stacks().iter().filter(|(_, n)| *n > 0) {
         let Some(definition) = item(id) else { continue };
-        let equipped = inventory.equipped == *id;
+        let equipped = inventory.is_equipped(id);
         // The Web's verbs (`main.ts` inventory column).
         let label = if equipped {
             tr(lang, "卸下", "Unequip")
+        } else if definition.is_armor() {
+            tr(lang, "穿戴", "Wear")
         } else if matches!(definition.kind, ItemKind::Gun | ItemKind::Melee) {
             tr(lang, "裝備", "Equip")
         } else if definition.id == "cstove" {
@@ -736,11 +760,15 @@ fn inventory_rows(
             definition.name(lang),
             count,
             if equipped {
-                tr(lang, " · 已裝備", " · Equipped")
+                if definition.is_armor() {
+                    tr(lang, " · 已穿戴", " · Worn")
+                } else {
+                    tr(lang, " · 已裝備", " · Equipped")
+                }
             } else {
                 ""
             },
-            item_category(definition.kind, lang),
+            item_category_for(*definition, lang),
             definition.weight * *count as f32,
             definition.description(lang)
         );
@@ -751,6 +779,7 @@ fn inventory_rows(
         };
         row.item_kind = Some(definition.kind);
         row.equipped = equipped;
+        row.armor = definition.is_armor();
         rows.push(row);
     }
     if inventory.stacks().iter().all(|(_, count)| *count == 0) {
@@ -959,10 +988,12 @@ fn trade_rows(
     for id in TRADE_ITEMS.iter().copied().filter(|id| *id != "cig") {
         let buy = shelter.buy_price(id, barter);
         let sell = shelter.sell_price(id, barter);
+        let def = item(id);
         rows.push(Row {
             text: format!("{} ×{}", item_name(id, lang), inventory.count(id)),
-            item_kind: item(id).map(|d| d.kind),
+            item_kind: def.map(|d| d.kind),
             equipped: false,
+            armor: def.is_some_and(|d| d.is_armor()),
             heading: false,
             buttons: vec![
                 (
@@ -1139,12 +1170,21 @@ fn list_rows(frame: &mut Frame, rows: &[Row], x: f32, width: f32, top: f32, lang
             0.0
         };
         if let Some(kind) = row.item_kind {
+            let badge = if row.armor {
+                tr(lang, "甲", "AR")
+            } else {
+                item_badge(kind, lang)
+            };
             frame.text(
                 ScreenRect::new(x + 5.0, y + 9.0, 32.0, 32.0),
-                item_badge(kind, lang).to_owned(),
+                badge.to_owned(),
                 13.0,
             );
-            frame.tone(Tone::Badge(kind));
+            frame.tone(if row.armor {
+                Tone::ArmorBadge
+            } else {
+                Tone::Badge(kind)
+            });
         }
         let text_x = x + badge_w + 3.0;
         let text_w = (width - action_width - badge_w - 6.0).max(1.0);
@@ -1488,16 +1528,25 @@ fn make_frame(
     let barter = extras.selected.map_or(0, |s| s.role().skills.barter);
     let summary = match view {
         View::Inventory => {
+            let armor_pct = (inventory.armor_reduction() * 100.0).round() as u32;
+            let armor_text = if armor_pct > 0 {
+                match lang {
+                    Language::ZhTw => format!(" · 防護 -{armor_pct}%"),
+                    Language::En => format!(" · Armor -{armor_pct}%"),
+                }
+            } else {
+                String::new()
+            };
             let base = match lang {
                 Language::ZhTw => format!(
-                    "負重 {:.1} kg · 飽食 {:.0} · 水分 {:.0} · 疲勞 {:.0}",
+                    "負重 {:.1} kg · 飽食 {:.0} · 水分 {:.0} · 疲勞 {:.0}{armor_text}",
                     inventory.weight(),
                     needs.hunger,
                     needs.thirst,
                     needs.fatigue
                 ),
                 Language::En => format!(
-                    "Pack {:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}",
+                    "Pack {:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}{armor_text}",
                     inventory.weight(),
                     needs.hunger,
                     needs.thirst,
@@ -2379,7 +2428,8 @@ fn spawn_widget(
     panel: bool,
     font: &Handle<Font>,
 ) {
-    let centred = widget.action.is_some() || matches!(widget.tone, Tone::Badge(_));
+    let centred =
+        widget.action.is_some() || matches!(widget.tone, Tone::Badge(_) | Tone::ArmorBadge);
     let (bg, border, text_color) = widget_colors(widget, panel);
     let mut node = node_at(shift(widget.rect, offset));
     node.justify_content = if centred {
