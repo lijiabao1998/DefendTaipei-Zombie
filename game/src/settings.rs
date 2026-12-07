@@ -18,13 +18,57 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraPreset {
+    Close,
+    #[default]
+    Standard,
+    Far,
+}
+
+impl CameraPreset {
+    pub const ALL: [Self; 3] = [Self::Close, Self::Standard, Self::Far];
+
+    pub fn zoom(self) -> f32 {
+        match self {
+            Self::Close => 1.25,
+            Self::Standard => 1.0,
+            Self::Far => 0.85,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CutawayMode {
+    #[default]
+    SmartCircle,
+    Translucent,
+    IndoorOnly,
+}
+
+impl CutawayMode {
+    pub const ALL: [Self; 3] = [Self::SmartCircle, Self::Translucent, Self::IndoorOnly];
+}
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GamePreferences {
     pub day_hours: u8,
+    pub camera_preset: CameraPreset,
+    pub cutaway_mode: CutawayMode,
+    pub auto_open_doors: bool,
+    pub exit_guide_enabled: bool,
 }
 impl Default for GamePreferences {
     fn default() -> Self {
-        Self { day_hours: 1 }
+        Self {
+            day_hours: 1,
+            camera_preset: CameraPreset::Standard,
+            cutaway_mode: CutawayMode::SmartCircle,
+            auto_open_doors: false,
+            exit_guide_enabled: true,
+        }
     }
 }
 
@@ -43,6 +87,10 @@ struct StoredSettings {
     version: u32,
     audio: AudioSettings,
     day_hours: u8,
+    camera_preset: CameraPreset,
+    cutaway_mode: CutawayMode,
+    auto_open_doors: bool,
+    exit_guide_enabled: bool,
     language: String,
     performance: PerformancePreferences,
     controls: ControlPreferences,
@@ -55,6 +103,10 @@ impl Default for StoredSettings {
             version: 1,
             audio: AudioSettings::default(),
             day_hours: 1,
+            camera_preset: CameraPreset::Standard,
+            cutaway_mode: CutawayMode::SmartCircle,
+            auto_open_doors: false,
+            exit_guide_enabled: true,
             language: "zh-TW".into(),
             performance: PerformancePreferences::default(),
             controls: ControlPreferences::default(),
@@ -81,6 +133,10 @@ impl StoredSettings {
             } else {
                 1
             },
+            camera_preset: preferences.camera_preset,
+            cutaway_mode: preferences.cutaway_mode,
+            auto_open_doors: preferences.auto_open_doors,
+            exit_guide_enabled: preferences.exit_guide_enabled,
             language: if language == Language::En {
                 "en"
             } else {
@@ -157,7 +213,13 @@ fn load_settings(
     match location.0.as_ref().map(|path| read_settings(path)) {
         Some(Ok(Some(value))) => {
             *audio = value.audio;
-            preferences.day_hours = value.day_hours;
+            *preferences = GamePreferences {
+                day_hours: value.day_hours,
+                camera_preset: value.camera_preset,
+                cutaway_mode: value.cutaway_mode,
+                auto_open_doors: value.auto_open_doors,
+                exit_guide_enabled: value.exit_guide_enabled,
+            };
             *performance = value.performance;
             *controls = value.controls;
             *outbreak = value.outbreak;
@@ -562,7 +624,10 @@ mod tests {
                 muted: true,
                 ..default()
             },
-            &GamePreferences { day_hours: 4 },
+            &GamePreferences {
+                day_hours: 4,
+                ..default()
+            },
             Language::En,
             &PerformancePreferences::default(),
             &ControlPreferences::default(),
@@ -589,5 +654,57 @@ mod tests {
         app.world_mut().write_message(FlushSettings);
         app.update();
         assert_eq!(read_settings(&dir.path()).unwrap(), Some(value));
+    }
+
+    #[test]
+    fn phase2_preferences_round_trip_and_haptic_strength_work() {
+        let dir = Temp::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let defaults = ControlPreferences::default();
+        assert!(defaults.vibration);
+        assert_eq!(defaults.haptic_strength, 2);
+        let controls = ControlPreferences {
+            vibration: false,
+            haptic_strength: 1,
+            ..Default::default()
+        };
+
+        let game = GamePreferences {
+            day_hours: 2,
+            camera_preset: CameraPreset::Far,
+            cutaway_mode: CutawayMode::IndoorOnly,
+            auto_open_doors: true,
+            exit_guide_enabled: false,
+        };
+        let value = StoredSettings::current(
+            &AudioSettings::default(),
+            &game,
+            Language::ZhTw,
+            &PerformancePreferences::default(),
+            &controls,
+            &crate::outbreak::OutbreakDifficulty::default(),
+        );
+        write_settings(&dir.path(), &value).unwrap();
+        let restored = read_settings(&dir.path()).unwrap().unwrap();
+        assert_eq!(restored.camera_preset, CameraPreset::Far);
+        assert_eq!(restored.cutaway_mode, CutawayMode::IndoorOnly);
+        assert!(restored.auto_open_doors);
+        assert!(!restored.exit_guide_enabled);
+        assert_eq!(restored.controls.haptic_strength, 1);
+        assert!(!restored.controls.vibration);
+
+        let legacy_no_haptic: ControlPreferences =
+            serde_json::from_str(r#"{"vibration":false,"button_percent":110}"#).unwrap();
+        let sanitized = legacy_no_haptic.sanitize();
+        assert!(!sanitized.vibration);
+        assert_eq!(sanitized.haptic_strength, 2);
+
+        for invalid in [0, 9] {
+            let bad = ControlPreferences {
+                haptic_strength: invalid,
+                ..Default::default()
+            };
+            assert_eq!(bad.sanitize().haptic_strength, 2);
+        }
     }
 }

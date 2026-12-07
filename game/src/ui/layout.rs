@@ -17,6 +17,9 @@ pub struct TitleLayout {
     pub steps: ScreenRect,
     pub male: ScreenRect,
     pub female: ScreenRect,
+    pub page_prev: ScreenRect,
+    pub page_label: ScreenRect,
+    pub page_next: ScreenRect,
     pub lang_zh: ScreenRect,
     pub lang_en: ScreenRect,
     pub roles: [ScreenRect; 6],
@@ -54,8 +57,8 @@ pub fn title_layout(viewport: Vec2) -> TitleLayout {
     let lang_zh = ScreenRect::new(lang_en.min.x - lang_w - 6.0, top, lang_w, 32.0);
     let heading = ScreenRect::new(x, top + 40.0, width, if compact { 28.0 } else { 36.0 });
     let steps = ScreenRect::new(x, heading.max.y + 6.0, width, 22.0);
-    let male = ScreenRect::new(x, steps.max.y + 10.0, 64.0, 34.0);
-    let female = ScreenRect::new(x + 70.0, male.min.y, 64.0, 34.0);
+    let male = ScreenRect::new(x, steps.max.y + 10.0, 66.0, 34.0);
+    let female = ScreenRect::new(x + 70.0, male.min.y, 66.0, 34.0);
     let roles_top = male.max.y + 10.0;
     let detail_h = if compact { 100.0 } else { 140.0 };
     let (grid_w, grid_bottom, detail) = if portrait {
@@ -71,6 +74,9 @@ pub fn title_layout(viewport: Vec2) -> TitleLayout {
         );
         (width - detail_w - gap, save_status.min.y - gap, detail)
     };
+    let page_next = ScreenRect::new(x + grid_w - 32.0, male.min.y, 32.0, 34.0);
+    let page_label = ScreenRect::new(page_next.min.x - 48.0, male.min.y, 44.0, 34.0);
+    let page_prev = ScreenRect::new(page_label.min.x - 36.0, male.min.y, 32.0, 34.0);
     let columns = if portrait && !compact { 2 } else { 3 };
     let rows = 6 / columns;
     let card_w = (grid_w - gap * (columns - 1) as f32) / columns as f32;
@@ -90,6 +96,9 @@ pub fn title_layout(viewport: Vec2) -> TitleLayout {
         steps,
         male,
         female,
+        page_prev,
+        page_label,
+        page_next,
         lang_zh,
         lang_en,
         roles,
@@ -579,12 +588,38 @@ mod tests {
                 layout.back,
                 layout.male,
                 layout.female,
+                layout.page_prev,
+                layout.page_label,
+                layout.page_next,
                 layout.lang_zh,
                 layout.lang_en,
                 layout.detail,
                 layout.save_status,
             ] {
                 inside(rect, viewport);
+            }
+            for (index, a) in [
+                layout.male,
+                layout.female,
+                layout.page_prev,
+                layout.page_label,
+                layout.page_next,
+            ]
+            .iter()
+            .enumerate()
+            {
+                for b in [
+                    layout.male,
+                    layout.female,
+                    layout.page_prev,
+                    layout.page_label,
+                    layout.page_next,
+                ]
+                .iter()
+                .skip(index + 1)
+                {
+                    assert!(!a.intersects(*b), "{viewport:?}: {a:?} overlaps {b:?}");
+                }
             }
             assert!(!layout.start.intersects(layout.back));
             assert!(layout.start.max.y <= viewport.y - safe_insets(viewport).bottom + 1.0);
@@ -601,6 +636,9 @@ mod tests {
                     layout.back,
                     layout.male,
                     layout.female,
+                    layout.page_prev,
+                    layout.page_label,
+                    layout.page_next,
                 ] {
                     assert!(
                         !card.intersects(other),

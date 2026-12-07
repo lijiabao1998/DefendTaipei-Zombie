@@ -110,6 +110,7 @@ pub struct PlayerMark {
     pub inside: bool,
     /// Height soldiers aim at (playerAimH: 0.75 crouched in low cover, 0.9 sneaking, 1.25).
     pub aim_h: f32,
+    pub stealth: u8,
 }
 
 impl PlayerMark {
@@ -122,6 +123,7 @@ impl PlayerMark {
             light: false,
             inside: false,
             aim_h: 1.25,
+            stealth: 0,
         }
     }
 }
@@ -174,7 +176,8 @@ pub fn look(s: &Soldier, c: &Ctx, dist: f32) -> (bool, f32) {
     let m = &c.player;
     let mut range = if c.night { VISION_NIGHT } else { VISION_DAY }
         * if m.sneak { 0.55 } else { 1.0 }
-        * if m.light && c.night { 2.0 } else { 1.0 };
+        * if m.light && c.night { 2.0 } else { 1.0 }
+        * (1.0 - 0.14 * f32::from(m.stealth)).clamp(0.65, 1.0);
     if m.inside {
         range *= 0.6;
     } else {
@@ -203,7 +206,8 @@ pub fn tick(s: &mut Soldier, c: &Ctx, rng: &mut Lcg) -> Out {
     let (sees, range) = look(s, c, dist);
     let d = pp - s.pos;
     if sees {
-        s.alert += dt * (1.6 - dist / range) * 1.6;
+        let stealth_mul = (1.0 - 0.18 * f32::from(c.player.stealth)).clamp(0.55, 1.0);
+        s.alert += dt * (1.6 - dist / range) * 1.6 * stealth_mul;
         if s.state != SolState::Combat {
             s.state = SolState::Investigate;
             s.target = Some(pp);
@@ -719,5 +723,22 @@ mod tests {
             .map(|i| Soldier::new(i, EnemyKind::Patrol, Vec2::ZERO, vec![]).weapon)
             .collect();
         assert_eq!(w, ["rifle", "qbz95", "rifle", "rifle"]);
+    }
+
+    #[test]
+    fn stealth_skill_reduces_detection_range_and_alert_gain() {
+        let w = OpenGround;
+        let s_base = facing_soldier();
+        let mut s_stealth = facing_soldier();
+        let mut s_normal = facing_soldier();
+        let c_normal = ctx(Vec2::new(8.0, 0.0), &w);
+        let mut c_stealth = ctx(Vec2::new(8.0, 0.0), &w);
+        c_stealth.player.stealth = 2;
+        let (_, r_norm) = look(&s_base, &c_normal, 8.0);
+        let (_, r_st) = look(&s_base, &c_stealth, 8.0);
+        assert!(r_st < r_norm * 0.8);
+        tick(&mut s_normal, &c_normal, &mut Lcg(1));
+        tick(&mut s_stealth, &c_stealth, &mut Lcg(1));
+        assert!(s_stealth.alert < s_normal.alert);
     }
 }

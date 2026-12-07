@@ -156,4 +156,18 @@ mod tests {
         assert_ne!(office.bytes(), nurse.bytes());
         assert_eq!(office.bytes(), pixels(&ROLES[0], Gender::Male).bytes());
     }
+
+    #[test]
+    fn all_eighteen_roles_render_valid_portraits_in_both_genders() {
+        for role in &ROLES {
+            let male = pixels(role, Gender::Male);
+            let female = pixels(role, Gender::Female);
+            assert_eq!(male.px[0][3], 0.0);
+            assert_eq!(female.px[0][3], 0.0);
+            let body_m = male.px.iter().filter(|p| p[3] == 1.0).count();
+            let body_f = female.px.iter().filter(|p| p[3] == 1.0).count();
+            assert!(body_m > 2000, "{} male silhouette too small", role.id);
+            assert!(body_f > 2000, "{} female silhouette too small", role.id);
+        }
+    }
 }

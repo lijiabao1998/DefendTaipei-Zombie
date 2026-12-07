@@ -299,6 +299,7 @@ pub(super) struct PlayerContext<'w> {
     vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
     armor: Option<ResMut<'w, armor::ArmorFleet>>,
     obstacles: Option<Res<'w, crate::map::Obstacles>>,
+    selected: Option<Res<'w, crate::roles::SelectedRole>>,
 }
 
 impl PlayerContext<'_> {
@@ -667,7 +668,7 @@ fn assign_squads(
     }
 }
 
-fn player_mark(pos: Vec2, alive: bool, st: &PlayerStance, firing: bool) -> PlayerMark {
+fn player_mark(pos: Vec2, alive: bool, st: &PlayerStance, firing: bool, stealth: u8) -> PlayerMark {
     PlayerMark {
         pos,
         alive: alive && !st.upstairs,
@@ -682,17 +683,24 @@ fn player_mark(pos: Vec2, alive: bool, st: &PlayerStance, firing: bool) -> Playe
         } else {
             1.25
         },
+        stealth,
     }
+}
+
+#[derive(SystemParam)]
+struct ThinkEnv<'w> {
+    env: Res<'w, CombatEnv>,
+    stance: Res<'w, PlayerStance>,
+    world: Res<'w, CombatWorldRes>,
+    obstacles: Option<Res<'w, Obstacles>>,
+    gun: Res<'w, PlayerGun>,
+    selected: Option<Res<'w, crate::roles::SelectedRole>>,
 }
 
 fn soldiers_think(
     mut commands: Commands,
     time: Res<Time>,
-    env: Res<CombatEnv>,
-    stance: Res<PlayerStance>,
-    world: Res<CombatWorldRes>,
-    obstacles: Option<Res<Obstacles>>,
-    gun: Res<PlayerGun>,
+    think: ThinkEnv,
     mut state: ResMut<GameState>,
     mut timers: ResMut<AiTimers>,
     mut rng: ResMut<CombatRng>,
@@ -703,17 +711,30 @@ fn soldiers_think(
     mut callouts: MessageWriter<Callout>,
     mut sound: MessageWriter<crate::audio::SfxEvent>,
 ) {
+    let ThinkEnv {
+        env,
+        stance,
+        world,
+        obstacles,
+        gun,
+        selected,
+    } = think;
     let dt = time.delta_secs();
     timers.radio_cd -= dt;
     let Ok(mut ptf) = player.single_mut() else {
         return;
     };
     let pp = ptf.translation.xz();
+    let skills = selected.as_deref().map(|s| s.role().skills);
+    let stealth = skills.map_or(0, |s| s.stealth);
+    let armor_mul = skills.map_or(1.0, |s| {
+        (1.0 - 0.15 * f32::from(s.armor_res)).clamp(0.65, 1.0)
+    });
     let c = Ctx {
         dt,
         night: env.night,
         rain: env.rain,
-        player: player_mark(pp, !state.over, &stance, gun.cd > 0.05),
+        player: player_mark(pp, !state.over, &stance, gun.cd > 0.05, stealth),
         world: world.0.as_ref(),
     };
     let mut spotted: Vec<(u32, Vec2, Vec2)> = Vec::new();
@@ -741,20 +762,22 @@ fn soldiers_think(
             noises.push((s.pos, NOISE_SOL_SHOT));
             tracer(&mut commands, at3(sh.from, TRACER_H), at3(sh.to, TRACER_H));
             if sh.hit && !state.over {
-                state.hp -= sh.dmg;
+                let dmg = sh.dmg * armor_mul;
+                state.hp -= dmg;
                 state.stun = 0.35;
                 let new_bleed = sh.bleed && !state.bleed;
                 state.bleed |= sh.bleed;
                 hits.write(PlayerHit {
-                    dmg: sh.dmg,
+                    dmg,
                     cause: HitCause::Rifle,
                     bleed: new_bleed,
                 });
             }
         }
-        if let Some(dmg) = out.melee_dmg
+        if let Some(raw_dmg) = out.melee_dmg
             && !state.over
         {
+            let dmg = raw_dmg * armor_mul;
             state.hp -= dmg;
             state.stun = 0.45;
             let away = (pp - s.pos).normalize_or_zero() * MELEE_KNOCKBACK;
@@ -1345,7 +1368,11 @@ fn player_fire(
             && let Ok((_, mut enemy, tf)) = enemies.get_mut(ent)
         {
             let s = &mut enemy.0;
-            let damage = attack.damage * (0.8 + rng.0.next_f32() * 0.4);
+            let marksmanship = context
+                .selected
+                .as_deref()
+                .map_or(1.0, |r| r.role().skills.marksmanship);
+            let damage = attack.damage * marksmanship * (0.8 + rng.0.next_f32() * 0.4);
             if soldier::damage(s, damage, p0) {
                 state.kills += 1;
                 commands.entity(ent).insert(Body {
@@ -1361,6 +1388,10 @@ fn player_fire(
         }
     } else {
         let duration = (attack.cooldown * 0.85).max(0.42);
+        let melee = context
+            .selected
+            .as_deref()
+            .map_or(1.0, |r| r.role().skills.melee);
         gun.swing_duration = duration;
         gun.swing_remaining = duration;
         gun.pending_melee = Some(PendingMelee {
@@ -1370,7 +1401,7 @@ fn player_fire(
             heavy: matches!(attack.id, "bat" | "pipe"),
             blunt: attack.id != "knife",
             dir,
-            damage: attack.damage,
+            damage: attack.damage * melee,
             range: attack.range,
         });
     }
@@ -1405,6 +1436,7 @@ pub fn tracer(commands: &mut Commands, a: Vec3, b: Vec3) {
 
 fn player_vitals(
     time: Res<Time>,
+    selected: Option<Res<crate::roles::SelectedRole>>,
     mut state: ResMut<GameState>,
     mut died: MessageWriter<PlayerDied>,
 ) {
@@ -1414,7 +1446,9 @@ fn player_vitals(
     let dt = time.delta_secs();
     state.stun = (state.stun - dt).max(0.0);
     if state.bleed {
-        state.hp -= dt * BLEED_PER_SEC;
+        let iron_will = selected.as_deref().map_or(0, |s| s.role().skills.iron_will);
+        let bleed_mul = (1.0 - 0.25 * f32::from(iron_will)).clamp(0.5, 1.0);
+        state.hp -= dt * BLEED_PER_SEC * bleed_mul;
     }
     if state.hp <= 0.0 {
         state.hp = 0.0;

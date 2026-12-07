@@ -24,6 +24,7 @@ use crate::ui::PauseOpen;
 use crate::worldplay::{ScavengeState, WorldAction, WorldNotice};
 
 pub const INTERACT_RANGE: f32 = 3.2;
+pub const AUTO_OPEN_RANGE: f32 = 1.65;
 const LEAF_WIDTH: f32 = DOOR_W - 0.06;
 const LEAF_HEIGHT: f32 = 2.34;
 const LIVE_RANGE: f32 = 48.0;
@@ -428,6 +429,7 @@ fn apply_barricades(
     lang: Res<Language>,
     mut sound: MessageWriter<SfxEvent>,
     mut rng: Local<DoorNoiseRng>,
+    selected: Option<Res<crate::roles::SelectedRole>>,
 ) {
     if actions
         .read()
@@ -456,10 +458,12 @@ fn apply_barricades(
             progress.closed_doors = obstacles.doors().closed_ids();
             progress.barricaded_doors = obstacles.doors().barricaded_ids();
             notice.text = result.message(*lang).into();
+            let fortify = selected.as_deref().map_or(0, |s| s.role().skills.fortify);
+            let noise_radius = result.noise * (1.0 - 0.22 * f32::from(fortify)).clamp(0.45, 1.0);
             crate::combat::soldier::noise(
                 enemies.iter_mut().map(|e| &mut e.into_inner().0),
                 pos,
-                result.noise,
+                noise_radius,
                 env.rain,
                 env.night,
                 &mut rng.0,
@@ -520,7 +524,12 @@ impl Plugin for DoorPlugin {
             .add_systems(stage, setup)
             .add_systems(
                 Update,
-                (apply_barricades, show_doors, show_barricades)
+                (
+                    apply_barricades,
+                    auto_open_nearby_door,
+                    show_doors,
+                    show_barricades,
+                )
                     .chain()
                     .after(crate::worldplay::WorldSet),
             );
@@ -745,6 +754,91 @@ fn setup(
     commands.insert_resource(art);
 }
 
+fn try_auto_open_door(
+    pos: Vec2,
+    obstacles: &Obstacles,
+    enabled: bool,
+    was_open: &mut HashMap<u32, bool>,
+    suppressed: &mut HashSet<u32>,
+) -> Option<DoorTarget> {
+    suppressed.retain(|id| {
+        obstacles
+            .world()
+            .blds
+            .get(*id as usize)
+            .and_then(|b| b.door)
+            .is_some_and(|d| d.p.distance(pos) <= AUTO_OPEN_RANGE + 0.55)
+    });
+    let target = nearest_door(pos, obstacles)?;
+    if target.distance > AUTO_OPEN_RANGE + 0.55 {
+        suppressed.remove(&target.id);
+    }
+    let previously_open = was_open.insert(target.id, target.open);
+    if target.open {
+        return None;
+    }
+    if previously_open == Some(true) {
+        suppressed.insert(target.id);
+        return None;
+    }
+    if !enabled
+        || obstacles.doors().is_barricaded(target.id)
+        || target.distance > AUTO_OPEN_RANGE
+        || suppressed.contains(&target.id)
+    {
+        return None;
+    }
+    obstacles.doors().set_open(target.id, true);
+    was_open.insert(target.id, true);
+    Some(target)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn auto_open_nearby_door(
+    flow: Option<Res<State<GameFlow>>>,
+    pause: Option<Res<PauseOpen>>,
+    modal: Option<Res<crate::ui::UiModal>>,
+    game: Option<Res<GameState>>,
+    prefs: Option<Res<crate::settings::GamePreferences>>,
+    vehicles: Option<Res<crate::vehicles::VehicleFleet>>,
+    player: Query<&Transform, With<Player>>,
+    obstacles: Res<Obstacles>,
+    mut progress: Option<ResMut<ScavengeState>>,
+    mut sound: Option<ResMut<Messages<SfxEvent>>>,
+    mut was_open: Local<HashMap<u32, bool>>,
+    mut suppressed: Local<HashSet<u32>>,
+) {
+    let enabled = prefs.as_deref().is_some_and(|p| p.auto_open_doors);
+    let playing = flow
+        .as_deref()
+        .is_none_or(|f| f.get() == &GameFlow::Playing)
+        && pause.as_deref().is_none_or(|p| !p.0)
+        && modal.as_deref().is_none_or(|m| !m.blocks_input())
+        && game.as_deref().is_none_or(|g| g.hp > 0.0 && !g.over)
+        && vehicles.as_deref().is_none_or(|v| v.current.is_none());
+    let Ok(player) = player.single() else {
+        return;
+    };
+    let pos = player.translation.xz();
+    if let Some(target) = try_auto_open_door(
+        pos,
+        &obstacles,
+        enabled && playing,
+        &mut was_open,
+        &mut suppressed,
+    ) {
+        if let Some(progress) = progress.as_deref_mut() {
+            progress.closed_doors = obstacles.doors().closed_ids();
+        }
+        if let Some(sound) = sound.as_deref_mut() {
+            sound.write(SfxEvent::Door {
+                open: true,
+                dist: target.distance,
+            });
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_doors(
     mut commands: Commands,
@@ -755,6 +849,7 @@ fn show_doors(
     prompt: Res<DoorPrompt>,
     guide: Option<Res<crate::worldplay::ExitGuide>>,
     flow: Option<Res<State<GameFlow>>>,
+    prefs: Option<Res<crate::settings::GamePreferences>>,
     player: Single<
         &Transform,
         (
@@ -882,11 +977,11 @@ fn show_doors(
         **visibility = Visibility::Hidden;
     }
     let playing = flow.is_none_or(|f| f.get() == &GameFlow::Playing);
+    let show_guide = playing
+        && prefs.as_deref().is_none_or(|p| p.exit_guide_enabled)
+        && guide.as_deref().is_some_and(|g| g.active);
     for (mut tf, mut visibility) in &mut exit_mark {
-        if playing
-            && guide.as_deref().is_some_and(|g| g.active)
-            && let Some(p) = guide.as_deref().and_then(|g| g.door_pos)
-        {
+        if show_guide && let Some(p) = guide.as_deref().and_then(|g| g.door_pos) {
             let t = time.elapsed_secs();
             *visibility = Visibility::Inherited;
             tf.translation = Vec3::new(p.x, 3.1 + (t * 4.5).sin() * 0.25, p.y);
@@ -1363,5 +1458,44 @@ mod tests {
             tip.z > 0.5,
             "open door leaf must swing outward along +door.n: {tip:?}"
         );
+    }
+
+    #[test]
+    fn auto_open_door_triggers_on_approach_and_respects_manual_close() {
+        let (obstacles, id, door) = home();
+        let mut was_open = HashMap::new();
+        let mut suppressed = HashSet::new();
+        let at_door = door.p - door.n * 0.9;
+        let far_away = door.p - door.n * 2.5;
+
+        // Disabled -> stays closed.
+        obstacles.doors().set_open(id, false);
+        assert!(
+            try_auto_open_door(at_door, &obstacles, false, &mut was_open, &mut suppressed)
+                .is_none()
+        );
+        assert!(!obstacles.doors().is_open(id));
+
+        // Enabled within range -> opens automatically.
+        let opened = try_auto_open_door(at_door, &obstacles, true, &mut was_open, &mut suppressed);
+        assert_eq!(opened.map(|t| t.id), Some(id));
+        assert!(obstacles.doors().is_open(id));
+
+        // Manual close while still nearby -> suppressed until walking away.
+        obstacles.doors().set_open(id, false);
+        assert!(
+            try_auto_open_door(at_door, &obstacles, true, &mut was_open, &mut suppressed).is_none()
+        );
+        assert!(!obstacles.doors().is_open(id));
+
+        // Step away, then approach again -> auto-opens cleanly.
+        assert!(
+            try_auto_open_door(far_away, &obstacles, true, &mut was_open, &mut suppressed)
+                .is_none()
+        );
+        let reopened =
+            try_auto_open_door(at_door, &obstacles, true, &mut was_open, &mut suppressed);
+        assert_eq!(reopened.map(|t| t.id), Some(id));
+        assert!(obstacles.doors().is_open(id));
     }
 }

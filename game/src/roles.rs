@@ -53,6 +53,16 @@ pub struct Skills {
     pub streets: bool,
     pub carry: f32,
     pub rest: f32,
+    pub stealth: u8,
+    pub marksmanship: f32,
+    pub melee: f32,
+    pub scavenge: u8,
+    pub barter: u8,
+    pub sprint: f32,
+    pub fortify: u8,
+    pub armor_res: u8,
+    pub radio_boost: u8,
+    pub iron_will: u8,
 }
 
 impl Skills {
@@ -65,6 +75,143 @@ impl Skills {
             streets: false,
             carry: 1.0,
             rest: 1.0,
+            stealth: 0,
+            marksmanship: 1.0,
+            melee: 1.0,
+            scavenge: 0,
+            barter: 0,
+            sprint: 1.0,
+            fortify: 0,
+            armor_res: 0,
+            radio_boost: 0,
+            iron_will: 0,
+        }
+    }
+
+    pub fn summary(self, lang: Language) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let zh = lang == Language::ZhTw;
+        if self.medic > 0 {
+            parts.push(if zh {
+                format!("醫療 Lv{}", self.medic)
+            } else {
+                format!("Medic Lv{}", self.medic)
+            });
+        }
+        if self.repair > 0 {
+            parts.push(if zh {
+                format!("修繕 Lv{}", self.repair)
+            } else {
+                format!("Repair Lv{}", self.repair)
+            });
+        }
+        if self.lockpick {
+            parts.push(tr(lang, "開鎖", "Lockpick").into());
+        }
+        if self.ride > 1.01 {
+            let pct = ((self.ride - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("騎行 +{pct}%")
+            } else {
+                format!("Ride +{pct}%")
+            });
+        }
+        if self.streets {
+            parts.push(tr(lang, "熟路", "Streetwise").into());
+        }
+        if (self.carry - 1.0).abs() >= 0.04 {
+            let pct = ((self.carry - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("負重 {pct:+}%")
+            } else {
+                format!("Carry {pct:+}%")
+            });
+        }
+        if self.rest > 1.04 {
+            let pct = ((self.rest - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("休養 +{pct}%")
+            } else {
+                format!("Rest +{pct}%")
+            });
+        }
+        if self.stealth > 0 {
+            parts.push(if zh {
+                format!("潛行 Lv{}", self.stealth)
+            } else {
+                format!("Stealth Lv{}", self.stealth)
+            });
+        }
+        if self.marksmanship > 1.01 {
+            let pct = ((self.marksmanship - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("射擊 +{pct}%")
+            } else {
+                format!("Aim +{pct}%")
+            });
+        }
+        if self.melee > 1.01 {
+            let pct = ((self.melee - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("近戰 +{pct}%")
+            } else {
+                format!("Melee +{pct}%")
+            });
+        }
+        if self.scavenge > 0 {
+            parts.push(if zh {
+                format!("搜刮 Lv{}", self.scavenge)
+            } else {
+                format!("Scavenge Lv{}", self.scavenge)
+            });
+        }
+        if self.barter > 0 {
+            parts.push(if zh {
+                format!("議價 Lv{}", self.barter)
+            } else {
+                format!("Barter Lv{}", self.barter)
+            });
+        }
+        if self.sprint > 1.01 {
+            let pct = ((self.sprint - 1.0) * 100.0).round() as i32;
+            parts.push(if zh {
+                format!("衝刺 +{pct}%")
+            } else {
+                format!("Sprint +{pct}%")
+            });
+        }
+        if self.fortify > 0 {
+            parts.push(if zh {
+                format!("防禦 Lv{}", self.fortify)
+            } else {
+                format!("Fortify Lv{}", self.fortify)
+            });
+        }
+        if self.armor_res > 0 {
+            parts.push(if zh {
+                format!("抗傷 Lv{}", self.armor_res)
+            } else {
+                format!("Armor Lv{}", self.armor_res)
+            });
+        }
+        if self.radio_boost > 0 {
+            parts.push(if zh {
+                format!("偵察 Lv{}", self.radio_boost)
+            } else {
+                format!("Recon Lv{}", self.radio_boost)
+            });
+        }
+        if self.iron_will > 0 {
+            parts.push(if zh {
+                format!("毅力 Lv{}", self.iron_will)
+            } else {
+                format!("Grit Lv{}", self.iron_will)
+            });
+        }
+        if parts.is_empty() {
+            tr(lang, "均衡求生", "Balanced survival").into()
+        } else {
+            parts.join(" · ")
         }
     }
 }
@@ -133,6 +280,7 @@ impl Role {
         }
     }
 
+    #[allow(dead_code)]
     /// The Web's perks this build actually plays: no map reveal, no other
     /// starting points and no one-battery radio yet.
     pub fn played_perks(self, lang: Language) -> Vec<&'static str> {
@@ -152,6 +300,10 @@ impl Role {
     pub fn card_line(self, gender: Gender, lang: Language) -> String {
         format!("{}・{}", self.given(gender, lang), self.name(lang))
     }
+
+    pub fn skill_summary(self, lang: Language) -> String {
+        self.skills.summary(lang)
+    }
 }
 
 const fn look(top: u32, bottom: u32, shoes: u32, jacket: Option<u32>) -> Look {
@@ -164,7 +316,7 @@ const fn look(top: u32, bottom: u32, shoes: u32, jacket: Option<u32>) -> Look {
     }
 }
 
-pub static ROLES: [Role; 6] = [
+pub static ROLES: [Role; 18] = [
     Role {
         id: "office",
         name_zh: "上班族",
@@ -182,13 +334,14 @@ pub static ROLES: [Role; 6] = [
         dest_en: "Workplace (office building)",
         skills: Skills {
             carry: 1.0,
+            barter: 1,
             ..Skills::new()
         },
         inv: &[("coffee", 1), ("water", 1), ("noodle", 1)],
         look_m: look(0xeef0f4, 0x262a34, 0x111111, Some(0x262a34)),
         look_f: look(0xf2eee6, 0x3a3f4a, 0x111111, Some(0x3a3f4a)),
-        perks_zh: &["背包正常", "起點：自家"],
-        perks_en: &["Standard backpack", "Starts at home"],
+        perks_zh: &["背包正常", "議價 Lv1", "起點：自家"],
+        perks_en: &["Standard backpack", "Barter Lv1", "Starts at home"],
     },
     Role {
         id: "student",
@@ -208,13 +361,18 @@ pub static ROLES: [Role; 6] = [
         skills: Skills {
             carry: 1.1,
             rest: 1.5,
+            sprint: 1.12,
             ..Skills::new()
         },
         inv: &[("snack", 2), ("sport", 1), ("water", 1)],
         look_m: look(0xf6f6f6, 0x1e2a50, 0x222222, None),
         look_f: look(0xf6f6f6, 0x1e2a50, 0x222222, None),
-        perks_zh: &["體力恢復快", "背包稍大（書包）"],
-        perks_en: &["Faster recovery", "Slightly larger backpack (schoolbag)"],
+        perks_zh: &["體力恢復快", "衝刺 +12%", "背包稍大（書包）"],
+        perks_en: &[
+            "Faster recovery",
+            "Sprint +12%",
+            "Slightly larger backpack (schoolbag)",
+        ],
     },
     Role {
         id: "courier",
@@ -235,15 +393,17 @@ pub static ROLES: [Role; 6] = [
             ride: 1.25,
             streets: true,
             carry: 0.75,
+            sprint: 1.08,
             ..Skills::new()
         },
         inv: &[("water", 1), ("cupnoodle", 1), ("knife", 1)],
         look_m: look(0x3a7a5a, 0x2a2a30, 0xe8e8e8, Some(0x2f6a4c)),
         look_f: look(0x3a7a5a, 0x2a2a30, 0xe8e8e8, Some(0x2f6a4c)),
-        perks_zh: &["熟悉街道（地圖全開）", "騎車更快", "背包小"],
+        perks_zh: &["熟悉街道（地圖全開）", "騎車更快", "衝刺 +8%", "背包小"],
         perks_en: &[
             "Knows the streets (full map revealed)",
             "Faster riding",
+            "Sprint +8%",
             "Small backpack",
         ],
     },
@@ -264,14 +424,16 @@ pub static ROLES: [Role; 6] = [
         dest_en: "Hospital emergency room",
         skills: Skills {
             medic: 2,
+            iron_will: 1,
             ..Skills::new()
         },
         inv: &[("bandage", 4), ("pill", 2), ("medkit", 1), ("water", 1)],
         look_m: look(0x5a9ab0, 0x5a9ab0, 0xf4f4f4, None),
         look_f: look(0xd890a8, 0xd890a8, 0xf4f4f4, None),
-        perks_zh: &["醫療技能：包紮效果加倍", "起點：醫院宿舍"],
+        perks_zh: &["醫療技能：包紮效果加倍", "毅力 Lv1", "起點：醫院宿舍"],
         perks_en: &[
             "Medical skill: double bandage effectiveness",
+            "Grit Lv1",
             "Starts at the hospital dorm",
         ],
     },
@@ -293,15 +455,22 @@ pub static ROLES: [Role; 6] = [
         skills: Skills {
             repair: 2,
             lockpick: true,
+            fortify: 1,
             ..Skills::new()
         },
         inv: &[("hammer", 1), ("pipe", 1), ("plank", 2), ("water", 1)],
         look_m: look(0x5a6a7a, 0x3a4048, 0xe8e8e8, None),
         look_f: look(0x6a7a8a, 0x3a4048, 0xe8e8e8, None),
-        perks_zh: &["修理：無線電只需 1 顆電池", "開鎖／接線發動", "工具箱"],
+        perks_zh: &[
+            "修理：無線電只需 1 顆電池",
+            "開鎖／接線發動",
+            "防禦 Lv1",
+            "工具箱",
+        ],
         perks_en: &[
             "Repair: radios need only 1 battery",
             "Lockpicking / hot-wiring",
+            "Fortify Lv1",
             "Toolbox",
         ],
     },
@@ -322,15 +491,379 @@ pub static ROLES: [Role; 6] = [
         dest_en: "Workplace (office building)",
         skills: Skills {
             carry: 1.0,
+            stealth: 1,
+            radio_boost: 1,
             ..Skills::new()
         },
         inv: &[("cracker", 1), ("water", 1), ("battery", 1)],
         look_m: look(0xdfe4e8, 0x2b2f3a, 0x1a1a1a, Some(0x4a5260)),
         look_f: look(0xf0ece4, 0x4a4038, 0x2a2220, Some(0x7a6a58)),
-        perks_zh: &["熟識沿岸救援隊：開局知道聯絡員的位置", "多帶一顆電池"],
+        perks_zh: &[
+            "熟識沿岸救援隊：開局知道聯絡員的位置",
+            "潛行 Lv1 · 偵察 Lv1",
+            "多帶一顆電池",
+        ],
         perks_en: &[
             "Knows River Relief: starts knowing the liaison's location",
+            "Stealth Lv1 · Recon Lv1",
             "Carries a spare battery",
+        ],
+    },
+    Role {
+        id: "firefighter",
+        name_zh: "消防員",
+        name_en: "Firefighter",
+        age: [34, 31],
+        name_m_zh: "建宏",
+        name_m_en: "Jianhong",
+        name_f_zh: "佩珊",
+        name_f_en: "Peishan",
+        blurb_zh: "萬華消防分隊隊員，剛結束夜勤救災準備返家",
+        blurb_en: "Wanhua fire station responder heading back after an overnight rescue shift.",
+        spawn: Spawn::Home,
+        dest: Dest::Site,
+        dest_zh: "消防分隊",
+        dest_en: "Fire station",
+        skills: Skills {
+            melee: 1.25,
+            armor_res: 2,
+            carry: 1.15,
+            fortify: 1,
+            ..Skills::new()
+        },
+        inv: &[("hammer", 1), ("mask", 1), ("bandage", 2), ("water", 1)],
+        look_m: look(0x1f2d42, 0x222831, 0x141414, Some(0xc93b2b)),
+        look_f: look(0x1f2d42, 0x222831, 0x141414, Some(0xc93b2b)),
+        perks_zh: &["抗傷 Lv2 · 近戰 +25%", "負重 +15% · 防禦 Lv1"],
+        perks_en: &["Armor Lv2 · Melee +25%", "Carry +15% · Fortify Lv1"],
+    },
+    Role {
+        id: "police",
+        name_zh: "員警",
+        name_en: "Police officer",
+        age: [33, 28],
+        name_m_zh: "承翰",
+        name_m_en: "Chenghan",
+        name_f_zh: "詠晴",
+        name_f_en: "Yongqing",
+        blurb_zh: "萬華分局線上巡邏警員，腰間配著警用防身裝具",
+        blurb_en: "Wanhua Precinct patrol officer carrying duty sidearm and gear.",
+        spawn: Spawn::Home,
+        dest: Dest::Office,
+        dest_zh: "分局派出所",
+        dest_en: "Police precinct",
+        skills: Skills {
+            marksmanship: 1.25,
+            armor_res: 1,
+            sprint: 1.06,
+            ..Skills::new()
+        },
+        inv: &[("t75p", 1), ("a9", 15), ("water", 1), ("bandage", 1)],
+        look_m: look(0x2d4363, 0x1d2633, 0x111111, Some(0x203148)),
+        look_f: look(0x2d4363, 0x1d2633, 0x111111, Some(0x203148)),
+        perks_zh: &["射擊 +25% · 抗傷 Lv1", "開局配發 T75 手槍與 15 發 9mm 彈"],
+        perks_en: &[
+            "Aim +25% · Armor Lv1",
+            "Starts with a T75 pistol and 15x 9mm rounds",
+        ],
+    },
+    Role {
+        id: "reservist",
+        name_zh: "退伍義務役",
+        name_en: "Military reservist",
+        age: [27, 25],
+        name_m_zh: "冠廷",
+        name_m_en: "Guanting",
+        name_f_zh: "若晴",
+        name_f_en: "Ruoqing",
+        blurb_zh: "才剛退伍不久的憲兵預備役，對街道掩體與射擊保持手感",
+        blurb_en: "Recently discharged MP reservist who keeps sharp shooting and street-cover instincts.",
+        spawn: Spawn::Home,
+        dest: Dest::Site,
+        dest_zh: "民防集結點",
+        dest_en: "Civil defense rally point",
+        skills: Skills {
+            marksmanship: 1.18,
+            melee: 1.15,
+            armor_res: 1,
+            iron_will: 1,
+            ..Skills::new()
+        },
+        inv: &[("knife", 1), ("ration", 1), ("bandage", 2), ("water", 1)],
+        look_m: look(0x465239, 0x36402c, 0x181915, Some(0x3a4330)),
+        look_f: look(0x465239, 0x36402c, 0x181915, Some(0x3a4330)),
+        perks_zh: &["射擊 +18% · 近戰 +15%", "抗傷 Lv1 · 毅力 Lv1"],
+        perks_en: &["Aim +18% · Melee +15%", "Armor Lv1 · Grit Lv1"],
+    },
+    Role {
+        id: "chef",
+        name_zh: "夜市攤販",
+        name_en: "Night-market vendor",
+        age: [42, 39],
+        name_m_zh: "阿宗",
+        name_m_en: "A-Zong",
+        name_f_zh: "美玲",
+        name_f_en: "Meiling",
+        blurb_zh: "廣州街夜市擺攤二十年，精打細算又擅長打包物資",
+        blurb_en: "Twenty years running a Guangzhou Street stall; sharp at bargaining and packing supplies.",
+        spawn: Spawn::Home,
+        dest: Dest::Delivery,
+        dest_zh: "夜市攤位",
+        dest_en: "Night-market stall",
+        skills: Skills {
+            barter: 2,
+            scavenge: 1,
+            carry: 1.2,
+            iron_will: 1,
+            ..Skills::new()
+        },
+        inv: &[("bento", 1), ("cstove", 1), ("butane", 1), ("knife", 1)],
+        look_m: look(0xf2efe9, 0x272a2e, 0x1b1d20, Some(0x8c2f26)),
+        look_f: look(0xf2efe9, 0x272a2e, 0x1b1d20, Some(0x8c2f26)),
+        perks_zh: &["議價 Lv2 · 搜刮 Lv1", "負重 +20% · 自備卡式爐"],
+        perks_en: &[
+            "Barter Lv2 · Scavenge Lv1",
+            "Carry +20% · Portable stove kit",
+        ],
+    },
+    Role {
+        id: "doctor",
+        name_zh: "外科醫師",
+        name_en: "Trauma surgeon",
+        age: [38, 35],
+        name_m_zh: "宇軒",
+        name_m_en: "Yuxuan",
+        name_f_zh: "依潔",
+        name_f_en: "Yijie",
+        blurb_zh: "和平醫院急診外科醫師，隨身帶著急救備品巡迴應變",
+        blurb_en: "Heping Hospital ER surgeon carrying trauma supplies for street emergencies.",
+        spawn: Spawn::Hospital,
+        dest: Dest::Hospital,
+        dest_zh: "和平醫院急診",
+        dest_en: "Heping Hospital ER",
+        skills: Skills {
+            medic: 2,
+            iron_will: 2,
+            carry: 1.05,
+            ..Skills::new()
+        },
+        inv: &[("medkit", 2), ("bandage", 3), ("pill", 2), ("coffee", 1)],
+        look_m: look(0x3b7a8c, 0x2f5f6e, 0xeef2f4, Some(0xf4f6f8)),
+        look_f: look(0x3b7a8c, 0x2f5f6e, 0xeef2f4, Some(0xf4f6f8)),
+        perks_zh: &["醫療 Lv2 · 毅力 Lv2", "攜帶大量急救包 · 醫院出發"],
+        perks_en: &[
+            "Medic Lv2 · Grit Lv2",
+            "Extra trauma kits · Starts at hospital",
+        ],
+    },
+    Role {
+        id: "mechanic",
+        name_zh: "機車行老闆",
+        name_en: "Scooter mechanic",
+        age: [46, 40],
+        name_m_zh: "黑手豪",
+        name_m_en: "Mechanic Hao",
+        name_f_zh: "佩儀",
+        name_f_en: "Peiyi",
+        blurb_zh: "西園路巷口的機車行師傅，發電機與老車一眼就能拆修",
+        blurb_en: "Xiyuan Road scooter shop mechanic who hot-wires bikes and reinforces shelters.",
+        spawn: Spawn::Scooter,
+        dest: Dest::Site,
+        dest_zh: "機車修配行",
+        dest_en: "Scooter repair shop",
+        skills: Skills {
+            repair: 2,
+            lockpick: true,
+            ride: 1.18,
+            fortify: 2,
+            ..Skills::new()
+        },
+        inv: &[("pipe", 1), ("patch", 1), ("gas", 1), ("scrap", 2)],
+        look_m: look(0x46505c, 0x252d3a, 0x241d17, Some(0xb85c28)),
+        look_f: look(0x46505c, 0x252d3a, 0x241d17, Some(0xb85c28)),
+        perks_zh: &["修繕 Lv2 · 開鎖 · 防禦 Lv2", "騎行 +18% · 機車旁出發"],
+        perks_en: &[
+            "Repair Lv2 · Lockpick · Fortify Lv2",
+            "Ride +18% · Starts by scooter",
+        ],
+    },
+    Role {
+        id: "reporter",
+        name_zh: "新聞記者",
+        name_en: "Field journalist",
+        age: [30, 28],
+        name_m_zh: "宥廷",
+        name_m_en: "Youting",
+        name_f_zh: "語恬",
+        name_f_en: "Yutian",
+        blurb_zh: "跑台北社會線的攝影記者，熟悉巷道捷徑也習慣低調跟拍",
+        blurb_en: "Taipei beat photojournalist who knows alley shortcuts and stays unseen.",
+        spawn: Spawn::Home,
+        dest: Dest::Office,
+        dest_zh: "新聞採訪車",
+        dest_en: "Press van",
+        skills: Skills {
+            stealth: 2,
+            radio_boost: 2,
+            streets: true,
+            sprint: 1.08,
+            ..Skills::new()
+        },
+        inv: &[("radio", 1), ("battery", 1), ("coffee", 1), ("water", 1)],
+        look_m: look(0xd8dde2, 0x595140, 0x222226, Some(0x28323d)),
+        look_f: look(0xd8dde2, 0x595140, 0x222226, Some(0x28323d)),
+        perks_zh: &["潛行 Lv2 · 偵察 Lv2 · 熟路", "衝刺 +8% · 附收音機"],
+        perks_en: &[
+            "Stealth Lv2 · Recon Lv2 · Streetwise",
+            "Sprint +8% · Carries radio",
+        ],
+    },
+    Role {
+        id: "coach",
+        name_zh: "健身教練",
+        name_en: "Athletics coach",
+        age: [29, 27],
+        name_m_zh: "子豪",
+        name_m_en: "Zihao",
+        name_f_zh: "思涵",
+        name_f_en: "Sihan",
+        blurb_zh: "板橋跨橋進萬華晨跑的體能教練，爆發力與負重都過人",
+        blurb_en: "Fitness coach who sprints across the bridge into Wanhua every dawn.",
+        spawn: Spawn::Home,
+        dest: Dest::School,
+        dest_zh: "運動中心",
+        dest_en: "Sports center",
+        skills: Skills {
+            sprint: 1.25,
+            melee: 1.25,
+            carry: 1.25,
+            rest: 1.35,
+            ..Skills::new()
+        },
+        inv: &[("bat", 1), ("sport", 2), ("cracker", 1), ("water", 1)],
+        look_m: look(0x2d7d8a, 0x1d232a, 0xeb6a2b, None),
+        look_f: look(0x2d7d8a, 0x1d232a, 0xeb6a2b, None),
+        perks_zh: &["衝刺 +25% · 近戰 +25%", "負重 +25% · 休養 +35%"],
+        perks_en: &["Sprint +25% · Melee +25%", "Carry +25% · Rest +35%"],
+    },
+    Role {
+        id: "temple",
+        name_zh: "宮廟主委",
+        name_en: "Temple steward",
+        age: [56, 53],
+        name_m_zh: "阿清伯",
+        name_m_en: "Uncle A-Qing",
+        name_f_zh: "素珠姐",
+        name_f_en: "Auntie Suzhu",
+        blurb_zh: "龍山寺周邊宮廟的大總理，人脈廣、備料足、最懂守住家門",
+        blurb_en: "Longshan temple committee steward; trusted trader with fortification craft.",
+        spawn: Spawn::Home,
+        dest: Dest::Site,
+        dest_zh: "宮廟廣場",
+        dest_en: "Temple courtyard",
+        skills: Skills {
+            fortify: 2,
+            barter: 2,
+            iron_will: 1,
+            ..Skills::new()
+        },
+        inv: &[("plank", 2), ("hammer", 1), ("tea", 2), ("cracker", 1)],
+        look_m: Look {
+            hair: 0x4a4642,
+            ..look(0xd4c6aa, 0x2c2824, 0x1c1917, Some(0x7a2b24))
+        },
+        look_f: Look {
+            hair: 0x4a4642,
+            ..look(0xd4c6aa, 0x2c2824, 0x1c1917, Some(0x7a2b24))
+        },
+        perks_zh: &["防禦 Lv2 · 議價 Lv2", "毅力 Lv1 · 封門低噪音"],
+        perks_en: &["Fortify Lv2 · Barter Lv2", "Grit Lv1 · Quiet barricading"],
+    },
+    Role {
+        id: "pharmacist",
+        name_zh: "藥師",
+        name_en: "Community pharmacist",
+        age: [35, 32],
+        name_m_zh: "秉憲",
+        name_m_en: "Bingxian",
+        name_f_zh: "郁婷",
+        name_f_en: "Yuting",
+        blurb_zh: "和平西路老藥局藥師，清楚台北街區每處補給動線",
+        blurb_en: "Heping West Road pharmacist who knows local supply runs and medical compounding.",
+        spawn: Spawn::Home,
+        dest: Dest::Hospital,
+        dest_zh: "社區藥局",
+        dest_en: "Neighborhood pharmacy",
+        skills: Skills {
+            medic: 1,
+            scavenge: 2,
+            barter: 1,
+            ..Skills::new()
+        },
+        inv: &[("pill", 3), ("bandage", 3), ("mask", 2), ("water", 1)],
+        look_m: look(0x689e8c, 0x2b3338, 0xe6e8ea, Some(0xf2f4f2)),
+        look_f: look(0x689e8c, 0x2b3338, 0xe6e8ea, Some(0xf2f4f2)),
+        perks_zh: &["搜刮 Lv2 · 醫療 Lv1", "議價 Lv1 · 藥局補給"],
+        perks_en: &["Scavenge Lv2 · Medic Lv1", "Barter Lv1 · Pharmacy kit"],
+    },
+    Role {
+        id: "droneop",
+        name_zh: "無人機飛手",
+        name_en: "Drone operator",
+        age: [26, 24],
+        name_m_zh: "宇辰",
+        name_m_en: "Yuchen",
+        name_f_zh: "沛瑜",
+        name_f_en: "Peiyu",
+        blurb_zh: "承接空拍與電商測繪的年輕飛手，背包裡永遠塞滿電池與圖傳模組",
+        blurb_en: "Aerial mapping drone pilot whose pack stays loaded with LiPo cells and VTX links.",
+        spawn: Spawn::Home,
+        dest: Dest::Office,
+        dest_zh: "工作室天台",
+        dest_en: "Studio rooftop",
+        skills: Skills {
+            radio_boost: 2,
+            repair: 1,
+            stealth: 1,
+            scavenge: 1,
+            ..Skills::new()
+        },
+        inv: &[("radio", 1), ("lipo", 1), ("vtx", 1), ("powerbank", 1)],
+        look_m: look(0x323742, 0x1c1f26, 0x181a1f, Some(0xd96b27)),
+        look_f: look(0x323742, 0x1c1f26, 0x181a1f, Some(0xd96b27)),
+        perks_zh: &["偵察 Lv2 · 修繕 Lv1", "潛行 Lv1 · 搜刮 Lv1"],
+        perks_en: &["Recon Lv2 · Repair Lv1", "Stealth Lv1 · Scavenge Lv1"],
+    },
+    Role {
+        id: "mountaineer",
+        name_zh: "山岳嚮導",
+        name_en: "Alpine guide",
+        age: [39, 36],
+        name_m_zh: "世傑",
+        name_m_en: "Shijie",
+        name_f_zh: "曉嵐",
+        name_f_en: "Xiaolan",
+        blurb_zh: "剛從大屯山群下撤到台北的登山嚮導，雨夜行軍與耐飢渴能力驚人",
+        blurb_en: "Mountain guide back from Taipei's ridges; built for rain marches and foraging.",
+        spawn: Spawn::Home,
+        dest: Dest::Site,
+        dest_zh: "登山補給站",
+        dest_en: "Outdoor supply hub",
+        skills: Skills {
+            carry: 1.25,
+            iron_will: 2,
+            scavenge: 2,
+            sprint: 1.12,
+            armor_res: 1,
+            ..Skills::new()
+        },
+        inv: &[("poncho", 1), ("ration", 1), ("water", 2), ("knife", 1)],
+        look_m: look(0x355e4b, 0x3a3228, 0x4d3320, Some(0xc47d24)),
+        look_f: look(0x355e4b, 0x3a3228, 0x4d3320, Some(0xc47d24)),
+        perks_zh: &["搜刮 Lv2 · 毅力 Lv2 · 負重 +25%", "衝刺 +12% · 抗傷 Lv1"],
+        perks_en: &[
+            "Scavenge Lv2 · Grit Lv2 · Carry +25%",
+            "Sprint +12% · Armor Lv1",
         ],
     },
 ];
@@ -376,6 +909,23 @@ mod tests {
         assert_eq!(role_by_id(Some("nurse")).skills.medic, 2);
         assert!(role_by_id(Some("courier")).skills.streets);
         assert_eq!(role_by_id(Some("office")).look_m.top, 0xeef0f4);
-        assert_eq!(ROLES.len(), 6);
+        assert_eq!(ROLES.len(), 18);
+    }
+
+    #[test]
+    fn all_eighteen_roles_have_unique_ids_names_and_skills() {
+        let mut ids = std::collections::HashSet::new();
+        for role in &ROLES {
+            assert!(ids.insert(role.id), "duplicate role id {}", role.id);
+            assert_eq!(role_by_id(Some(role.id)).id, role.id);
+            for gender in [Gender::Male, Gender::Female] {
+                for lang in [Language::ZhTw, Language::En] {
+                    assert!(!role.given(gender, lang).is_empty());
+                    assert!(!role.blurb(lang).is_empty());
+                    assert!(!role.skill_summary(lang).is_empty());
+                }
+            }
+        }
+        assert_eq!(ids.len(), 18);
     }
 }

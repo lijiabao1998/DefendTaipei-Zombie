@@ -811,6 +811,7 @@ fn infected_think(
             light: st.light,
             inside: st.inside,
             aim_h: if st.sneak { 0.9 } else { 1.25 },
+            stealth: 0,
         },
         player_speed: if speed > 12.0 { 0.0 } else { speed },
         world: w.world.0.as_ref(),

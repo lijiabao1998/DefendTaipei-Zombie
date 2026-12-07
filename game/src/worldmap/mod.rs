@@ -434,7 +434,7 @@ fn discover(
 ) {
     if starts.read().count() > 0 {
         *progress = MapProgress::default();
-        if selected.is_some_and(|s| s.role().skills.streets) {
+        if selected.as_deref().is_some_and(|s| s.role().skills.streets) {
             progress.reveal_wanhua_core();
         }
         *last = None;
@@ -448,7 +448,11 @@ fn discover(
     };
     let p = Vec2::new(t.translation.x, t.translation.z);
     if last.is_none_or(|old| old.distance_squared(p) >= 9.0) || !progress.explored(p) {
-        progress.reveal(p, REVEAL_RADIUS);
+        let radius = REVEAL_RADIUS
+            + selected
+                .as_deref()
+                .map_or(0.0, |s| f32::from(s.role().skills.radio_boost) * 10.0);
+        progress.reveal(p, radius);
         *last = Some(p);
     }
 }
