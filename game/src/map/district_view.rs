@@ -4,7 +4,8 @@ use super::{
     MapMaterials, MapStreaming, Mat, Parts,
     data::pip,
     districts::{self, Key, TILE},
-    spawn_parts,
+    occlusion::CutawayMaterials,
+    spawn_parts_cutaway,
 };
 use crate::{
     geom::{self, MeshBuf},
@@ -54,6 +55,7 @@ pub(super) fn stream(
     mut resident: ResMut<Resident>,
     mut meshes: ResMut<Assets<Mesh>>,
     mats: Option<Res<MapMaterials>>,
+    cutaway_mats: Option<Res<CutawayMaterials>>,
     player: Option<Single<&Transform, With<Player>>>,
 ) {
     let (Some(mats), Some(player)) = (mats, player) else {
@@ -84,7 +86,9 @@ pub(super) fn stream(
         let k = *k;
         let root = commands
             .spawn((Transform::default(), Visibility::default()))
-            .with_children(|c| spawn_parts(c, &mut meshes, &mats, parts, ()))
+            .with_children(|c| {
+                spawn_parts_cutaway(c, &mut meshes, &mats, cutaway_mats.as_deref(), parts, ())
+            })
             .id();
         resident.live.insert(k, root);
         resident.pending = None;

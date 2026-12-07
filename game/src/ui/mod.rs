@@ -342,7 +342,7 @@ mod tests {
                 .filter(|(layer, _)| matches!(layer.0, 12 | 16))
                 .map(|(_, visibility)| *visibility)
                 .collect();
-            assert_eq!(controls.len(), 3);
+            assert_eq!(controls.len(), 4);
             controls.iter().all(|v| *v == Visibility::Hidden)
         };
         assert!(controls_hidden(&mut app));

@@ -5,6 +5,25 @@
 
 use crate::i18n::{Language, tr};
 
+pub fn context_button_label(label: &str, lang: Language) -> Option<String> {
+    let trimmed = label.trim();
+    if trimmed.is_empty()
+        || matches!(
+            trimmed,
+            "互動" | "Interact" | "避難所" | "Shelter" | "已搜空" | "Empty"
+        )
+    {
+        return None;
+    }
+    if matches!(trimmed, "裝水" | "Fill water") {
+        return Some(tr(lang, "裝水", "Water").to_string());
+    }
+    if matches!(trimmed, "已封門" | "Barricaded") {
+        return Some(tr(lang, "封門", "Board").to_string());
+    }
+    ctx_label(&format!("[E] {trimmed}"), "E", lang)
+}
+
 pub fn ctx_label(prompt: &str, key: &str, lang: Language) -> Option<String> {
     let prefix = format!("[{key}]");
     let rest = prompt.strip_prefix(&prefix)?;
@@ -158,5 +177,40 @@ mod tests {
             ctx_label("[E] 騎機車", "E", Language::ZhTw).as_deref(),
             Some("上車")
         );
+    }
+
+    #[test]
+    fn context_button_label_maps_actions_and_skips_idle() {
+        assert_eq!(
+            context_button_label("開門", Language::ZhTw).as_deref(),
+            Some("開門")
+        );
+        assert_eq!(
+            context_button_label("關門", Language::ZhTw).as_deref(),
+            Some("關門")
+        );
+        assert_eq!(
+            context_button_label("搜尋", Language::ZhTw).as_deref(),
+            Some("搜")
+        );
+        assert_eq!(
+            context_button_label("裝水", Language::ZhTw).as_deref(),
+            Some("裝水")
+        );
+        assert_eq!(
+            context_button_label("已封門", Language::ZhTw).as_deref(),
+            Some("封門")
+        );
+        assert_eq!(
+            context_button_label("Open door", Language::En).as_deref(),
+            Some("Open")
+        );
+        assert_eq!(
+            context_button_label("Close door", Language::En).as_deref(),
+            Some("Close")
+        );
+        assert_eq!(context_button_label("互動", Language::ZhTw), None);
+        assert_eq!(context_button_label("避難所", Language::ZhTw), None);
+        assert_eq!(context_button_label("已搜空", Language::ZhTw), None);
     }
 }

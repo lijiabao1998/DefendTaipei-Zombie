@@ -241,15 +241,27 @@ pub fn nearest_door(pos: Vec2, obstacles: &Obstacles) -> Option<DoorTarget> {
             if distance >= INTERACT_RANGE {
                 return None;
             }
-            // Test a point on the player's side of the leaf. The target door
-            // itself must not make its interaction ray appear obstructed.
+            // Test probes on the player's side of the leaf so wall jambs or 騎樓
+            // corners at oblique angles do not falsely block reachability.
             let side = if (pos - door.p).dot(door.n) < 0.0 {
                 -1.0
             } else {
                 1.0
             };
-            let approach = door.p + door.n * side * 0.22;
-            if !obstacles.los(pos, approach) {
+            let t = door.tangent();
+            let reachable = [
+                (0.22, 0.0),
+                (0.42, 0.0),
+                (0.65, 0.0),
+                (0.35, 0.24),
+                (0.35, -0.24),
+            ]
+            .into_iter()
+            .any(|(depth, offset)| {
+                let probe = door.p + door.n * (side * depth) + t * offset;
+                obstacles.los(pos, probe)
+            });
+            if !reachable {
                 return None;
             }
             Some(DoorTarget {
@@ -477,6 +489,9 @@ pub struct DoorLeaf {
 struct DoorRing;
 
 #[derive(Component)]
+struct ExitMark;
+
+#[derive(Component)]
 struct BarricadeView(u32);
 
 #[derive(Resource)]
@@ -659,6 +674,15 @@ fn leaf_mesh(home: bool) -> MeshBuf {
     mesh
 }
 
+fn exit_mark_mesh() -> MeshBuf {
+    let mut mesh = MeshBuf::default();
+    let arrow = geom::cylinder_ex(0.38, 0.01, 0.86, 4, false, 0.0, std::f32::consts::TAU);
+    mesh.add(&arrow, Mat4::IDENTITY, hex(0xffa020));
+    let stem = geom::cylinder_ex(0.09, 0.09, 0.36, 6, false, 0.0, std::f32::consts::TAU);
+    mesh.add(&stem, Mat4::from_translation(Vec3::Y * 0.56), hex(0xffc864));
+    mesh
+}
+
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -705,6 +729,19 @@ fn setup(
         Transform::default(),
         Visibility::Hidden,
     ));
+    commands.spawn((
+        ExitMark,
+        Mesh3d(meshes.add(exit_mark_mesh().into_mesh())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.64, 0.14),
+            emissive: LinearRgba::rgb(2.6, 1.15, 0.12),
+            unlit: true,
+            ..default()
+        })),
+        bevy::light::NotShadowCaster,
+        Transform::default(),
+        Visibility::Hidden,
+    ));
     commands.insert_resource(art);
 }
 
@@ -716,7 +753,17 @@ fn show_doors(
     art: Res<DoorArt>,
     mut views: ResMut<DoorViews>,
     prompt: Res<DoorPrompt>,
-    player: Single<&Transform, (With<Player>, Without<DoorLeaf>, Without<DoorRing>)>,
+    guide: Option<Res<crate::worldplay::ExitGuide>>,
+    flow: Option<Res<State<GameFlow>>>,
+    player: Single<
+        &Transform,
+        (
+            With<Player>,
+            Without<DoorLeaf>,
+            Without<DoorRing>,
+            Without<ExitMark>,
+        ),
+    >,
     walls: Query<&BldWalls>,
     chunks: Query<&crate::map::Chunk>,
     mut leaves: Query<
@@ -726,11 +773,25 @@ fn show_doors(
             &mut MeshMaterial3d<StandardMaterial>,
             &mut Visibility,
         ),
-        (Without<Player>, Without<DoorRing>),
+        (Without<Player>, Without<DoorRing>, Without<ExitMark>),
     >,
     mut ring: Single<
         (&mut Transform, &mut Visibility),
-        (With<DoorRing>, Without<Player>, Without<DoorLeaf>),
+        (
+            With<DoorRing>,
+            Without<Player>,
+            Without<DoorLeaf>,
+            Without<ExitMark>,
+        ),
+    >,
+    mut exit_mark: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<ExitMark>,
+            Without<Player>,
+            Without<DoorLeaf>,
+            Without<DoorRing>,
+        ),
     >,
 ) {
     let pos = player.translation.xz();
@@ -819,6 +880,20 @@ fn show_doors(
         tf.scale = Vec3::splat(pulse);
     } else {
         **visibility = Visibility::Hidden;
+    }
+    let playing = flow.is_none_or(|f| f.get() == &GameFlow::Playing);
+    for (mut tf, mut visibility) in &mut exit_mark {
+        if playing
+            && guide.as_deref().is_some_and(|g| g.active)
+            && let Some(p) = guide.as_deref().and_then(|g| g.door_pos)
+        {
+            let t = time.elapsed_secs();
+            *visibility = Visibility::Inherited;
+            tf.translation = Vec3::new(p.x, 3.1 + (t * 4.5).sin() * 0.25, p.y);
+            tf.rotation = Quat::from_rotation_y(t * 2.2);
+        } else {
+            *visibility = Visibility::Hidden;
+        }
     }
 }
 
@@ -1260,6 +1335,15 @@ mod tests {
             "missing-tool denial must not sound like successful construction"
         );
         assert_eq!(app.world().resource::<Inventory>().count("plank"), 2);
+    }
+
+    #[test]
+    fn nearest_door_tolerates_oblique_jamb_angles() {
+        let (obstacles, id, door) = home();
+        obstacles.doors().set_open(id, false);
+        let probe = door.p - door.n * 1.1 + door.tangent() * 0.65;
+        let found = nearest_door(probe, &obstacles);
+        assert!(found.is_some_and(|d| d.id == id));
     }
 
     #[test]
