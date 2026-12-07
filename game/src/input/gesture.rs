@@ -63,6 +63,8 @@ pub fn sample_joy(center: Vec2, pointer: Vec2) -> JoySample {
 pub struct Hands {
     pub joy_id: Option<u64>,
     pub fire_id: Option<u64>,
+    pub fire_secs: f32,
+    pub fire_ctx_armed: bool,
     pub crouch_id: Option<u64>,
     pub crouch_secs: f32,
     pub crouch_long: bool,
@@ -102,6 +104,8 @@ pub fn step_hands(
     }
     if !alive(hands.fire_id) {
         hands.fire_id = None;
+        hands.fire_secs = 0.0;
+        hands.fire_ctx_armed = false;
     }
     if !alive(hands.crouch_id) {
         if hands.crouch_id.is_some() && !hands.crouch_long {

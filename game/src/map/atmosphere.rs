@@ -345,12 +345,14 @@ fn update_materials(
     env: Res<ShelterEnvironment>,
     progress: Res<ScavengeState>,
     city: Res<MapMaterials>,
+    cutaway_city: Option<Res<super::occlusion::CutawayMaterials>>,
     rain: Res<RainArt>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cutaway_materials: Option<ResMut<Assets<super::occlusion::CutawayMaterial>>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut sun: Query<&mut DirectionalLight, Without<GroundFill>>,
     mut evidence: ResMut<AtmosphereState>,
-    mut previous: Local<Option<(LightingProfile, bool)>>,
+    mut previous: Local<Option<(LightingProfile, bool, bool)>>,
 ) {
     let live = session(flow.get());
     let p = if live {
@@ -364,10 +366,11 @@ fn update_materials(
         lighting_profile(480.0, true, 0.0, 0.0)
     };
     let power = !live || env.power;
-    if *previous == Some((p, power)) {
+    let key = (p, power, cutaway_city.is_some());
+    if *previous == Some(key) {
         return;
     }
-    *previous = Some((p, power));
+    *previous = Some(key);
     evidence.night = p.night;
     evidence.power = power;
     evidence.wetness = p.wetness;
@@ -377,24 +380,57 @@ fn update_materials(
         light.illuminance = p.sun;
         light.color = sun_color(&p);
     }
-    for (handle, rgb) in [
-        (&city.lamp, [2.4, 1.85, 1.1]),
-        (&city.window_glow, [0.85, 0.58, 0.30]),
-        (&city.arcade_glow, [1.45, 1.6, 1.75]),
+    for (handle, cut_handle, rgb) in [
+        (
+            &city.lamp,
+            cutaway_city.as_deref().map(|c| &c.lamp),
+            [2.4, 1.85, 1.1],
+        ),
+        (
+            &city.window_glow,
+            cutaway_city.as_deref().map(|c| &c.window_glow),
+            [0.85, 0.58, 0.30],
+        ),
+        (
+            &city.arcade_glow,
+            cutaway_city.as_deref().map(|c| &c.arcade_glow),
+            [1.45, 1.6, 1.75],
+        ),
     ] {
+        let strength = p.lamp_strength;
+        // Keep the previous daylight base. Independent shared emission adds
+        // neither geometry nor a light entity for each occupied window.
+        let glass = 0.28 + 0.46 * strength;
+        let base_color = Color::srgb(glass, glass, glass);
+        let emissive = LinearRgba::rgb(strength * rgb[0], strength * rgb[1], strength * rgb[2]);
         if let Some(mut m) = materials.get_mut(handle) {
-            let strength = p.lamp_strength;
-            // Keep the previous daylight base. Independent shared emission adds
-            // neither geometry nor a light entity for each occupied window.
-            let glass = 0.28 + 0.46 * strength;
-            m.base_color = Color::srgb(glass, glass, glass);
-            m.emissive = LinearRgba::rgb(strength * rgb[0], strength * rgb[1], strength * rgb[2]);
+            m.base_color = base_color;
+            m.emissive = emissive;
+        }
+        if let (Some(cut_handle), Some(cut_mats)) = (cut_handle, cutaway_materials.as_deref_mut())
+            && let Some(mut m) = cut_mats.get_mut(cut_handle)
+        {
+            m.base.base_color = base_color;
+            m.base.emissive = emissive;
         }
     }
-    for (handle, gain) in [(&city.signs, 0.95), (&city.vsigns, 1.2)] {
+    for (handle, cut_handle, gain) in [
+        (&city.signs, cutaway_city.as_deref().map(|c| &c.signs), 0.95),
+        (
+            &city.vsigns,
+            cutaway_city.as_deref().map(|c| &c.vsigns),
+            1.2,
+        ),
+    ] {
+        let k = p.lamp_strength * gain;
+        let emissive = LinearRgba::rgb(k, k, k);
         if let Some(mut m) = materials.get_mut(handle) {
-            let k = p.lamp_strength * gain;
-            m.emissive = LinearRgba::rgb(k, k, k);
+            m.emissive = emissive;
+        }
+        if let (Some(cut_handle), Some(cut_mats)) = (cut_handle, cutaway_materials.as_deref_mut())
+            && let Some(mut m) = cut_mats.get_mut(cut_handle)
+        {
+            m.base.emissive = emissive;
         }
     }
     for (handle, dry, change, darken) in [

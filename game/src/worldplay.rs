@@ -113,6 +113,14 @@ pub struct InteractionHint {
     pub detail: String,
 }
 
+/// Tracks the Day-1 opening front-door guide arrow until the survivor steps outside.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ExitGuide {
+    pub home_bld: Option<u32>,
+    pub door_pos: Option<Vec2>,
+    pub active: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct MoralPrompt(pub Option<String>);
 
@@ -247,6 +255,7 @@ impl Plugin for WorldPlayPlugin {
             .init_resource::<WorldNotice>()
             .init_resource::<MoralPrompt>()
             .init_resource::<InteractionHint>()
+            .init_resource::<ExitGuide>()
             .init_resource::<ScavengeSession>()
             .init_resource::<DoorPrompt>()
             .init_resource::<FrameProgress>()
@@ -291,6 +300,7 @@ impl Plugin for WorldPlayPlugin {
                     update_environment,
                     update_evac,
                     stream_loot,
+                    update_exit_guide,
                     update_interaction_hint,
                     update_scavenge_reach,
                 )
@@ -677,6 +687,7 @@ fn reset_new_run(
     mut frame: ResMut<FrameProgress>,
     mut prompt: ResMut<MoralPrompt>,
     mut notice: ResMut<WorldNotice>,
+    mut exit_guide: Option<ResMut<ExitGuide>>,
     mut player: Query<&mut Transform, With<Player>>,
     old: Query<Entity, With<Enemy>>,
     markers: Query<Entity, With<LootMarker>>,
@@ -700,12 +711,22 @@ fn reset_new_run(
     let home_bld = start_home_bld(map);
     prompt.0 = None;
     notice.text.clear();
+    if let Some(guide) = exit_guide.as_deref_mut() {
+        *guide = ExitGuide::default();
+    }
     let lang = lang.as_deref().copied().unwrap_or_default();
 
     let (spawn_pos, shelter_home) = match selected.role().spawn {
         crate::roles::Spawn::Home => {
             let pos = clear_indoor_spot(map, &obstacles, home_bld, &[]);
-            if home_bld.door.is_some() {
+            if let Some(door) = home_bld.door {
+                if let Some(guide) = exit_guide.as_deref_mut() {
+                    *guide = ExitGuide {
+                        home_bld: Some(home_bld.id),
+                        door_pos: Some(door.p),
+                        active: true,
+                    };
+                }
                 notice.text = tr(
                     lang,
                     "家門目前是關的 — 靠近紅鐵門點「開門」外出探索，或先搜家中應急背包。",
@@ -744,7 +765,14 @@ fn reset_new_run(
                 })
                 .unwrap_or(home_bld);
             let pos = clear_indoor_spot(map, &obstacles, dorm, &[]);
-            if dorm.door.is_some() {
+            if let Some(door) = dorm.door {
+                if let Some(guide) = exit_guide.as_deref_mut() {
+                    *guide = ExitGuide {
+                        home_bld: Some(dorm.id),
+                        door_pos: Some(door.p),
+                        active: true,
+                    };
+                }
                 notice.text = tr(
                     lang,
                     "宿舍門目前是關的 — 靠近紅鐵門點「開門」外出探索，或先搜屋內物資。",
@@ -813,6 +841,7 @@ fn restore_world(
     mut frame: ResMut<FrameProgress>,
     mut campaign: ResMut<Campaign>,
     mut prompt: ResMut<MoralPrompt>,
+    mut exit_guide: Option<ResMut<ExitGuide>>,
     old: Query<Entity, With<Enemy>>,
     markers: Query<Entity, With<LootMarker>>,
 ) {
@@ -829,6 +858,9 @@ fn restore_world(
     campaign.sleeping = false;
     campaign.speed = 1;
     prompt.0 = None;
+    if let Some(guide) = exit_guide.as_deref_mut() {
+        *guide = ExitGuide::default();
+    }
     *frame = FrameProgress {
         minute: Some(campaign.game_min),
         day: shelter.day,
@@ -1212,9 +1244,14 @@ fn interaction_target(
         return InteractionTarget::Npc(npc.clone());
     }
     if let Some(door) = door
-        && container
+        && (container
             .as_ref()
             .is_none_or(|c| c.pos.distance(pos) + 0.12 >= door.distance)
+            || (!door.open
+                && door.distance <= 2.6
+                && container
+                    .as_ref()
+                    .is_none_or(|c| c.pos.distance(pos) > 1.25)))
     {
         return InteractionTarget::Door(door);
     }
@@ -1224,6 +1261,27 @@ fn interaction_target(
         InteractionTarget::Shelter
     } else {
         InteractionTarget::None
+    }
+}
+
+fn update_exit_guide(
+    flow: Option<Res<State<GameFlow>>>,
+    player: Query<&Transform, With<Player>>,
+    lang: Res<Language>,
+    mut exit_guide: ResMut<ExitGuide>,
+    mut notice: ResMut<WorldNotice>,
+) {
+    if flow.is_some_and(|f| f.get() != &GameFlow::Playing) || !exit_guide.active {
+        return;
+    }
+    let (Some(door_pos), Ok(player)) = (exit_guide.door_pos, player.single()) else {
+        return;
+    };
+    let pos = player.translation.xz();
+    let still_inside = world().indoor_bld_at(pos).map(|b| b.id) == exit_guide.home_bld;
+    if !still_inside && pos.distance(door_pos) > 4.0 {
+        exit_guide.active = false;
+        notice.text = tr(*lang, "你走出了家門。", "You stepped outside.").into();
     }
 }
 
@@ -3288,5 +3346,67 @@ mod tests {
                 assert!(!app.world().resource::<WorldNotice>().text.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn reset_new_run_keeps_home_door_closed_and_clears_exit_guide_outside() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Language>()
+            .insert_resource(SelectedRole {
+                id: "office",
+                gender: crate::roles::Gender::Male,
+            })
+            .init_resource::<Inventory>()
+            .init_resource::<PlayerNeeds>()
+            .init_resource::<ScavengeState>()
+            .init_resource::<Shelter>()
+            .init_resource::<ShelterEnvironment>()
+            .init_resource::<crate::survival::DawnTracker>()
+            .init_resource::<FrameProgress>()
+            .init_resource::<Campaign>()
+            .init_resource::<MoralPrompt>()
+            .init_resource::<WorldNotice>()
+            .init_resource::<ExitGuide>()
+            .init_resource::<crate::vehicles::VehicleFleet>()
+            .init_resource::<crate::vehicles::VehicleRuntime>()
+            .insert_resource(Obstacles::new(world().clone()))
+            .insert_resource(world().plan_evac())
+            .add_systems(
+                Startup,
+                (
+                    plan_world,
+                    crate::survival::reset,
+                    crate::vehicles::reset_fleet,
+                    reset_new_run,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, update_exit_guide);
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        app.update();
+
+        let home_bld = start_home_bld(world());
+        assert!(
+            !app.world()
+                .resource::<Obstacles>()
+                .doors()
+                .is_open(home_bld.id),
+            "starting residential home door should begin closed"
+        );
+        let guide = app.world().resource::<ExitGuide>().clone();
+        assert!(guide.active);
+        assert_eq!(guide.home_bld, Some(home_bld.id));
+        assert!(!app.world().resource::<WorldNotice>().text.is_empty());
+
+        let door = home_bld.door.unwrap();
+        let outside = door.p + door.n * 5.0;
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation = Vec3::new(outside.x, 0.0, outside.y);
+        app.update();
+        assert!(!app.world().resource::<ExitGuide>().active);
+        assert_eq!(app.world().resource::<WorldNotice>().text, "你走出了家門。");
     }
 }

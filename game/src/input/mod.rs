@@ -23,12 +23,13 @@ pub use layout::{HudLayout, Insets, Orientation, ScreenRect, orientation, safe_i
 pub use preferences::{
     CONTROL_ACTIONS, ControlAction, ControlPreferences, bindable_key, key_label,
 };
-pub use touchctl::{ctx_hint, ctx_label};
+pub use touchctl::{context_button_label, ctx_hint, ctx_label};
 
 use gesture::{HandFrame, Pointer, combine_move, keyboard_vector, step_hands};
 use layout::{ACT_SIZE, JOY_KNOB, JOY_SIZE, RETREAT_SECS};
 
 const MOUSE: u64 = u64::MAX;
+const CTX_HOLD_TO_FIRE_SECS: f32 = 0.28;
 
 /// Screen-space command for one frame.
 ///
@@ -72,7 +73,24 @@ struct SecButton;
 struct ActLabel;
 
 #[derive(Component)]
+struct ActHint;
+
+#[derive(Component)]
+struct ActHintLabel;
+
+#[derive(Component)]
 struct SecLabel;
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct InputEnv<'w> {
+    flow: Res<'w, State<GameFlow>>,
+    controls: Res<'w, ControlPreferences>,
+    fleet: Option<Res<'w, crate::vehicles::VehicleFleet>>,
+    modal: Option<Res<'w, crate::ui::UiModal>>,
+    pause: Option<Res<'w, crate::ui::PauseOpen>>,
+    hint: Option<Res<'w, crate::worldplay::InteractionHint>>,
+    language: Option<Res<'w, crate::i18n::Language>>,
+}
 
 pub struct InputPlugin;
 
@@ -82,6 +100,7 @@ impl Plugin for InputPlugin {
             .init_resource::<ControlPreferences>()
             .init_resource::<TouchControl>()
             .add_message::<TouchInput>()
+            .add_message::<crate::worldplay::WorldAction>()
             .configure_sets(Update, InputSet.before(crate::player::move_system_set()))
             .add_systems(Startup, spawn_controls)
             .add_systems(Update, gather_player_input.in_set(InputSet))
@@ -144,6 +163,36 @@ fn spawn_controls(mut commands: Commands) {
             ActLabel,
             Text::new("打"),
             TextFont::from_font_size(FontSize::Px(32.0)),
+            TextColor(Color::WHITE),
+        ));
+
+    commands
+        .spawn((
+            ActHint,
+            Node {
+                position_type: PositionType::Absolute,
+                height: px(24.0),
+                padding: UiRect::axes(px(8.0), px(2.0)),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(8.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(16.0 / 255.0, 18.0 / 255.0, 22.0 / 255.0, 0.84)),
+            BorderColor::all(Color::srgba(
+                242.0 / 255.0,
+                184.0 / 255.0,
+                72.0 / 255.0,
+                0.85,
+            )),
+            Visibility::Hidden,
+            GlobalZIndex(16),
+        ))
+        .with_child((
+            ActHintLabel,
+            Text::new(""),
+            TextFont::from_font_size(FontSize::Px(13.0)),
             TextColor(Color::WHITE),
         ));
 
@@ -222,23 +271,30 @@ fn sample_pointers(
     pointers
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gather_player_input(
     time: Res<Time>,
-    flow: Res<State<GameFlow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    controls: Res<ControlPreferences>,
-    fleet: Option<Res<crate::vehicles::VehicleFleet>>,
+    env: InputEnv,
     mut touch_events: MessageReader<TouchInput>,
     mut previous_layout: Local<Option<(Vec2, u8, Option<u32>)>>,
-    modal: Option<Res<crate::ui::UiModal>>,
-    pause: Option<Res<crate::ui::PauseOpen>>,
     mut hands: ResMut<TouchControl>,
     mut move_input: ResMut<MoveInput>,
     mut player: ResMut<PlayerInput>,
+    mut world_actions: MessageWriter<crate::worldplay::WorldAction>,
 ) {
+    let InputEnv {
+        flow,
+        controls,
+        fleet,
+        modal,
+        pause,
+        hint,
+        language,
+    } = env;
     let events: Vec<_> = touch_events.read().copied().collect();
     let Some((window_id, window)) = windows.iter().next() else {
         clear_input(&mut player, &mut hands, &mut move_input);
@@ -260,6 +316,12 @@ fn gather_player_input(
         .as_ref()
         .and_then(|fleet| fleet.current())
         .is_some_and(|v| v.spec().armored);
+    let lang = language.as_deref().copied().unwrap_or_default();
+    let ctx_active = !driving
+        && hint
+            .as_deref()
+            .and_then(|h| context_button_label(&h.label, lang))
+            .is_some();
     let layout_key = (viewport, controls.button_percent, occupant);
     if previous_layout.is_some_and(|old| old != layout_key) {
         let crouch = hands.crouch;
@@ -282,6 +344,7 @@ fn gather_player_input(
     // tap between slow frames and distinguish cancellation from a released tap.
     let mut started_fire = None;
     let mut tap_fire = false;
+    let mut tap_interact = false;
     for event in events.iter().filter(|event| event.window == window_id) {
         match event.phase {
             TouchPhase::Started => {
@@ -289,6 +352,8 @@ fn gather_player_input(
                     && layout.act.is_some_and(|rect| rect.contains(event.position))
                 {
                     hands.fire_id = Some(event.id);
+                    hands.fire_secs = 0.0;
+                    hands.fire_ctx_armed = ctx_active;
                     started_fire = Some(event.id);
                     controls.haptic(15);
                 } else if hands.crouch_id.is_none()
@@ -302,8 +367,17 @@ fn gather_player_input(
             }
             TouchPhase::Ended | TouchPhase::Canceled => {
                 if hands.fire_id == Some(event.id) {
-                    tap_fire |= event.phase == TouchPhase::Ended && started_fire == Some(event.id);
+                    if hands.fire_ctx_armed {
+                        if event.phase == TouchPhase::Ended {
+                            tap_interact = true;
+                        }
+                    } else {
+                        tap_fire |=
+                            event.phase == TouchPhase::Ended && started_fire == Some(event.id);
+                    }
                     hands.fire_id = None;
+                    hands.fire_secs = 0.0;
+                    hands.fire_ctx_armed = false;
                 }
                 if hands.crouch_id == Some(event.id) {
                     if event.phase == TouchPhase::Ended && !driving && !hands.crouch_long {
@@ -321,6 +395,29 @@ fn gather_player_input(
             TouchPhase::Moved => {}
         }
     }
+    if hands.fire_id == Some(MOUSE) && !mouse.pressed(MouseButton::Left) {
+        if hands.fire_ctx_armed && mouse.just_released(MouseButton::Left) {
+            tap_interact = true;
+        }
+        hands.fire_id = None;
+        hands.fire_secs = 0.0;
+        hands.fire_ctx_armed = false;
+    }
+    if hands.fire_id.is_none()
+        && mouse.just_pressed(MouseButton::Left)
+        && window
+            .cursor_position()
+            .is_some_and(|point| layout.act.is_some_and(|rect| rect.contains(point)))
+    {
+        hands.fire_secs = 0.0;
+        hands.fire_ctx_armed = ctx_active;
+    }
+    if !(tap_interact || tap_fire) && hands.fire_id.is_some() && hands.fire_ctx_armed {
+        hands.fire_secs += time.delta_secs();
+        if hands.fire_secs >= CTX_HOLD_TO_FIRE_SECS {
+            hands.fire_ctx_armed = false;
+        }
+    }
     if !driving && controls.just_pressed(&keys, ControlAction::Sneak) {
         hands.crouch = !hands.crouch;
     }
@@ -330,6 +427,10 @@ fn gather_player_input(
         hands.crouch_long = true;
     }
     let frame: HandFrame = step_hands(&mut hands, &pointers, &layout, time.delta_secs());
+    if tap_interact {
+        world_actions.write(crate::worldplay::WorldAction::Interact);
+        controls.haptic(18);
+    }
     if !driving && frame.retreat {
         controls.haptic(30);
     }
@@ -356,15 +457,16 @@ fn gather_player_input(
     } else {
         (player.retreat - time.delta_secs()).max(0.0)
     };
+    let act_fire = !hands.fire_ctx_armed && (tap_fire || frame.fire);
     *player = PlayerInput {
         r#move: combine_move(key, stick_vec),
         aim: Vec2::ZERO,
         fire: (!driving || armored)
-            && (tap_fire || frame.fire || (mouse.pressed(MouseButton::Left) && !mouse_on_pad)),
+            && (act_fire || (mouse.pressed(MouseButton::Left) && !mouse_on_pad)),
         vehicle_brake: driving
             && (controls.pressed(&keys, ControlAction::VehicleBrake)
                 || hands.crouch_id.is_some()
-                || (!armored && (frame.fire || tap_fire))),
+                || (!armored && act_fire)),
         crouch: hands.crouch,
         retreat,
         stick: if stick_vec == Vec2::ZERO {
@@ -376,30 +478,64 @@ fn gather_player_input(
     move_input.stick = stick_vec;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_widgets(
-    flow: Res<State<GameFlow>>,
-    modal: Option<Res<crate::ui::UiModal>>,
-    pause: Option<Res<crate::ui::PauseOpen>>,
+    env: InputEnv,
     hands: Res<TouchControl>,
-    controls: Res<ControlPreferences>,
-    fleet: Option<Res<crate::vehicles::VehicleFleet>>,
-    language: Option<Res<crate::i18n::Language>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut joy: Query<(&mut Node, &mut Visibility), With<JoyBase>>,
     mut knob: Query<&mut UiTransform, (With<JoyKnob>, Without<JoyBase>)>,
     mut act: Query<
         (&mut Node, &mut Visibility, &mut BackgroundColor),
-        (With<ActButton>, Without<JoyBase>, Without<SecButton>),
+        (
+            With<ActButton>,
+            Without<JoyBase>,
+            Without<SecButton>,
+            Without<ActHint>,
+        ),
+    >,
+    mut act_hint: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<ActHint>,
+            Without<JoyBase>,
+            Without<ActButton>,
+            Without<SecButton>,
+        ),
     >,
     mut sec: Query<
         (&mut Node, &mut Visibility, &mut BackgroundColor),
-        (With<SecButton>, Without<JoyBase>, Without<ActButton>),
+        (
+            With<SecButton>,
+            Without<JoyBase>,
+            Without<ActButton>,
+            Without<ActHint>,
+        ),
     >,
-    mut act_label: Query<(&mut Text, &mut TextFont), (With<ActLabel>, Without<SecLabel>)>,
-    mut sec_label: Query<(&mut Text, &mut TextFont), (With<SecLabel>, Without<ActLabel>)>,
+    mut act_label: Query<
+        (&mut Text, &mut TextFont),
+        (With<ActLabel>, Without<SecLabel>, Without<ActHintLabel>),
+    >,
+    mut act_hint_label: Query<
+        &mut Text,
+        (With<ActHintLabel>, Without<ActLabel>, Without<SecLabel>),
+    >,
+    mut sec_label: Query<
+        (&mut Text, &mut TextFont),
+        (With<SecLabel>, Without<ActLabel>, Without<ActHintLabel>),
+    >,
     touches: Res<Touches>,
     mut seen_touch: Local<bool>,
 ) {
+    let InputEnv {
+        flow,
+        controls,
+        fleet,
+        modal,
+        pause,
+        hint,
+        language,
+    } = env;
     *seen_touch |= touches.iter().next().is_some();
     let viewport = windows
         .iter()
@@ -412,6 +548,12 @@ fn sync_widgets(
         .and_then(|fleet| fleet.current())
         .is_some_and(|v| v.spec().armored);
     let lang = language.as_deref().copied().unwrap_or_default();
+    let ctx = (!driving)
+        .then(|| {
+            hint.as_deref()
+                .and_then(|h| context_button_label(&h.label, lang))
+        })
+        .flatten();
     let layout = HudLayout::for_controls(viewport, controls.button_percent, driving);
     let playing = flow.get() == &GameFlow::Playing
         && !modal.is_some_and(|m| m.blocks_input())
@@ -437,6 +579,7 @@ fn sync_widgets(
         };
     }
     let pressed = Color::srgba(1.0, 200.0 / 255.0, 80.0 / 255.0, 0.85);
+    let ctx_bg = ctx.as_deref().map(context_button_color);
     for (mut node, mut visibility, mut color) in &mut act {
         if let Some(rect) = layout.act {
             place(&mut node, rect);
@@ -446,9 +589,37 @@ fn sync_widgets(
         }
         color.0 = if hands.fire_id.is_some() {
             pressed
+        } else if let Some(bg) = ctx_bg {
+            bg
         } else {
             Color::srgba(150.0 / 255.0, 30.0 / 255.0, 24.0 / 255.0, 0.82)
         };
+    }
+    let hint_text = if playing
+        && layout.act.is_some()
+        && let (Some(_), Some(hint)) = (ctx.as_ref(), hint.as_deref())
+    {
+        short_hint_text(&hint.label, &hint.detail)
+    } else {
+        String::new()
+    };
+    for (mut node, mut visibility) in &mut act_hint {
+        if let Some(rect) = layout.act.filter(|_| !hint_text.is_empty()) {
+            let pill_w = (hint_text.chars().count() as f32 * 13.0 + 20.0).clamp(64.0, 180.0);
+            node.left =
+                px((rect.center().x - pill_w * 0.5)
+                    .clamp(8.0, (viewport.x - pill_w - 8.0).max(8.0)));
+            node.top = px((rect.min.y - 30.0).max(8.0));
+            node.width = px(pill_w);
+            *visibility = shown;
+        } else {
+            *visibility = Visibility::Hidden;
+        }
+    }
+    for mut text in &mut act_hint_label {
+        if text.0 != hint_text {
+            text.0 = hint_text.clone();
+        }
     }
     for (mut node, mut visibility, mut color) in &mut sec {
         if let Some(rect) = layout.sec {
@@ -466,21 +637,32 @@ fn sync_widgets(
         };
     }
     let fire_label = if driving && !armored {
-        crate::i18n::tr(lang, "煞車", "Brake")
+        crate::i18n::tr(lang, "煞車", "Brake").to_string()
     } else if armored {
-        crate::i18n::tr(lang, "射", "Fire")
+        crate::i18n::tr(lang, "射", "Fire").to_string()
+    } else if let Some(ctx) = ctx.as_ref() {
+        ctx.clone()
     } else {
-        crate::i18n::tr(lang, "打", "Hit")
+        crate::i18n::tr(lang, "打", "Hit").to_string()
+    };
+    let fire_font_size = if ctx.is_some() {
+        if lang == crate::i18n::Language::En {
+            17.0
+        } else if fire_label.chars().count() <= 1 {
+            32.0
+        } else {
+            24.0
+        }
+    } else if lang == crate::i18n::Language::En {
+        22.0
+    } else {
+        32.0
     };
     for (mut fire, mut font) in &mut act_label {
         if fire.0 != fire_label {
-            fire.0 = fire_label.to_string();
+            fire.0 = fire_label.clone();
         }
-        font.font_size = FontSize::Px(if lang == crate::i18n::Language::En {
-            22.0
-        } else {
-            32.0
-        });
+        font.font_size = FontSize::Px(fire_font_size);
     }
     let crouch_label = if driving {
         crate::i18n::tr(lang, "煞", "Brake")
@@ -508,6 +690,36 @@ fn place(node: &mut Node, rect: ScreenRect) {
     node.height = px(rect.height());
 }
 
+fn context_button_color(label: &str) -> Color {
+    if matches!(label, "開門" | "關門" | "封門" | "Open" | "Close" | "Board") {
+        Color::srgba(218.0 / 255.0, 126.0 / 255.0, 22.0 / 255.0, 0.92)
+    } else if matches!(
+        label,
+        "搜" | "裝水" | "查看" | "Search" | "Water" | "Inspect"
+    ) {
+        Color::srgba(38.0 / 255.0, 136.0 / 255.0, 84.0 / 255.0, 0.90)
+    } else {
+        Color::srgba(42.0 / 255.0, 114.0 / 255.0, 182.0 / 255.0, 0.90)
+    }
+}
+
+fn short_hint_text(label: &str, detail: &str) -> String {
+    let raw = if !detail.is_empty() && !detail.contains("走近") && !detail.contains("Approach") {
+        detail
+            .split(['·', '|', '｜'])
+            .next()
+            .unwrap_or(label)
+            .trim()
+    } else {
+        label.trim()
+    };
+    let mut out: String = raw.chars().take(16).collect();
+    if out.is_empty() {
+        out = label.chars().take(16).collect();
+    }
+    out
+}
+
 #[cfg(test)]
 mod integration_tests {
     use super::*;
@@ -531,6 +743,7 @@ mod integration_tests {
             .init_resource::<crate::ui::PauseOpen>()
             .init_resource::<crate::ui::UiModal>()
             .add_message::<TouchInput>()
+            .add_message::<crate::worldplay::WorldAction>()
             .add_systems(PreUpdate, touch_screen_input_system)
             .add_systems(Update, gather_player_input);
         if let Some(kind) = vehicle {
@@ -658,5 +871,52 @@ mod integration_tests {
             .press(KeyCode::KeyE);
         app.update();
         assert_eq!(app.world().resource::<PlayerInput>().r#move, Vec2::Y);
+    }
+
+    #[test]
+    fn context_tap_emits_interact_without_firing_and_hold_fires() {
+        let viewport = Vec2::new(390.0, 844.0);
+        let (mut app, window) = app(viewport, None);
+        app.insert_resource(crate::worldplay::InteractionHint {
+            label: "開門".into(),
+            detail: "建築入口".into(),
+        });
+        let act = HudLayout::for_controls(viewport, 100, false)
+            .act
+            .unwrap()
+            .center();
+        let mut cursor =
+            bevy::ecs::message::MessageCursor::<crate::worldplay::WorldAction>::default();
+
+        touch(&mut app, window, TouchPhase::Started, act);
+        touch(&mut app, window, TouchPhase::Ended, act);
+        app.update();
+        assert!(!app.world().resource::<PlayerInput>().fire);
+        assert_eq!(
+            cursor
+                .read(
+                    app.world()
+                        .resource::<bevy::ecs::message::Messages<crate::worldplay::WorldAction>>()
+                )
+                .count(),
+            1
+        );
+
+        touch(&mut app, window, TouchPhase::Started, act);
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(app.world().resource::<PlayerInput>().fire);
+        touch(&mut app, window, TouchPhase::Ended, act);
+        app.update();
+        assert_eq!(
+            cursor
+                .read(
+                    app.world()
+                        .resource::<bevy::ecs::message::Messages<crate::worldplay::WorldAction>>()
+                )
+                .count(),
+            0
+        );
     }
 }
