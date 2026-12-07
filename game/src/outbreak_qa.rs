@@ -259,7 +259,7 @@ fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Re
 }
 
 /// Moves the survivor onto open street 60–110 m from the shelter, where the
-/// director is allowed to fill the neighbourhood.
+/// director is allowed to fill the neighbourhood and no militia patrol camps on top of the horde.
 fn step_outside(world: &mut World) -> Result<(), String> {
     let here = player_pos(world).ok_or("No player")?;
     let home = world
@@ -267,14 +267,61 @@ fn step_outside(world: &mut World) -> Result<(), String> {
         .home
         .map(Vec2::from_array)
         .unwrap_or(here);
+    let militia: Vec<Vec2> = world
+        .query_filtered::<&crate::combat::Enemy, Without<Infected>>()
+        .iter(world)
+        .filter(|e| e.0.alive())
+        .map(|e| e.0.pos)
+        .collect();
+    let min_militia = |p: Vec2| {
+        militia
+            .iter()
+            .map(|m| m.distance_squared(p))
+            .min_by(f32::total_cmp)
+            .unwrap_or(f32::MAX)
+    };
     let spot = {
         let obstacles = world.resource::<crate::map::Obstacles>();
-        crate::map::world()
+        let data = crate::map::world();
+        let wide_points: Vec<Vec2> = data
             .roads
             .iter()
-            .flat_map(|road| road.p.iter().copied())
-            .filter(|p| (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0))
-            .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+            .filter(|road| road.w >= 12.0)
+            .flat_map(|road| {
+                road.p.windows(2).flat_map(|pair| {
+                    let len = pair[0].distance(pair[1]);
+                    let steps = (len / 10.0).ceil().max(1.0) as usize;
+                    (0..=steps).map(move |s| pair[0].lerp(pair[1], s as f32 / steps as f32))
+                })
+            })
+            .collect();
+        wide_points
+            .iter()
+            .copied()
+            .filter(|p| {
+                (60.0..110.0).contains(&p.distance(home))
+                    && !obstacles.blocked(*p, 2.5)
+                    && min_militia(*p) >= 55.0 * 55.0
+            })
+            .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
+            .or_else(|| {
+                wide_points
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 2.0)
+                    })
+                    .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
+            })
+            .or_else(|| {
+                data.roads
+                    .iter()
+                    .flat_map(|road| road.p.iter().copied())
+                    .filter(|p| {
+                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0)
+                    })
+                    .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+            })
     }
     .ok_or("No open street near the shelter")?;
     for mut t in world
