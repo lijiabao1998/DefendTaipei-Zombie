@@ -261,10 +261,11 @@ pub struct RemnantPlugin;
 
 impl Plugin for RemnantPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::World);
         app.init_resource::<RemnantState>()
             .init_resource::<RemnantClock>()
             .init_resource::<RemnantStats>()
-            .add_systems(Startup, spawn_positions)
+            .add_systems(stage, spawn_positions)
             .add_systems(OnEnter(GameFlow::Prologue), reset_run)
             .add_systems(
                 Update,

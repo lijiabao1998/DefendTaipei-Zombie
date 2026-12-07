@@ -26,14 +26,20 @@ pub struct I18nPlugin;
 
 impl Plugin for I18nPlugin {
     fn build(&self, app: &mut App) {
+        use bevy::ecs::schedule::ScheduleLabel;
+        let load = if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            crate::boot::BootStartup.intern()
+        } else {
+            Startup.intern()
+        };
         app.init_resource::<Language>()
             .init_resource::<UiFont>()
-            .add_systems(Startup, load_font)
+            .add_systems(load, load_font)
             .add_systems(Update, apply_font);
     }
 }
 
-fn load_font(mut fonts: ResMut<Assets<Font>>, mut ui_font: ResMut<UiFont>) {
+pub(crate) fn load_font(mut fonts: ResMut<Assets<Font>>, mut ui_font: ResMut<UiFont>) {
     let face = Font::from_bytes(include_bytes!("../../assets/fonts/DefendTaipeiUI.otf").to_vec());
     ui_font.0 = fonts.add(face);
 }

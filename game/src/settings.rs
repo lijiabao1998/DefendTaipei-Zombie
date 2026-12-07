@@ -5,6 +5,7 @@ use crate::{
     audio::AudioSettings, i18n::Language, input::ControlPreferences,
     performance::PerformancePreferences,
 };
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::{
     prelude::*,
     window::{AppLifecycle, WindowFocused},
@@ -113,9 +114,18 @@ struct SaveState {
     settled: f32,
 }
 
+/// Startup set that loads stored settings before the loading screen reads language.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LoadSettings;
+
 pub struct SettingsPlugin;
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
+        let load = if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            crate::boot::BootStartup.intern()
+        } else {
+            Startup.intern()
+        };
         app.init_resource::<AudioSettings>()
             .init_resource::<GamePreferences>()
             .init_resource::<PerformancePreferences>()
@@ -128,7 +138,7 @@ impl Plugin for SettingsPlugin {
             .add_message::<FlushSettings>()
             .add_message::<WindowFocused>()
             .add_message::<AppLifecycle>()
-            .add_systems(Startup, load_settings)
+            .add_systems(load, load_settings.in_set(LoadSettings))
             .add_systems(Last, persist_settings);
     }
 }
@@ -201,6 +211,9 @@ fn persist_settings(
     focus.clear();
     exits.clear();
     lifecycle.clear();
+    if state.written.is_none() {
+        return;
+    }
     let current = StoredSettings::current(
         &audio,
         &preferences,
@@ -539,5 +552,42 @@ mod tests {
             assert!(read_settings(&dir.path()).is_err());
             assert_eq!(fs::read_to_string(dir.path()).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn boot_screen_never_overwrites_stored_preferences_before_reading_them() {
+        let dir = Temp::new();
+        let value = StoredSettings::current(
+            &AudioSettings {
+                muted: true,
+                ..default()
+            },
+            &GamePreferences { day_hours: 4 },
+            Language::En,
+            &PerformancePreferences::default(),
+            &ControlPreferences::default(),
+            &crate::outbreak::OutbreakDifficulty::default(),
+        );
+        write_settings(&dir.path(), &value).unwrap();
+        let before = fs::read(dir.path()).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(crate::boot::BootEnabled)
+            .init_schedule(crate::boot::BootStartup)
+            .add_plugins(SettingsPlugin)
+            .insert_resource(SettingsLocation(Some(dir.path())));
+        // No boot plugin here, so `BootStartup` has not run: the boot is still
+        // building the world. A forced flush must not write the defaults.
+        app.update();
+        app.world_mut().write_message(FlushSettings);
+        app.update();
+        assert_eq!(fs::read(dir.path()).unwrap(), before);
+        app.world_mut().run_schedule(crate::boot::BootStartup);
+        assert_eq!(*app.world().resource::<Language>(), Language::En);
+        assert_eq!(app.world().resource::<GamePreferences>().day_hours, 4);
+        assert!(app.world().resource::<AudioSettings>().muted);
+        app.world_mut().write_message(FlushSettings);
+        app.update();
+        assert_eq!(read_settings(&dir.path()).unwrap(), Some(value));
     }
 }

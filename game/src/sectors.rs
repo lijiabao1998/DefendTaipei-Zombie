@@ -251,14 +251,14 @@ impl Plugin for SectorPlugin {
             .add_message::<ReclaimParty>()
             .add_systems(Startup, spawn_title)
             .add_systems(OnEnter(GameFlow::Prologue), reset_run)
-            .add_systems(PreUpdate, resync_on_load)
+            .add_systems(PreUpdate, resync_on_load.run_if(crate::boot::done))
             .add_systems(
                 Update,
                 check_sectors
                     .in_set(WorldSet)
                     .run_if(in_state(GameFlow::Playing)),
             )
-            .add_systems(PostUpdate, show_title);
+            .add_systems(PostUpdate, show_title.run_if(crate::boot::done));
     }
 }
 

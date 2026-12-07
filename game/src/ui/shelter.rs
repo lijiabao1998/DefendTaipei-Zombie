@@ -750,6 +750,7 @@ fn inventory_rows(
 fn shelter_rows(
     shelter: &Shelter,
     inventory: &Inventory,
+    campaign: &Campaign,
     pos: [f32; 2],
     lang: Language,
     extras: &PanelExtras,
@@ -801,6 +802,8 @@ fn shelter_rows(
             inventory,
             outbreak,
             extras.home_barricaded,
+            here.then_some(extras.home_cover).flatten(),
+            campaign.game_min,
             here,
             lang,
         ));
@@ -1195,6 +1198,7 @@ struct PanelExtras<'a> {
     /// Wave 4: the outbreak record and whether the shelter door is barricaded.
     outbreak: Option<&'a crate::outbreak::OutbreakState>,
     home_barricaded: bool,
+    home_cover: Option<crate::outbreak::siege::ShelterCover>,
 }
 
 /// Wave 4: urgent rows for each infected companion (treat / isolate).
@@ -1264,6 +1268,8 @@ fn defense_rows(
     inventory: &Inventory,
     outbreak: &crate::outbreak::OutbreakState,
     barricaded: bool,
+    cover: Option<crate::outbreak::siege::ShelterCover>,
+    now: f32,
     here: bool,
     lang: Language,
 ) -> Vec<Row> {
@@ -1286,13 +1292,25 @@ fn defense_rows(
             ""
         }
     );
+    let exposure = cover
+        .and_then(|cover| cover.unsafe_night_notice(lang))
+        .map_or_else(String::new, |notice| format!("{notice}\n"));
+    let planks = inventory.count("plank");
+    let plan = crate::outbreak::siege::next_wave_minute(now).map_or_else(String::new, |at| {
+        let hour = at / 60 % 24;
+        let minute = at % 60;
+        match lang {
+            Language::ZhTw => format!("下波 {hour:02}:{minute:02} · 背包木板 {planks}\n"),
+            Language::En => format!("Next wave {hour:02}:{minute:02} · Planks in bag: {planks}\n"),
+        }
+    });
     vec![Row::action(
         format!(
-            "{state}\n{}",
+            "{state}\n{exposure}{plan}{}",
             tr(
                 lang,
-                "每晚 22:30、01:30、04:00 都有感染者來撞門。每塊木板修復 30 點；封門（槌子＋木板）與「釘木板封窗」會提高耐久上限。",
-                "Infected batter the door every night at 22:30, 01:30 and 04:00. Each plank repairs 30; a barricade (hammer + plank) and \"Board up the windows\" raise the cap.",
+                "每塊木板修復 30 點；封門（槌子＋木板）與「釘木板封窗」提高耐久上限。",
+                "Each plank repairs 30. A barricade (hammer + plank) and \"Board up the windows\" raise the cap.",
             )
         ),
         tr(lang, "修門", "Repair"),
@@ -1524,7 +1542,7 @@ fn make_frame(
     };
     let rows = match view {
         View::Inventory => inventory_rows(inventory, campaign, lang, extras.door),
-        View::Shelter => shelter_rows(shelter, inventory, pos, lang, &extras),
+        View::Shelter => shelter_rows(shelter, inventory, campaign, pos, lang, &extras),
         View::Trade => trade_rows(shelter, inventory, pos, lang),
         View::Moral => moral_rows(inventory, lang),
         View::Talk => talk_rows(extras.talk),
@@ -1679,7 +1697,8 @@ pub(super) fn drive_panels(
         mut outbreak,
     } = world;
     let home_barricaded = obstacles.as_deref().is_some_and(|o| {
-        crate::outbreak::siege::home_door().is_some_and(|(id, _)| o.doors().is_barricaded(id))
+        crate::outbreak::siege::home_door_for(shelter.home)
+            .is_some_and(|(id, _)| o.doors().is_barricaded(id))
     });
     let previous_view = state.view;
     if flow.get() != &GameFlow::Playing || pause.0 {
@@ -1747,6 +1766,9 @@ pub(super) fn drive_panels(
             talk: dialogue.0.as_ref(),
             outbreak: outbreak.as_deref(),
             home_barricaded,
+            home_cover: obstacles.as_deref().and_then(|o| {
+                crate::outbreak::siege::shelter_cover(o, shelter.home, Vec2::from_array(pos))
+            }),
         },
     );
     apply_interaction_label(&mut frame, hint.as_deref());
@@ -2104,7 +2126,8 @@ pub(super) fn render_panels(
         outbreak,
     } = world;
     let home_barricaded = obstacles.as_deref().is_some_and(|o| {
-        crate::outbreak::siege::home_door().is_some_and(|(id, _)| o.doors().is_barricaded(id))
+        crate::outbreak::siege::home_door_for(shelter.home)
+            .is_some_and(|(id, _)| o.doors().is_barricaded(id))
     });
     let mut frame =
         if flow.get() == &GameFlow::Playing && !pause.0 && !map.as_ref().is_some_and(|m| m.0) {
@@ -2133,6 +2156,13 @@ pub(super) fn render_panels(
                     talk: dialogue.as_deref().and_then(|d| d.0.as_ref()),
                     outbreak: outbreak.as_deref(),
                     home_barricaded,
+                    home_cover: obstacles.as_deref().and_then(|o| {
+                        crate::outbreak::siege::shelter_cover(
+                            o,
+                            shelter.home,
+                            Vec2::from_array(position(&player)),
+                        )
+                    }),
                 },
             )
         } else {

@@ -141,8 +141,9 @@ impl Plugin for HudPlugin {
                 PostUpdate,
                 update_hud
                     .in_set(HudSet)
+                    .in_set(crate::ui::UiBuildSet)
                     .before(crate::vehicles::ui::update)
-                    .before(bevy::ui::UiSystems::Prepare),
+                    .run_if(crate::boot::done),
             );
     }
 }

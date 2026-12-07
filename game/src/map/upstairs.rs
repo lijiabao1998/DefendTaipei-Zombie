@@ -243,7 +243,11 @@ fn fits_up(
 /// Plans every stairwell (after the ground-floor furniture is installed).
 pub fn install(w: &mut WorldData) {
     let mut stairs = Vec::new();
-    for b in &w.blds {
+    let total = w.blds.len();
+    for (i, b) in w.blds.iter().enumerate() {
+        if i % 64 == 0 {
+            crate::boot::world_part(i, total);
+        }
         let ground: Vec<Fixture> = w
             .interiors
             .iter()

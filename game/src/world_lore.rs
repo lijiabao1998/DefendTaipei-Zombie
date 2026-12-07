@@ -131,7 +131,7 @@ pub struct WorldLorePlugin;
 
 impl Plugin for WorldLorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, tag_human_actors);
+        app.add_systems(PostUpdate, tag_human_actors.run_if(crate::boot::done));
     }
 }
 

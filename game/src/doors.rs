@@ -23,9 +23,9 @@ use crate::player::{PLAYER_RADIUS, Player};
 use crate::ui::PauseOpen;
 use crate::worldplay::{ScavengeState, WorldAction, WorldNotice};
 
-pub const INTERACT_RANGE: f32 = 3.0;
-const LEAF_WIDTH: f32 = DOOR_W / 2.0 - 0.08;
-const LEAF_HEIGHT: f32 = 2.24;
+pub const INTERACT_RANGE: f32 = 3.2;
+const LEAF_WIDTH: f32 = DOOR_W - 0.06;
+const LEAF_HEIGHT: f32 = 2.34;
 const LIVE_RANGE: f32 = 48.0;
 const MAX_LIVE: usize = 24;
 
@@ -470,7 +470,6 @@ fn apply_barricades(
 #[derive(Component)]
 pub struct DoorLeaf {
     pub id: u32,
-    side: f32,
     angle: f32,
 }
 
@@ -482,15 +481,15 @@ struct BarricadeView(u32);
 
 #[derive(Resource)]
 struct DoorArt {
-    // Home/shop × left/right, shared by every visible entrance.
-    meshes: [[Handle<Mesh>; 2]; 2],
+    // Home (臺灣紅鐵門) / shop (暗綠鋁框店門), single full-width hinged leaf.
+    meshes: [Handle<Mesh>; 2],
     barricade: Handle<Mesh>,
     solid: Handle<StandardMaterial>,
     faded: Handle<StandardMaterial>,
 }
 
 #[derive(Resource, Default)]
-struct DoorViews(HashMap<u32, [Entity; 2]>);
+struct DoorViews(HashMap<u32, Entity>);
 
 #[derive(Resource, Default)]
 struct BarricadeViews(HashMap<u32, Entity>);
@@ -499,10 +498,11 @@ pub struct DoorPlugin;
 
 impl Plugin for DoorPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<DoorPrompt>()
             .init_resource::<DoorViews>()
             .init_resource::<BarricadeViews>()
-            .add_systems(Startup, setup)
+            .add_systems(stage, setup)
             .add_systems(
                 Update,
                 (apply_barricades, show_doors, show_barricades)
@@ -538,47 +538,122 @@ fn barricade_mesh() -> MeshBuf {
     mesh
 }
 
-fn leaf_mesh(home: bool, side: f32) -> MeshBuf {
+fn leaf_mesh(home: bool) -> MeshBuf {
     let mut mesh = MeshBuf::default();
-    let paint = hex(if home { 0x963b2e } else { 0x315b46 });
-    let rail = hex(if home { 0x442923 } else { 0x253d31 });
-    let mirror = Mat4::from_scale(Vec3::new(-side, 1.0, 1.0));
     let mut add = |size: Vec3, at: Vec3, color| {
         mesh.add(
             &geom::cuboid(size.x, size.y, size.z),
-            mirror * Mat4::from_translation(at),
+            Mat4::from_translation(at),
             color,
         );
     };
-    add(
-        Vec3::new(LEAF_WIDTH, LEAF_HEIGHT, 0.055),
-        Vec3::new(LEAF_WIDTH / 2.0, 1.18, 0.0),
-        paint,
-    );
-    for y in [0.35, 1.95] {
+    if home {
+        // 臺灣老公寓紅鐵門：深咖啡鐵框 + 紅鐵面板 + 上段雕花鐵窗通風柵欄 + 信箱孔與黃銅門鎖
+        let paint = hex(0x9e3428);
+        let trim = hex(0x3a2320);
+        let bar = hex(0x2d1d1a);
+        // Outer stiles and bottom/mid/top steel rails (open upper grille window above y = 1.48)
+        for x in [0.04, LEAF_WIDTH - 0.04] {
+            add(
+                Vec3::new(0.08, LEAF_HEIGHT, 0.065),
+                Vec3::new(x, LEAF_HEIGHT * 0.5, 0.0),
+                trim,
+            );
+        }
         add(
-            Vec3::new(LEAF_WIDTH, 0.055, 0.07),
-            Vec3::new(LEAF_WIDTH / 2.0, y, 0.015),
-            rail,
+            Vec3::new(LEAF_WIDTH, 0.14, 0.065),
+            Vec3::new(LEAF_WIDTH * 0.5, 0.07, 0.0),
+            trim,
         );
-    }
-    for i in 1..=4 {
         add(
-            Vec3::new(0.025, 1.97, 0.07),
-            Vec3::new(LEAF_WIDTH * i as f32 / 5.0, 1.18, 0.015),
-            rail,
+            Vec3::new(LEAF_WIDTH, 0.12, 0.065),
+            Vec3::new(LEAF_WIDTH * 0.5, LEAF_HEIGHT - 0.06, 0.0),
+            trim,
         );
-    }
-    add(
-        Vec3::new(0.05, 0.2, 0.11),
-        Vec3::new(LEAF_WIDTH - 0.12, 1.08, 0.035),
-        hex(0xbcab80),
-    );
-    for (x, y, w) in [(0.17, 0.17, 0.14), (0.47, 0.21, 0.10)] {
+        // Lower solid crimson steel body + raised center astragal strip
         add(
-            Vec3::new(w, 0.06, 0.006),
-            Vec3::new(x, y, 0.031),
-            hex(0x645447),
+            Vec3::new(LEAF_WIDTH - 0.12, 1.38, 0.045),
+            Vec3::new(LEAF_WIDTH * 0.5, 0.78, 0.0),
+            paint,
+        );
+        add(
+            Vec3::new(0.055, 1.38, 0.06),
+            Vec3::new(LEAF_WIDTH * 0.5, 0.78, 0.0),
+            trim,
+        );
+        for y in [0.36, 0.74, 1.12, 1.46] {
+            add(
+                Vec3::new(LEAF_WIDTH - 0.08, 0.04, 0.06),
+                Vec3::new(LEAF_WIDTH * 0.5, y, 0.0),
+                trim,
+            );
+        }
+        // Upper Taiwanese iron grille bars
+        for i in 1..=6 {
+            let x = 0.10 + (LEAF_WIDTH - 0.20) * i as f32 / 7.0;
+            add(Vec3::new(0.024, 0.76, 0.024), Vec3::new(x, 1.86, 0.0), bar);
+        }
+        add(
+            Vec3::new(LEAF_WIDTH - 0.16, 0.024, 0.024),
+            Vec3::new(LEAF_WIDTH * 0.5, 1.86, 0.0),
+            bar,
+        );
+        // Brass lockbox + lever handle and brushed mail slot
+        add(
+            Vec3::new(0.09, 0.22, 0.105),
+            Vec3::new(LEAF_WIDTH - 0.15, 1.06, 0.0),
+            hex(0xc9a85c),
+        );
+        add(
+            Vec3::new(0.22, 0.055, 0.058),
+            Vec3::new(LEAF_WIDTH * 0.32, 1.02, 0.008),
+            hex(0xb8bec2),
+        );
+    } else {
+        // 臺北店面暗綠鋁框玻璃門：墨綠鋁框 + 下方防撞白鐵踢腳板 + 上半大片深色玻璃與白鐵推把
+        let frame = hex(0x244c39);
+        let accent = hex(0x1b3729);
+        for x in [0.05, LEAF_WIDTH - 0.05] {
+            add(
+                Vec3::new(0.10, LEAF_HEIGHT, 0.065),
+                Vec3::new(x, LEAF_HEIGHT * 0.5, 0.0),
+                frame,
+            );
+        }
+        add(
+            Vec3::new(LEAF_WIDTH, 0.18, 0.065),
+            Vec3::new(LEAF_WIDTH * 0.5, 0.09, 0.0),
+            accent,
+        );
+        add(
+            Vec3::new(LEAF_WIDTH, 0.12, 0.065),
+            Vec3::new(LEAF_WIDTH * 0.5, 1.02, 0.0),
+            frame,
+        );
+        add(
+            Vec3::new(LEAF_WIDTH, 0.14, 0.065),
+            Vec3::new(LEAF_WIDTH * 0.5, LEAF_HEIGHT - 0.07, 0.0),
+            frame,
+        );
+        add(
+            Vec3::new(LEAF_WIDTH - 0.16, 0.76, 0.045),
+            Vec3::new(LEAF_WIDTH * 0.5, 0.56, 0.0),
+            hex(0x7d8482),
+        );
+        add(
+            Vec3::new(LEAF_WIDTH - 0.18, 1.14, 0.022),
+            Vec3::new(LEAF_WIDTH * 0.5, 1.65, 0.0),
+            hex(0x223843),
+        );
+        add(
+            Vec3::new(LEAF_WIDTH - 0.36, 0.04, 0.095),
+            Vec3::new(LEAF_WIDTH * 0.5, 1.10, 0.015),
+            hex(0xd0d5d8),
+        );
+        add(
+            Vec3::new(0.06, 0.14, 0.095),
+            Vec3::new(LEAF_WIDTH - 0.16, 1.02, 0.0),
+            hex(0xc9a85c),
         );
     }
     mesh
@@ -589,33 +664,34 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let make = |home, meshes: &mut Assets<Mesh>| {
-        [-1.0, 1.0].map(|side| meshes.add(leaf_mesh(home, side).into_mesh()))
-    };
     let art = DoorArt {
-        meshes: [make(true, &mut meshes), make(false, &mut meshes)],
+        meshes: [
+            meshes.add(leaf_mesh(true).into_mesh()),
+            meshes.add(leaf_mesh(false).into_mesh()),
+        ],
         barricade: meshes.add(barricade_mesh().into_mesh()),
         solid: materials.add(StandardMaterial {
-            perceptual_roughness: 0.72,
-            metallic: 0.25,
+            perceptual_roughness: 0.65,
+            metallic: 0.32,
             ..default()
         }),
         faded: materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 1.0, 1.0, 0.27),
+            base_color: Color::srgba(1.0, 1.0, 1.0, 0.42),
             alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 0.72,
+            cull_mode: Some(bevy::render::render_resource::Face::Back),
+            perceptual_roughness: 0.68,
             ..default()
         }),
     };
     let mut ring = MeshBuf::default();
-    // A flat broken brass ring is readable on paving without another light.
+    // Pulsing amber threshold halo matching Web `doors.ts` (0xffb030).
     for i in 0..24 {
         let a = i as f32 * std::f32::consts::TAU / 24.0;
-        let p = Vec3::new(a.cos() * 0.94, 0.0, a.sin() * 0.94);
+        let p = Vec3::new(a.cos() * 0.96, 0.0, a.sin() * 0.96);
         ring.add(
-            &geom::cuboid(0.13, 0.012, 0.045),
+            &geom::cuboid(0.15, 0.018, 0.065),
             Mat4::from_translation(p) * Mat4::from_rotation_y(-a + std::f32::consts::FRAC_PI_2),
-            hex(0xd8b469),
+            hex(0xffb030),
         );
     }
     commands.spawn((
@@ -625,6 +701,7 @@ fn setup(
             unlit: true,
             ..default()
         })),
+        bevy::light::NotShadowCaster,
         Transform::default(),
         Visibility::Hidden,
     ));
@@ -664,7 +741,7 @@ fn show_doors(
         .filter(|chunk| chunk.lod != crate::map::Lod::Far)
         .map(|chunk| chunk.key)
         .collect();
-    let inside = world.live_bld_at(pos).map(|b| b.id);
+    let inside = world.indoor_bld_at(pos).map(|b| b.id);
     let mut close: Vec<_> = world
         .live_blds_in(pos - LIVE_RANGE, pos + LIVE_RANGE)
         .into_iter()
@@ -682,13 +759,11 @@ fn show_doors(
     close.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
     close.truncate(MAX_LIVE);
     let wanted: HashSet<_> = close.iter().map(|(id, _)| *id).collect();
-    views.0.retain(|id, pair| {
+    views.0.retain(|id, entity| {
         if wanted.contains(id) {
             true
         } else {
-            for &e in pair.iter() {
-                commands.entity(e).despawn();
-            }
+            commands.entity(*entity).despawn();
             false
         }
     });
@@ -697,30 +772,27 @@ fn show_doors(
             let b = &world.blds[id as usize];
             let is_open = obstacles.doors().is_open(id);
             let d = b.door.unwrap();
-            [-1.0, 1.0].map(|side| {
-                let mut leaf = DoorLeaf {
-                    id,
-                    side,
-                    angle: if is_open { 1.0 } else { 0.0 },
-                };
-                let tf = leaf_transform(d, &mut leaf, is_open, 0.0, inside == Some(id));
-                commands
-                    .spawn((
-                        leaf,
-                        Mesh3d(
-                            art.meshes[usize::from(b.kind != "home")][usize::from(side > 0.0)]
-                                .clone(),
-                        ),
-                        MeshMaterial3d(if visible.get(&id).copied().unwrap_or(false) {
+            let mut leaf = DoorLeaf {
+                id,
+                angle: if is_open { 1.0 } else { 0.0 },
+            };
+            let in_building = inside == Some(id);
+            let tf = leaf_transform(d, &mut leaf, is_open, 0.0, in_building);
+            commands
+                .spawn((
+                    leaf,
+                    Mesh3d(art.meshes[usize::from(b.kind != "home")].clone()),
+                    MeshMaterial3d(
+                        if visible.get(&id).copied().unwrap_or(false) && !in_building {
                             art.faded.clone()
                         } else {
                             art.solid.clone()
-                        }),
-                        tf,
-                        Visibility::default(),
-                    ))
-                    .id()
-            })
+                        },
+                    ),
+                    tf,
+                    Visibility::default(),
+                ))
+                .id()
         });
     }
     for (mut leaf, mut tf, mut mat, mut visibility) in &mut leaves {
@@ -733,7 +805,7 @@ fn show_doors(
         } else {
             Visibility::Inherited
         };
-        mat.0 = if visible.get(&leaf.id).copied().unwrap_or(false) {
+        mat.0 = if visible.get(&leaf.id).copied().unwrap_or(false) && !in_building {
             art.faded.clone()
         } else {
             art.solid.clone()
@@ -743,7 +815,7 @@ fn show_doors(
     if let Some(target) = prompt.0 {
         **visibility = Visibility::Inherited;
         tf.translation = Vec3::new(target.position.x, 0.105, target.position.y);
-        let pulse = 1.0 + (time.elapsed_secs() * 4.0).sin() * 0.04;
+        let pulse = 1.0 + (time.elapsed_secs() * 4.0).sin() * 0.06;
         tf.scale = Vec3::splat(pulse);
     } else {
         **visibility = Visibility::Hidden;
@@ -769,7 +841,7 @@ fn show_barricades(
     >,
 ) {
     let world = obstacles.world();
-    let inside = world.live_bld_at(player.translation.xz()).map(|b| b.id);
+    let inside = world.indoor_bld_at(player.translation.xz()).map(|b| b.id);
     let faded: HashSet<_> = walls.iter().filter(|w| w.faded).map(|w| w.id).collect();
     let wanted: HashSet<_> = doors
         .0
@@ -791,12 +863,12 @@ fn show_barricades(
             .with_rotation(Quat::from_rotation_y(door.n.x.atan2(door.n.y)))
             .with_scale(Vec3::new(
                 1.0,
-                if inside == Some(id) { 0.32 } else { 1.0 },
+                if inside == Some(id) { 0.88 } else { 1.0 },
                 1.0,
             ))
     };
     let material = |id| {
-        if faded.contains(&id) {
+        if faded.contains(&id) && inside != Some(id) {
             art.faded.clone()
         } else {
             art.solid.clone()
@@ -824,12 +896,17 @@ fn leaf_transform(door: Door, leaf: &mut DoorLeaf, open: bool, dt: f32, inside: 
     let wanted = if open { 1.0 } else { 0.0 };
     leaf.angle += (wanted - leaf.angle).clamp(-dt * 2.5, dt * 2.5);
     let eased = leaf.angle * leaf.angle * (3.0 - 2.0 * leaf.angle);
-    let hinge = door.p + door.tangent() * leaf.side * LEAF_WIDTH;
+    let hinge = door.p - door.tangent() * (LEAF_WIDTH * 0.5);
+    let sy = if inside {
+        if open { 0.72 } else { 0.88 }
+    } else {
+        1.0
+    };
     Transform::from_xyz(hinge.x, 0.0, hinge.y)
         .with_rotation(Quat::from_rotation_y(
-            door.n.x.atan2(door.n.y) + leaf.side * eased * 1.75,
+            door.n.x.atan2(door.n.y) - eased * 1.62,
         ))
-        .with_scale(Vec3::new(1.0, if inside { 0.32 } else { 1.0 }, 1.0))
+        .with_scale(Vec3::new(1.0, sy, 1.0))
 }
 
 #[cfg(test)]
@@ -923,14 +1000,10 @@ mod tests {
             p: Vec2::ZERO,
             n: Vec2::Y,
         };
-        for side in [-1.0, 1.0] {
-            let mesh = leaf_mesh(true, side);
-            assert!(mesh.vcount() <= 300);
-            let mut leaf = DoorLeaf {
-                id: 0,
-                side,
-                angle: 1.0,
-            };
+        for home in [true, false] {
+            let mesh = leaf_mesh(home);
+            assert!(mesh.vcount() <= 460, "leaf vertex count: {}", mesh.vcount());
+            let mut leaf = DoorLeaf { id: 0, angle: 1.0 };
             let tf = leaf_transform(door, &mut leaf, true, 0.0, false).to_matrix();
             for p in &mesh.pos {
                 let p = tf.transform_point3(Vec3::from(*p));
@@ -1187,5 +1260,24 @@ mod tests {
             "missing-tool denial must not sound like successful construction"
         );
         assert_eq!(app.world().resource::<Inventory>().count("plank"), 2);
+    }
+
+    #[test]
+    fn leaf_transform_swings_outward_and_stays_readable_indoors() {
+        let door = Door {
+            p: Vec2::ZERO,
+            n: Vec2::Y,
+        };
+        let mut leaf = DoorLeaf { id: 0, angle: 1.0 };
+        let tf_closed_inside = leaf_transform(door, &mut leaf, false, 0.0, true);
+        assert!(tf_closed_inside.scale.y >= 0.70);
+        let mut open_leaf = DoorLeaf { id: 0, angle: 1.0 };
+        let tf_open = leaf_transform(door, &mut open_leaf, true, 0.0, true);
+        assert!(tf_open.scale.y >= 0.70);
+        let tip = tf_open.transform_point(Vec3::new(LEAF_WIDTH, 1.0, 0.0));
+        assert!(
+            tip.z > 0.5,
+            "open door leaf must swing outward along +door.n: {tip:?}"
+        );
     }
 }

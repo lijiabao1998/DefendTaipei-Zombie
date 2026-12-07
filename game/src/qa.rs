@@ -1540,7 +1540,12 @@ impl Plugin for QaPlugin {
                 },
                 finished: false,
             })
-            .add_systems(Last, drive.after(crate::save::service_requests));
+            .add_systems(
+                Last,
+                drive
+                    .after(crate::save::service_requests)
+                    .run_if(crate::boot::done),
+            );
     }
 }
 
@@ -2549,7 +2554,7 @@ fn enter_stage(world: &mut World, run: &mut QaRun, stage: &Stage) -> Result<(), 
     Ok(())
 }
 
-fn move_view(world: &mut World, position: Vec2, zoom: f32) -> Result<(), String> {
+pub(crate) fn move_view(world: &mut World, position: Vec2, zoom: f32) -> Result<(), String> {
     let mut query = world.query_filtered::<&mut Transform, With<Player>>();
     let mut player = query.iter_mut(world).next().ok_or("Player did not spawn")?;
     player.translation.x = position.x;
@@ -2561,7 +2566,7 @@ fn move_view(world: &mut World, position: Vec2, zoom: f32) -> Result<(), String>
 /// Put the actual player on the far sidewalk, looking across the carriageway.
 /// A merely walkable point can still put a roof or tree crown in front of the
 /// camera; that would produce a valid image without useful pavement evidence.
-fn street_view(data: &crate::map::WorldData) -> Option<(Vec2, crate::map::ChunkKey)> {
+pub(crate) fn street_view(data: &crate::map::WorldData) -> Option<(Vec2, crate::map::ChunkKey)> {
     let camera = Vec2::ONE.normalize();
     let mut candidates = Vec::new();
     for road in data
@@ -5762,7 +5767,13 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
             world.resource::<State<GameFlow>>().get()
         ));
     }
-    if run.waiting_capture || run.frame < SETTLE_FRAMES || !flow_matches(world, stage.flow) {
+    if run.waiting_capture
+        || run.frame < SETTLE_FRAMES
+        || !flow_matches(world, stage.flow)
+        || world
+            .get_resource::<crate::ui::loading::LoadingScreen>()
+            .is_some_and(crate::ui::loading::LoadingScreen::visible)
+    {
         return Ok(());
     }
     if let Some(error) = &world.resource::<SaveStatus>().error {

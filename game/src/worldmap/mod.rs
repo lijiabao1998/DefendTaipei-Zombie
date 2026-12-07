@@ -109,6 +109,11 @@ impl MapProgress {
         before != self.revealed.len()
     }
 
+    /// Courier / street-wise roles start with the Wanhua core revealed.
+    pub fn reveal_wanhua_core(&mut self) {
+        self.revealed.extend(0..11200);
+    }
+
     pub fn add_note(&mut self, p: Vec2, kind: NoteKind) -> bool {
         if cell_of(p).is_none() || self.notes.len() >= MAX_NOTES {
             return false;
@@ -393,10 +398,15 @@ impl Plugin for WorldMapPlugin {
                 Update,
                 (close_for_panels, input).chain().in_set(MapInputSet),
             )
-            .add_systems(PostUpdate, discover.before(render::render))
             .add_systems(
                 PostUpdate,
-                render::render.before(bevy::ui::UiSystems::Prepare),
+                discover.before(render::render).run_if(crate::boot::done),
+            )
+            .add_systems(
+                PostUpdate,
+                render::render
+                    .in_set(crate::ui::UiBuildSet)
+                    .run_if(crate::boot::done),
             );
     }
 }
@@ -416,6 +426,7 @@ fn close_for_panels(
 fn discover(
     flow: Res<State<GameFlow>>,
     mut starts: MessageReader<StartGame>,
+    selected: Option<Res<crate::roles::SelectedRole>>,
     player: Query<&Transform, With<Player>>,
     mut progress: ResMut<MapProgress>,
     mut last: Local<Option<Vec2>>,
@@ -423,6 +434,9 @@ fn discover(
 ) {
     if starts.read().count() > 0 {
         *progress = MapProgress::default();
+        if selected.is_some_and(|s| s.role().skills.streets) {
+            progress.reveal_wanhua_core();
+        }
         *last = None;
         view.tool = MapTool::Pan;
     }

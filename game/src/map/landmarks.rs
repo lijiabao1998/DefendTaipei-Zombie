@@ -1279,10 +1279,17 @@ pub struct LandmarkPlugin;
 
 impl Plugin for LandmarkPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_landmarks)
-            // the city's window glow exists once Startup has run
-            .add_systems(PostStartup, spawn_lit_windows)
-            .add_systems(PostUpdate, cut_landmarks);
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            app.add_systems(
+                crate::boot::BootStage::Landmarks,
+                (spawn_landmarks, spawn_lit_windows).chain(),
+            );
+        } else {
+            app.add_systems(Startup, spawn_landmarks)
+                // the city's window glow exists once Startup has run
+                .add_systems(PostStartup, spawn_lit_windows);
+        }
+        app.add_systems(PostUpdate, cut_landmarks.run_if(crate::boot::done));
     }
 }
 

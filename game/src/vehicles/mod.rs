@@ -44,8 +44,20 @@ pub enum VehicleAction {
 pub struct VehiclePlugin;
 impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VehicleFleet>()
-            .init_resource::<VehicleRuntime>()
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
+        if app.world().contains_resource::<crate::boot::BootEnabled>() {
+            // Planned from the world once its thread is done; empty until then.
+            app.insert_resource(VehicleFleet {
+                vehicles: Vec::new(),
+                current: None,
+            })
+            .add_systems(stage, |mut commands: Commands| {
+                commands.insert_resource(VehicleFleet::planned(crate::map::world()));
+            });
+        } else {
+            app.init_resource::<VehicleFleet>();
+        }
+        app.init_resource::<VehicleRuntime>()
             .init_resource::<visual::VehicleArt>()
             .add_message::<VehicleAction>()
             .configure_sets(
@@ -54,18 +66,28 @@ impl Plugin for VehiclePlugin {
                     .after(crate::player::MoveSet)
                     .before(crate::combat::CombatSet),
             )
-            .add_systems(Startup, (visual::setup_art, ui::spawn))
-            .add_systems(OnEnter(GameFlow::Prologue), reset_fleet)
-            .add_systems(PreUpdate, clear_loaded_transients)
+            .add_systems(stage, visual::setup_art)
+            .add_systems(Startup, ui::spawn)
+            .add_systems(
+                OnEnter(GameFlow::Prologue),
+                reset_fleet.before(crate::worldplay::NewRunSet),
+            )
+            .add_systems(PreUpdate, clear_loaded_transients.run_if(crate::boot::done))
             .add_systems(Update, tick.in_set(VehicleSet))
             .add_systems(Update, apply_actions.after(crate::worldplay::WorldSet))
             .add_systems(Update, ui::button_actions.before(crate::input::InputSet))
             .add_systems(
                 PostUpdate,
-                (visual::sync_visuals, ui::update)
+                visual::sync_visuals
                     .before(TransformSystems::Propagate)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-                    .before(bevy::ui::UiSystems::Prepare),
+                    .run_if(crate::boot::done),
+            )
+            .add_systems(
+                PostUpdate,
+                ui::update
+                    .in_set(crate::ui::UiBuildSet)
+                    .run_if(crate::boot::done),
             );
     }
 }
@@ -82,7 +104,7 @@ fn clear_loaded_transients(
     fleet.publish_colliders(&obstacles);
 }
 
-fn reset_fleet(
+pub(crate) fn reset_fleet(
     mut fleet: ResMut<VehicleFleet>,
     mut runtime: ResMut<VehicleRuntime>,
     selected: Res<SelectedRole>,
@@ -91,7 +113,7 @@ fn reset_fleet(
     *fleet = VehicleFleet::default();
     *runtime = VehicleRuntime::default();
     fleet.publish_colliders(&obstacles);
-    if selected.role().id == "courier" {
+    if selected.role().spawn == crate::roles::Spawn::Scooter {
         let start = crate::map::world().spawn;
         let mut rng = crate::map::data::Park(125977);
         'search: for radius in [1.4, 2.5, 4.0, 6.0, 9.0, 12.0] {

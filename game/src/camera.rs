@@ -38,7 +38,8 @@ impl Plugin for CameraPlugin {
                 PostUpdate,
                 (wheel_zoom, fit_projection, follow_player)
                     .chain()
-                    .before(TransformSystems::Propagate),
+                    .before(TransformSystems::Propagate)
+                    .run_if(crate::boot::started),
             );
     }
 }

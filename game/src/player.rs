@@ -46,9 +46,10 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::People);
         app.init_resource::<MoveInput>()
             .configure_sets(Update, MoveSet.after(crate::game_flow::FlowSet))
-            .add_systems(Startup, spawn_player)
+            .add_systems(stage, spawn_player)
             .add_systems(
                 Update,
                 (keyboard_input, move_player).chain().in_set(MoveSet),

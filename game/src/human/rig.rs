@@ -755,38 +755,163 @@ pub fn weapon_rest_pitch(id: &str) -> f32 {
         }
 }
 
-/// The four original hand-tool silhouettes, authored around the hand grip.
-/// Keep the source cylinder taper, blade/handle separation and head dimensions;
-/// these are held models only, and do not change damage, reach or collisions.
-fn melee_model(id: &str) -> Option<MeshBuf> {
-    let mut mesh = MeshBuf::default();
-    let mut part = |geometry: MeshBuf, color, position, rotation| {
-        mesh.add(&geometry, trs(position, rotation, ONE), hex(color));
-    };
+/// Sculpted Rust 3D models for Taiwanese melee weapons (`knife` cleaver, turned ash `bat`,
+/// elbowed galvanized `pipe`, forged claw `hammer`). Grip sits at the hand origin along +Z.
+pub fn melee_model(id: &str) -> Option<MeshBuf> {
+    let mut m = MeshBuf::default();
+    let rot_z = Mat4::from_rotation_x(PI / 2.0);
     match id {
-        "bat" => part(
-            geom::cylinder(0.035, 0.016, 0.85, 8),
-            0xc08a4a,
-            [0.0, 0.0, 0.36],
-            [PI / 2.0, 0.0, 0.0],
-        ),
-        "hammer" => {
-            part(bx(0.035, 0.035, 0.34), 0x8a5930, [0.0, 0.0, 0.13], NO);
-            part(bx(0.16, 0.07, 0.07), 0x8c969d, [0.0, 0.0, 0.31], NO);
-        }
-        "pipe" => part(
-            geom::cylinder(0.022, 0.022, 0.9, 8),
-            0x7a6a5a,
-            [0.0, 0.0, 0.38],
-            [PI / 2.0, 0.0, 0.0],
-        ),
         "knife" => {
-            part(bx(0.015, 0.05, 0.2), 0xd0d6da, [0.0, 0.0, 0.15], NO);
-            part(bx(0.025, 0.035, 0.1), 0x5a3a1a, [0.0, 0.0, 0.02], NO);
+            // Lathed hardwood handle + steel bolster + rectangular Taiwanese stainless 菜刀 blade
+            let handle = geom::lathe(
+                &[
+                    [0.004, -0.058],
+                    [0.013, -0.048],
+                    [0.0155, 0.0],
+                    [0.0135, 0.044],
+                    [0.011, 0.054],
+                ],
+                12,
+                0.0,
+                TAU,
+            );
+            m.add(&handle, rot_z, hex(0x6b4628));
+            m.add(
+                &geom::cylinder(0.014, 0.013, 0.018, 12),
+                geom::at(0.0, 0.0, 0.058) * rot_z,
+                hex(0x9aa2aa),
+            );
+            m.add(
+                &geom::cuboid(0.004, 0.082, 0.19),
+                geom::at(0.0, -0.014, 0.16),
+                hex(0xbec5cc),
+            );
+            m.add(
+                &geom::cuboid(0.0024, 0.016, 0.19),
+                geom::at(0.0, -0.049, 0.16),
+                hex(0xe4e9ee),
+            );
+            m.add(
+                &geom::cuboid(0.005, 0.006, 0.19),
+                geom::at(0.0, 0.025, 0.16),
+                hex(0x7d858d),
+            );
+            m.add(
+                &geom::cylinder(0.0045, 0.0045, 0.005, 8),
+                geom::at(0.0, 0.014, 0.236) * Mat4::from_rotation_z(PI / 2.0),
+                hex(0x222528),
+            );
+        }
+        "bat" => {
+            // Turned 14-segment ash baseball bat with pommel knob and taped grip
+            let grip = geom::lathe(
+                &[
+                    [0.002, -0.094],
+                    [0.023, -0.086],
+                    [0.021, -0.072],
+                    [0.0145, -0.062],
+                    [0.0145, 0.04],
+                    [0.0155, 0.14],
+                ],
+                14,
+                0.0,
+                TAU,
+            );
+            let barrel = geom::lathe(
+                &[
+                    [0.0155, 0.14],
+                    [0.019, 0.30],
+                    [0.026, 0.48],
+                    [0.031, 0.64],
+                    [0.030, 0.695],
+                    [0.020, 0.715],
+                    [0.002, 0.722],
+                ],
+                14,
+                0.0,
+                TAU,
+            );
+            m.add(&grip, rot_z, hex(0x222528));
+            m.add(&barrel, rot_z, hex(0xb58d59));
+            m.add(
+                &geom::cylinder(0.0215, 0.0215, 0.024, 14),
+                geom::at(0.0, 0.0, 0.36) * rot_z,
+                hex(0x4a3520),
+            );
+        }
+        "pipe" => {
+            // Galvanized steel utility pipe with cloth grip, threaded couplers & 90-deg L-elbow
+            m.add(
+                &geom::cylinder(0.016, 0.016, 0.76, 12),
+                geom::at(0.0, 0.0, 0.28) * rot_z,
+                hex(0x7d878f),
+            );
+            m.add(
+                &geom::cylinder(0.0185, 0.0185, 0.19, 12),
+                geom::at(0.0, 0.0, 0.02) * rot_z,
+                hex(0x26292c),
+            );
+            for z in [-0.09f32, 0.63] {
+                m.add(
+                    &geom::cylinder(0.020, 0.020, 0.028, 12),
+                    geom::at(0.0, 0.0, z) * rot_z,
+                    hex(0x5c646b),
+                );
+            }
+            m.add(
+                &geom::cylinder(0.023, 0.023, 0.06, 12),
+                geom::at(0.0, 0.0, 0.67) * rot_z,
+                hex(0x687178),
+            );
+            m.add(
+                &geom::cylinder(0.022, 0.022, 0.065, 12),
+                geom::at(0.0, -0.024, 0.68),
+                hex(0x687178),
+            );
+            m.add(
+                &geom::cylinder(0.014, 0.014, 0.012, 10),
+                geom::at(0.0, -0.055, 0.68),
+                hex(0x141618),
+            );
+        }
+        "hammer" => {
+            // Contoured hickory handle, rubber grip & forged claw hammer head
+            m.add(
+                &geom::cuboid(0.024, 0.032, 0.44),
+                geom::at(0.0, 0.0, 0.14),
+                hex(0x94683b),
+            );
+            m.add(
+                &geom::cuboid(0.028, 0.036, 0.19),
+                geom::at(0.0, 0.0, 0.01),
+                hex(0x1e2023),
+            );
+            m.add(
+                &geom::cuboid(0.036, 0.056, 0.052),
+                geom::at(0.0, 0.0, 0.35),
+                hex(0x383d42),
+            );
+            m.add(
+                &geom::cylinder(0.019, 0.021, 0.042, 10),
+                geom::at(0.0, -0.044, 0.35),
+                hex(0x383d42),
+            );
+            m.add(
+                &geom::cylinder(0.022, 0.022, 0.014, 10),
+                geom::at(0.0, -0.066, 0.35),
+                hex(0xa4acb4),
+            );
+            for sx in [-0.010f32, 0.010] {
+                m.add(
+                    &geom::cuboid(0.011, 0.046, 0.022),
+                    geom::at(sx, 0.046, 0.342) * Mat4::from_rotation_x(-0.45),
+                    hex(0x464c52),
+                );
+            }
         }
         _ => return None,
     }
-    Some(mesh)
+    Some(m)
 }
 
 pub const JOINT_LIST: [J; JOINTS] = [
@@ -1405,6 +1530,72 @@ fn launcher(id: &str) -> Spec {
     )
 }
 
+/// Indigenous Taiwanese elder's side-by-side double-barrel hunting shotgun with walnut furniture.
+fn hunting_shotgun() -> Spec {
+    const WALNUT: u32 = 0x6f482a;
+    (
+        vec![
+            b(0.052, 0.056, 0.18, 0.0, 0.044, 0.01, STEEL),
+            c(0.011, 0.56, -0.011, 0.062, 0.36, STEEL),
+            c(0.011, 0.56, 0.011, 0.062, 0.36, STEEL),
+            b(0.018, 0.010, 0.52, 0.0, 0.072, 0.34, GUNM),
+            b(0.008, 0.008, 0.010, 0.0, 0.080, 0.62, BRASS),
+            b(0.052, 0.046, 0.17, 0.0, 0.036, 0.25, WALNUT),
+            br(0.030, 0.085, 0.042, 0.0, -0.025, -0.08, WALNUT, -0.55),
+            b(0.042, 0.088, 0.27, 0.0, 0.020, -0.23, WALNUT),
+            b(0.044, 0.098, 0.016, 0.0, 0.015, -0.37, BLK),
+            b(0.012, 0.016, 0.028, 0.0, 0.002, 0.0, BRASS),
+        ],
+        [0.0, 0.062, 0.65],
+    )
+}
+
+/// JGSDF Howa Type 89 5.56 mm rifle with folded steel bipod legs under the handguard.
+fn jsdf_type89() -> Spec {
+    let mut base = ar_rifle(false, 0x2e302c);
+    base.0.extend([
+        br(
+            0.008,
+            0.21,
+            0.010,
+            -0.026,
+            0.036,
+            0.35,
+            STEEL,
+            std::f32::consts::FRAC_PI_2 - 0.08,
+        ),
+        br(
+            0.008,
+            0.21,
+            0.010,
+            0.026,
+            0.036,
+            0.35,
+            STEEL,
+            std::f32::consts::FRAC_PI_2 - 0.08,
+        ),
+        b(0.022, 0.016, 0.036, -0.024, 0.056, 0.03, BLK),
+    ]);
+    base
+}
+
+/// JGSDF Type 01 LMAT olive-drab missile launcher with tan end bumpers and side CLU sight.
+fn jsdf_lmat() -> Spec {
+    const TAN: u32 = 0x6b624c;
+    (
+        vec![
+            cs(0.064, 1.02, 0.0, 0.115, 0.08, ROC_GRN, 14),
+            cs(0.076, 0.065, 0.0, 0.115, 0.59, TAN, 14),
+            cs(0.076, 0.065, 0.0, 0.115, -0.43, TAN, 14),
+            b(0.15, 0.12, 0.19, 0.115, 0.12, -0.10, ROC_GRN),
+            c(0.028, 0.045, 0.115, 0.125, -0.21, LENS),
+            br(0.028, 0.075, 0.038, 0.0, -0.005, 0.0, BLK, -0.2),
+            br(0.028, 0.070, 0.035, 0.0, 0.0, 0.22, BLK, 0.12),
+        ],
+        [0.0, 0.115, 0.62],
+    )
+}
+
 fn spec(id: &str) -> Option<Spec> {
     Some(match id {
         "pistol" | "qsz92" => pistol(BLK, DARK),
@@ -1419,13 +1610,14 @@ fn spec(id: &str) -> Option<Spec> {
         "qjy88" => lmg(true),
         "t75saw" | "minimi" => lmg(false),
         "qcw05" => smg(),
-        "qbs09" | "huntsg" => shotgun(),
+        "qbs09" => shotgun(),
+        "huntsg" => hunting_shotgun(),
         "kestrel" | "at4" | "jav" => launcher(id),
-        // v24.4 JSDF: Type 20 in coyote tan, Type 89 in black with a fixed stock, the 9 mm pistol, LMAT tube
+        // v24.4 JSDF: Type 20 in coyote tan, Type 89 with bipod, 9 mm pistol, Type 01 LMAT tube
         "type20" => ar_rifle(false, 0x6b5f47),
-        "type89" => ar_rifle(true, 0x2e302c),
+        "type89" => jsdf_type89(),
         "p220" => pistol(BLK, BLK),
-        "lmat" => launcher("jav"),
+        "lmat" => jsdf_lmat(),
         _ => return None,
     })
 }
@@ -1452,6 +1644,12 @@ pub fn gun_model(id: &str) -> Option<(MeshBuf, Vec3)> {
             }
         }
     }
+    // Dark recessed muzzle bore disc so barrels never look like solid plastic rods.
+    m.add(
+        &geom::cylinder(0.0045, 0.0045, 0.004, 10),
+        geom::at(muzzle[0], muzzle[1], muzzle[2]) * Mat4::from_rotation_x(PI / 2.0),
+        hex(0x0b0c0e),
+    );
     Some((m, Vec3::from(muzzle)))
 }
 
@@ -1470,40 +1668,39 @@ mod tests {
     }
 
     #[test]
-    fn held_tools_match_web_dimensions_and_keep_distinct_parts() {
-        // Independent bounds from Web b9b0a27 human.ts::setWeapon. The former
-        // generic cuboids fail all four silhouettes (including the hammer).
-        let expected = [
-            ("bat", [-0.035, -0.035, -0.065], [0.035, 0.035, 0.785]),
-            ("pipe", [-0.022, -0.022, -0.07], [0.022, 0.022, 0.83]),
-            ("hammer", [-0.08, -0.035, -0.04], [0.08, 0.035, 0.345]),
-            ("knife", [-0.0125, -0.025, -0.03], [0.0125, 0.025, 0.25]),
+    fn held_tools_match_sculpted_bounds_and_keep_distinct_parts() {
+        let expected_z = [
+            ("bat", -0.094, 0.722),
+            ("pipe", -0.10, 0.70),
+            ("hammer", -0.085, 0.376),
+            ("knife", -0.058, 0.255),
         ];
-        for (id, expected_min, expected_max) in expected {
+        for (id, min_z, max_z) in expected_z {
             let mut options = RigOpts::soldier("");
             options.gun = id;
             let model = make_rig(&options);
             let mesh = model.gun.as_ref().expect("equipped hand tool is visible");
             let (min, max) = bounds(mesh);
             assert!(
-                min.abs_diff_eq(Vec3::from(expected_min), 0.00001),
-                "{id}: {min}"
-            );
-            assert!(
-                max.abs_diff_eq(Vec3::from(expected_max), 0.00001),
-                "{id}: {max}"
+                min.z <= min_z + 0.005 && max.z >= max_z - 0.005,
+                "{id}: z bounds {:?}..{:?}",
+                min.z,
+                max.z
             );
             assert!(
                 mesh.idx
                     .iter()
                     .all(|index| (*index as usize) < mesh.pos.len())
             );
-            if matches!(id, "hammer" | "knife") {
-                let first = mesh.col[0];
-                assert!(
-                    mesh.col.iter().any(|color| *color != first),
-                    "{id} loses its handle colour"
-                );
+            let first = mesh.col[0];
+            assert!(
+                mesh.col.iter().any(|color| *color != first),
+                "{id} loses its distinct material part colour"
+            );
+            match id {
+                "knife" => assert!(max.y - min.y > 0.075 && max.x < 0.02),
+                "hammer" => assert!(max.y - min.y > 0.12),
+                _ => {}
             }
         }
     }

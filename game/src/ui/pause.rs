@@ -348,7 +348,10 @@ pub(super) fn place_pause(
     }
     for (mut node, mut text) in &mut setting_buttons {
         place(&mut node, layout.settings);
-        text.0 = tr(*lang, "設定", "Settings").to_owned();
+        let next = tr(*lang, "設定", "Settings");
+        if text.0 != next {
+            text.0 = next.to_owned();
+        }
     }
     for (mut node, mut text) in &mut status {
         place(&mut node, layout.status);

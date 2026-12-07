@@ -336,7 +336,9 @@ pub fn plan_room(world: &WorldData, b: &Bld) -> Vec<Fixture> {
     let mut has_legacy = false;
     for (slot, &kind) in kinds.iter().enumerate().take(MAX_ROOM_FIXTURES) {
         let size = kind.size();
-        let mut candidates = Vec::new();
+        // Every spot is scored first; a fixture (with its id and labels) is
+        // only made for the spots tried, best first, until one fits.
+        let mut candidates: Vec<(f32, Vec2, Vec2)> = Vec::new();
         for side in [-1.0_f32, 1.0] {
             let bound = if side < 0.0 { -left } else { right };
             let min_x = 1.02 + size.z * 0.5;
@@ -352,39 +354,43 @@ pub fn plan_room(world: &WorldData, b: &Bld) -> Vec<Fixture> {
                 while v <= last_v {
                     let pos = door.p + u * x + inward * v;
                     let front = u * -side;
-                    let (label_zh, label_en) = kind.labels();
-                    let loot = kind.loot();
-                    let id = if loot.is_some() && !has_legacy {
-                        format!("c{}", b.id)
-                    } else {
-                        format!("x{}_{}", b.id, slot)
-                    };
-                    let fixture = Fixture {
-                        id,
-                        building: b.id,
-                        pos,
-                        approach: pos + front * (size.z * 0.5 + FRONT_CLEARANCE),
-                        front,
-                        kind,
-                        loot,
-                        label_zh,
-                        label_en,
-                    };
                     let preferred_side = if slot % 2 == 0 { -1.0 } else { 1.0 };
                     let preferred_depth = 2.4 + (slot / 2) as f32 * 2.5;
                     let score = (v - preferred_depth).abs()
                         + if side == preferred_side { 0.0 } else { 1.4 }
                         + xi as f32 * 0.28;
-                    candidates.push((score, fixture));
+                    candidates.push((score, pos, front));
                     v += 0.65;
                 }
             }
         }
+        // stable: equal scores keep the order they were found in
         candidates.sort_by(|a, z| a.0.total_cmp(&z.0));
-        if let Some((_, fixture)) = candidates
-            .into_iter()
-            .find(|(_, f)| fits(world, b, f, &out))
-        {
+        let (label_zh, label_en) = kind.labels();
+        let loot = kind.loot();
+        let id = if loot.is_some() && !has_legacy {
+            format!("c{}", b.id)
+        } else {
+            format!("x{}_{}", b.id, slot)
+        };
+        let mut fixture = Fixture {
+            id,
+            building: b.id,
+            pos: Vec2::ZERO,
+            approach: Vec2::ZERO,
+            front: Vec2::ZERO,
+            kind,
+            loot,
+            label_zh,
+            label_en,
+        };
+        let found = candidates.into_iter().any(|(_, pos, front)| {
+            fixture.pos = pos;
+            fixture.approach = pos + front * (size.z * 0.5 + FRONT_CLEARANCE);
+            fixture.front = front;
+            fits(world, b, &fixture, &out)
+        });
+        if found {
             has_legacy |= fixture.loot.is_some();
             out.push(fixture);
         }
@@ -395,7 +401,18 @@ pub fn plan_room(world: &WorldData, b: &Bld) -> Vec<Fixture> {
 /// Add static solid furniture to exactly the collision index used by players,
 /// civilians, soldiers, melee and height-aware firearm rays.
 pub fn install(w: &mut WorldData) {
-    let fixtures: Vec<_> = w.blds.iter().flat_map(|b| plan_room(w, b)).collect();
+    let total = w.blds.len();
+    let fixtures: Vec<_> = w
+        .blds
+        .iter()
+        .enumerate()
+        .flat_map(|(i, b)| {
+            if i % 64 == 0 {
+                crate::boot::world_part(i, total);
+            }
+            plan_room(w, b)
+        })
+        .collect();
     w.interior_seg_start = w.segs.len();
     for fixture in &fixtures {
         for segment in fixture.segments() {
@@ -989,8 +1006,9 @@ pub struct InteriorPlugin;
 
 impl Plugin for InteriorPlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<InteriorTimer>()
-            .add_systems(Startup, setup)
+            .add_systems(stage, setup)
             .add_systems(Update, stream.after(crate::worldplay::WorldSet));
     }
 }

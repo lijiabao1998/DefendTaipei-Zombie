@@ -275,7 +275,12 @@ impl Plugin for WorldQaPlugin {
                 },
             })
             .add_systems(PostUpdate, observe_broadcasts)
-            .add_systems(Last, drive.after(crate::save::service_requests));
+            .add_systems(
+                Last,
+                drive
+                    .after(crate::save::service_requests)
+                    .run_if(crate::boot::done),
+            );
     }
 }
 
@@ -438,6 +443,12 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             if lang == Language::ZhTw { "zh" } else { "en" },
             KINDS[kind]
         );
+    }
+    if world
+        .get_resource::<crate::ui::loading::LoadingScreen>()
+        .is_some_and(crate::ui::loading::LoadingScreen::visible)
+    {
+        return Ok(());
     }
     run.frames += 1;
     if run.frames > 1800 {

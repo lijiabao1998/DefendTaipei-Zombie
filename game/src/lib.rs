@@ -8,6 +8,7 @@ use bevy::{prelude::*, window::WindowMode};
 mod audio;
 #[cfg(not(target_os = "android"))]
 mod audio_qa;
+pub mod boot;
 mod camera;
 pub mod chunk;
 mod city;
@@ -37,6 +38,8 @@ pub mod performance;
 mod player;
 #[cfg(not(target_os = "android"))]
 mod qa;
+#[cfg(not(target_os = "android"))]
+mod qa_backdrops;
 pub mod reclaim_street;
 pub mod remnant;
 pub mod rescue;
@@ -81,6 +84,8 @@ pub fn run() {
         world_lore::WORLD_REVISION,
         world_lore::SAVE_VERSION
     );
+    boot::mark_launch();
+    map::begin_world_build();
 
     let window = Window {
         title: "保衛台北：屍城 / Defend Taipei: Zombie".into(),
@@ -126,6 +131,7 @@ pub fn run() {
     };
     let mut app = App::new();
     app.add_plugins(plugins)
+        .add_plugins(boot::BootPlugin)
         .insert_resource(ClearColor(Color::srgb(0.08, 0.075, 0.07)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.81, 0.89, 1.0),
@@ -180,6 +186,7 @@ pub fn run() {
             map::temple::TemplePlugin,
             map::landmarks::LandmarkPlugin,
             map::huaxi::HuaxiPlugin,
+            map::taipei_paving::TaipeiPavingPlugin,
             endings::EndingsPlugin,
         ));
     #[cfg(not(target_os = "android"))]
@@ -192,7 +199,11 @@ pub fn run() {
         app.world_mut()
             .resource_mut::<outbreak::OutbreakDirector>()
             .enabled = false;
-        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_OUTBREAK_QA").is_some_and(|value| value == "1") {
+        if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_QA_BACKDROPS").is_some() {
+            app.add_plugins(qa_backdrops::BackdropPlugin);
+        } else if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_OUTBREAK_QA")
+            .is_some_and(|value| value == "1")
+        {
             app.add_plugins(outbreak_qa::OutbreakQaPlugin);
         } else if std::env::var_os("DEFEND_TAIPEI_ZOMBIE_WORLD_QA")
             .is_some_and(|value| value == "1")

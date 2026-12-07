@@ -418,7 +418,8 @@ pub struct WreckagePlugin;
 
 impl Plugin for WreckagePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_wreckage);
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
+        app.add_systems(stage, spawn_wreckage);
     }
 }
 

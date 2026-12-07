@@ -261,10 +261,11 @@ pub struct AtmospherePlugin;
 
 impl Plugin for AtmospherePlugin {
     fn build(&self, app: &mut App) {
+        let stage = crate::boot::stage(app, crate::boot::BootStage::Streets);
         app.init_resource::<AtmosphereState>()
             .init_resource::<AtmosphereTimers>()
             .init_resource::<super::street::furnishings::SignalPhase>()
-            .add_systems(Startup, setup)
+            .add_systems(stage, setup)
             .add_systems(
                 Update,
                 (

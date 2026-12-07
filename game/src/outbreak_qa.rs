@@ -155,7 +155,12 @@ impl Plugin for OutbreakQaPlugin {
                 ..default()
             },
         })
-        .add_systems(Last, drive.after(crate::save::service_requests));
+        .add_systems(
+            Last,
+            drive
+                .after(crate::save::service_requests)
+                .run_if(crate::boot::done),
+        );
     }
 }
 
@@ -224,16 +229,15 @@ fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Re
         let obstacles = world.resource::<crate::map::Obstacles>();
         let mut director = world.resource::<OutbreakDirector>().next_id;
         for (i, kind) in kinds.iter().enumerate() {
-            let mut placed = None;
-            for t in 0..24 {
+            let candidate = |t: usize| {
                 let a = (i as f32 * 2.399 + t as f32 * 0.7).rem_euclid(std::f32::consts::TAU);
                 let r = radius.0 + (radius.1 - radius.0) * ((i * 7 + t) % 10) as f32 / 10.0;
-                let p = here + Vec2::from_angle(a) * r;
-                if !obstacles.blocked(p, 0.6) {
-                    placed = Some(p);
-                    break;
-                }
-            }
+                here + Vec2::from_angle(a) * r
+            };
+            let placed = (0..24)
+                .map(candidate)
+                .find(|p| !obstacles.blocked(*p, 0.6) && obstacles.los_static(here, *p))
+                .or_else(|| (0..24).map(candidate).find(|p| !obstacles.blocked(*p, 0.6)));
             if let Some(p) = placed {
                 let face = (here - p).to_angle();
                 commands_queue.push(outbreak::new_infected(director, *kind, p, face));
@@ -255,7 +259,7 @@ fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Re
 }
 
 /// Moves the survivor onto open street 60–110 m from the shelter, where the
-/// director is allowed to fill the neighbourhood.
+/// director is allowed to fill the neighbourhood and no militia patrol camps on top of the horde.
 fn step_outside(world: &mut World) -> Result<(), String> {
     let here = player_pos(world).ok_or("No player")?;
     let home = world
@@ -263,14 +267,61 @@ fn step_outside(world: &mut World) -> Result<(), String> {
         .home
         .map(Vec2::from_array)
         .unwrap_or(here);
+    let militia: Vec<Vec2> = world
+        .query_filtered::<&crate::combat::Enemy, Without<Infected>>()
+        .iter(world)
+        .filter(|e| e.0.alive())
+        .map(|e| e.0.pos)
+        .collect();
+    let min_militia = |p: Vec2| {
+        militia
+            .iter()
+            .map(|m| m.distance_squared(p))
+            .min_by(f32::total_cmp)
+            .unwrap_or(f32::MAX)
+    };
     let spot = {
         let obstacles = world.resource::<crate::map::Obstacles>();
-        crate::map::world()
+        let data = crate::map::world();
+        let wide_points: Vec<Vec2> = data
             .roads
             .iter()
-            .flat_map(|road| road.p.iter().copied())
-            .filter(|p| (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0))
-            .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+            .filter(|road| road.w >= 12.0)
+            .flat_map(|road| {
+                road.p.windows(2).flat_map(|pair| {
+                    let len = pair[0].distance(pair[1]);
+                    let steps = (len / 10.0).ceil().max(1.0) as usize;
+                    (0..=steps).map(move |s| pair[0].lerp(pair[1], s as f32 / steps as f32))
+                })
+            })
+            .collect();
+        wide_points
+            .iter()
+            .copied()
+            .filter(|p| {
+                (60.0..110.0).contains(&p.distance(home))
+                    && !obstacles.blocked(*p, 2.5)
+                    && min_militia(*p) >= 55.0 * 55.0
+            })
+            .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
+            .or_else(|| {
+                wide_points
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 2.0)
+                    })
+                    .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
+            })
+            .or_else(|| {
+                data.roads
+                    .iter()
+                    .flat_map(|road| road.p.iter().copied())
+                    .filter(|p| {
+                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0)
+                    })
+                    .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+            })
     }
     .ok_or("No open street near the shelter")?;
     for mut t in world
@@ -320,6 +371,12 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         && let Some(adapter) = world.get_resource::<bevy::render::renderer::RenderAdapterInfo>()
     {
         run.report.renderer = format!("{} ({:?})", adapter.name, adapter.backend);
+    }
+    if world
+        .get_resource::<crate::ui::loading::LoadingScreen>()
+        .is_some_and(crate::ui::loading::LoadingScreen::visible)
+    {
+        return Ok(());
     }
     run.frames += 1;
     if run.frames > 4000 {
@@ -396,6 +453,23 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         }
         Stage::CloseUp => {
             if !run.placed && run.frames > 10 {
+                // Starting inside a sealed shelter isolates the survivor from street crowds;
+                // step onto open street beside the shelter so close-up and bite stages can reach.
+                let street = crate::map::world().spawn;
+                if !world
+                    .resource::<crate::map::Obstacles>()
+                    .blocked(street, 0.5)
+                {
+                    for mut t in world
+                        .query_filtered::<&mut Transform, With<Player>>()
+                        .iter_mut(world)
+                    {
+                        t.translation.x = street.x;
+                        t.translation.z = street.y;
+                    }
+                } else {
+                    step_outside(world)?;
+                }
                 place_group(
                     world,
                     &[

@@ -498,7 +498,12 @@ impl Plugin for SavePlugin {
             .add_systems(OnEnter(GameFlow::GameOver(Ending::Death)), clear_slot)
             // Capture after every gameplay system, including that frame's dawn,
             // inventory actions and damage. Load before the next state transition.
-            .add_systems(Last, (collect_requests, service_requests).chain());
+            .add_systems(
+                Last,
+                (collect_requests, service_requests)
+                    .chain()
+                    .run_if(crate::boot::done),
+            );
     }
 }
 
@@ -1143,6 +1148,54 @@ mod tests {
         assert_eq!(restored.shelter.stash.stacks(), save.shelter.stash.stacks());
         assert_eq!(restored.world.searched, ["cabinet-1"]);
         assert_eq!(restored.world.dead, [7]);
+    }
+
+    #[test]
+    fn first_night_cold_continue_keeps_door_supplies_and_companions() {
+        use crate::outbreak::{OutbreakState, siege};
+        let [first, second, third] = siege::wave_minutes(1);
+        for breached in [false, true] {
+            let slot = TempSlot::new();
+            let mut saved = sample();
+            saved.campaign.game_min = 1440.0 + 6.0 * 60.0;
+            saved.player.survived = saved.campaign.game_min;
+            saved.inventory.add("plank", 2);
+            saved.shelter.stash.add("antiviral", 1);
+            saved.outbreak.siege_waves = vec![first as u32, second as u32, third as u32];
+            saved.outbreak.door_damage = if breached {
+                siege::door_max(false, false)
+            } else {
+                12.0
+            };
+            if breached {
+                saved.outbreak.companions.push(siege::CompanionInfection {
+                    id: "ama".into(),
+                    infection: 24.0,
+                    held_until: 0.0,
+                    isolated: true,
+                });
+            }
+            write_slot(&slot.path(), &saved).unwrap();
+            let mut app = save_app(slot.path());
+            app.update();
+            assert!(app.world().resource::<SaveStatus>().available);
+            app.world_mut().write_message(ContinueGame);
+            app.update();
+            app.update();
+
+            let world = app.world();
+            assert_eq!(
+                world.resource::<State<GameFlow>>().get(),
+                &GameFlow::Playing
+            );
+            assert_eq!(world.resource::<Inventory>().count("plank"), 2);
+            assert_eq!(world.resource::<Shelter>().stash.count("antiviral"), 1);
+            let actual = world.resource::<OutbreakState>();
+            assert_eq!(actual.door_damage, saved.outbreak.door_damage);
+            assert_eq!(actual.companions, saved.outbreak.companions);
+            assert_eq!(actual.siege_waves, saved.outbreak.siege_waves);
+            assert!(siege::due_wave(saved.campaign.game_min, &actual.siege_waves).is_none());
+        }
     }
 
     #[test]
