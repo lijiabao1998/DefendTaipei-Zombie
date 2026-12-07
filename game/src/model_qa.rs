@@ -219,6 +219,7 @@ fn joint_matrices(rig: &human::rig::RigModel) -> [Mat4; JOINTS] {
 fn survivor_models(palette: &Palette) -> Vec<GalleryModel> {
     ROLES
         .iter()
+        .take(6)
         .flat_map(|role| {
             [false, true].map(|female| {
                 let look = if female { role.look_f } else { role.look_m };

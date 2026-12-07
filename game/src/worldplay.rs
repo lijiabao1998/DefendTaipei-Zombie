@@ -1631,25 +1631,53 @@ fn preview_loot_at(
     stock
 }
 
+fn apply_scavenge_bonus(id: &str, stock: &mut Stash, scavenge: u8) {
+    if scavenge == 0 || id == HOME_TAP_ID {
+        return;
+    }
+    const BONUS: [&str; 7] = ["bandage", "water", "can", "battery", "pill", "snack", "cig"];
+    let hash = id_hash(id);
+    if (scavenge == 1 && hash.is_multiple_of(2)) || scavenge >= 2 {
+        stock.add(BONUS[(hash % BONUS.len() as u32) as usize], 1);
+    }
+    if scavenge >= 2 && hash.is_multiple_of(3) {
+        stock.add(BONUS[((hash / 3) % BONUS.len() as u32) as usize], 1);
+    }
+}
+
 fn search_container(
     c: &Container,
     progress: &mut ScavengeState,
     night: bool,
     minute: f32,
 ) -> usize {
+    search_container_with_skill(c, progress, night, minute, 0)
+}
+
+fn search_container_with_skill(
+    c: &Container,
+    progress: &mut ScavengeState,
+    night: bool,
+    minute: f32,
+    scavenge: u8,
+) -> usize {
+    let first_time = !progress.searched.iter().any(|key| key == &c.id);
     let index = progress
         .loot
         .iter()
         .position(|(id, _)| id == &c.id)
         .unwrap_or_else(|| {
-            let stock = preview_loot_at(&c.id, c.kind, minute, progress, night);
+            let mut stock = preview_loot_at(&c.id, c.kind, minute, progress, night);
+            if first_time {
+                apply_scavenge_bonus(&c.id, &mut stock, scavenge);
+            }
             progress.loot.push((c.id.clone(), stock));
             progress.loot.len() - 1
         });
     if !progress.night_seen.contains(&c.id) {
         progress.night_seen.push(c.id.clone());
     }
-    if !progress.searched.contains(&c.id) {
+    if first_time {
         progress.searched.push(c.id.clone());
     }
     index
@@ -1949,7 +1977,13 @@ fn apply_actions(
                         prompt.0 = Some(c.id);
                         continue;
                     }
-                    let index = search_container(&c, &mut progress, night, campaign.game_min);
+                    let index = search_container_with_skill(
+                        &c,
+                        &mut progress,
+                        night,
+                        campaign.game_min,
+                        selected.role().skills.scavenge,
+                    );
                     println!(
                         "DTLOOT open id={} stacks={}",
                         c.id,
@@ -1991,8 +2025,13 @@ fn apply_actions(
                         }
                         notice.text = message;
                         if *choice == MoralChoice::Take {
-                            let index =
-                                search_container(c, &mut progress, night, campaign.game_min);
+                            let index = search_container_with_skill(
+                                c,
+                                &mut progress,
+                                night,
+                                campaign.game_min,
+                                selected.role().skills.scavenge,
+                            );
                             println!(
                                 "DTLOOT open id={} stacks={}",
                                 c.id,
@@ -2060,11 +2099,7 @@ fn apply_actions(
                     bleeding: game.bleed,
                 };
                 let risk = next(&mut progress.weather.seed) as f32;
-                let medic = if selected.role().skills.medic > 0 {
-                    1.5
-                } else {
-                    1.0
-                };
+                let medic = 1.0 + 0.5 * f32::from(selected.role().skills.medic);
                 match inventory.use_item(id, &mut vitals, medic, risk) {
                     Ok(result) => {
                         if matches!(result, UseResult::Consumed { .. })
@@ -2271,13 +2306,14 @@ fn tick_needs_weather(
     let minute = campaign.game_min;
     let previous = frame.minute.replace(minute).unwrap_or(minute);
     let gm = ((minute - previous) / 60.0).max(0.0);
-    needs.hunger = (needs.hunger - gm * 2.2).clamp(0.0, 100.0);
-    needs.thirst = (needs.thirst - gm * 3.2).clamp(0.0, 100.0);
+    let iron_mul = (1.0 - 0.12 * f32::from(selected.role().skills.iron_will)).clamp(0.7, 1.0);
+    needs.hunger = (needs.hunger - gm * 2.2 * iron_mul).clamp(0.0, 100.0);
+    needs.thirst = (needs.thirst - gm * 3.2 * iron_mul).clamp(0.0, 100.0);
     needs.fatigue = (needs.fatigue
         + if campaign.sleeping {
             -gm * 14.0 * selected.role().skills.rest
         } else {
-            gm * 2.6
+            gm * 2.6 * iron_mul
         })
     .clamp(0.0, 100.0);
     if campaign.sleeping && needs.fatigue <= 0.0 {
@@ -3408,5 +3444,30 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<ExitGuide>().active);
         assert_eq!(app.world().resource::<WorldNotice>().text, "你走出了家門。");
+    }
+
+    #[test]
+    fn scavenge_skill_adds_bonus_loot_only_on_first_search() {
+        let mut p0 = ScavengeState::default();
+        let mut p2 = ScavengeState::default();
+        let c = Container {
+            id: "x9".into(),
+            pos: Vec2::ZERO,
+            kind: "shop",
+            cabinet: false,
+            furnished: false,
+            label_zh: "貨架",
+            label_en: "Shelf",
+        };
+        let i0 = search_container_with_skill(&c, &mut p0, false, 480.0, 0);
+        let i2 = search_container_with_skill(&c, &mut p2, false, 480.0, 2);
+        let base_total: u32 = p0.loot[i0].1.stacks().iter().map(|(_, n)| *n).sum();
+        let bonus_total: u32 = p2.loot[i2].1.stacks().iter().map(|(_, n)| *n).sum();
+        assert!(bonus_total > base_total);
+        // Searching the same opened container a second time must never roll bonus loot again.
+        let i2_again = search_container_with_skill(&c, &mut p2, false, 520.0, 2);
+        assert_eq!(i2_again, i2);
+        let second_total: u32 = p2.loot[i2].1.stacks().iter().map(|(_, n)| *n).sum();
+        assert_eq!(second_total, bonus_total);
     }
 }

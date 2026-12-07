@@ -986,7 +986,10 @@ mod tests {
         app.insert_resource(State::new(GameFlow::Title))
             .init_resource::<NextState<GameFlow>>()
             .init_resource::<Campaign>()
-            .insert_resource(crate::settings::GamePreferences { day_hours: 4 })
+            .insert_resource(crate::settings::GamePreferences {
+                day_hours: 4,
+                ..default()
+            })
             .add_message::<ResetCombat>()
             .add_message::<StoryAlert>()
             .add_message::<StartGame>()

@@ -36,7 +36,12 @@ impl Plugin for CameraPlugin {
             .add_systems(Startup, spawn_camera)
             .add_systems(
                 PostUpdate,
-                (wheel_zoom, fit_projection, follow_player)
+                (
+                    sync_camera_preset,
+                    wheel_zoom,
+                    fit_projection,
+                    follow_player,
+                )
                     .chain()
                     .before(TransformSystems::Propagate)
                     .run_if(crate::boot::started),
@@ -83,6 +88,30 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         },
     ));
+}
+
+fn sync_camera_preset(
+    prefs: Option<Res<crate::settings::GamePreferences>>,
+    flow: Option<Res<State<crate::game_flow::GameFlow>>>,
+    mut zoom: ResMut<CameraZoom>,
+    mut last: Local<Option<crate::settings::CameraPreset>>,
+    mut was_playing: Local<bool>,
+) {
+    let Some(prefs) = prefs.as_deref() else {
+        return;
+    };
+    let in_run = flow.as_deref().is_some_and(|f| {
+        matches!(
+            f.get(),
+            crate::game_flow::GameFlow::Prologue | crate::game_flow::GameFlow::Playing
+        )
+    });
+    let entered_run = in_run && !*was_playing;
+    *was_playing = in_run;
+    if *last != Some(prefs.camera_preset) || entered_run {
+        zoom.0 = prefs.camera_preset.zoom();
+        *last = Some(prefs.camera_preset);
+    }
 }
 
 fn wheel_zoom(

@@ -151,10 +151,11 @@ fn move_player(
             || command
                 .as_ref()
                 .is_some_and(|c| c.stick > 0.93 || c.retreat > 0.0));
+    let sprint = selected.as_ref().map_or(1.0, |s| s.role().skills.sprint);
     let mut speed = if crouch {
         1.6
     } else if running {
-        6.0
+        6.0 * sprint
     } else {
         SPEED
     };
@@ -172,7 +173,7 @@ fn move_player(
         speed *= 0.25;
     }
     if running && let Some(ref mut needs) = needs {
-        needs.fatigue = (needs.fatigue + time.delta_secs() * 0.25).min(100.0);
+        needs.fatigue = (needs.fatigue + time.delta_secs() * (0.25 / sprint.max(1.0))).min(100.0);
     }
     let pos = player.translation.xz() + dir * speed * time.delta_secs();
     // v23.4 an upper floor has its own walls and furniture
@@ -228,5 +229,39 @@ mod tests {
                 "{key:?}: {moved:?} vs {want:?}"
             );
         }
+    }
+
+    #[test]
+    fn sprint_skill_increases_running_speed() {
+        let measure = |role_id: &'static str| {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<MoveInput>()
+                .init_resource::<GameState>()
+                .insert_resource(crate::roles::SelectedRole {
+                    id: role_id,
+                    gender: crate::roles::Gender::Male,
+                })
+                .insert_resource(Obstacles::new(crate::map::world().clone()))
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(Update, (keyboard_input, move_player).chain());
+            let e = app
+                .world_mut()
+                .spawn((Player, Transform::from_translation(spawn_point())))
+                .id();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyD);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ShiftLeft);
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
+            app.update();
+            let now = app.world().get::<Transform>(e).unwrap().translation;
+            now.xz().distance(spawn_point().xz())
+        };
+        assert!(measure("coach") > measure("office") + 0.1);
     }
 }

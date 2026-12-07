@@ -93,6 +93,19 @@ pub fn target_cutaway_radius(flow: &GameFlow, inside: bool, under_arcade: bool) 
     }
 }
 
+pub fn effective_cutaway_radius(
+    mode: crate::settings::CutawayMode,
+    flow: &GameFlow,
+    inside: bool,
+    under_arcade: bool,
+) -> f32 {
+    if mode == crate::settings::CutawayMode::SmartCircle {
+        target_cutaway_radius(flow, inside, under_arcade)
+    } else {
+        0.0
+    }
+}
+
 impl CutawayMaterials {
     pub fn from_map_materials(
         map_mats: &MapMaterials,
@@ -203,6 +216,7 @@ pub fn install(app: &mut App) {
 
 pub fn update_occlusion_uniforms(
     flow: Option<Res<State<GameFlow>>>,
+    prefs: Option<Res<crate::settings::GamePreferences>>,
     player: Option<Single<&Transform, With<Player>>>,
     mats: Option<Res<CutawayMaterials>>,
     mut assets: Option<ResMut<Assets<CutawayMaterial>>>,
@@ -212,6 +226,11 @@ pub fn update_occlusion_uniforms(
         return;
     };
     let current_flow = flow.as_deref().map(State::get).unwrap_or(&GameFlow::Title);
+    let mode = prefs
+        .as_deref()
+        .map_or(crate::settings::CutawayMode::SmartCircle, |p| {
+            p.cutaway_mode
+        });
     let pos = player
         .map(|tf| tf.translation)
         .unwrap_or_else(crate::player::spawn_point);
@@ -219,7 +238,7 @@ pub fn update_occlusion_uniforms(
     let w = world();
     let inside = w.indoor_bld_at(p2).is_some();
     let under_arcade = !inside && w.live_bld_at(p2).is_some_and(|b| b.arcade.is_some());
-    let radius = target_cutaway_radius(current_flow, inside, under_arcade);
+    let radius = effective_cutaway_radius(mode, current_flow, inside, under_arcade);
     let cam_dir = crate::camera::CAM_OFFSET.normalize();
     let next = OcclusionCutawayUniform {
         player_radius: Vec4::new(pos.x, pos.y + 1.1, pos.z, radius),
@@ -289,6 +308,33 @@ mod tests {
         assert_eq!(
             target_cutaway_radius(&GameFlow::Prologue, false, false),
             6.0
+        );
+        assert_eq!(
+            effective_cutaway_radius(
+                crate::settings::CutawayMode::SmartCircle,
+                &GameFlow::Playing,
+                false,
+                false
+            ),
+            6.0
+        );
+        assert_eq!(
+            effective_cutaway_radius(
+                crate::settings::CutawayMode::Translucent,
+                &GameFlow::Playing,
+                false,
+                false
+            ),
+            0.0
+        );
+        assert_eq!(
+            effective_cutaway_radius(
+                crate::settings::CutawayMode::IndoorOnly,
+                &GameFlow::Playing,
+                true,
+                false
+            ),
+            0.0
         );
     }
 

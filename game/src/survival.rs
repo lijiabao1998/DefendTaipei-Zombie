@@ -576,15 +576,26 @@ impl Shelter {
         buy: bool,
         position: [f32; 2],
     ) -> Result<(), ActionError> {
+        self.barter_with_skill(bag, key, buy, position, 0)
+    }
+
+    pub fn barter_with_skill(
+        &self,
+        bag: &mut Inventory,
+        key: &str,
+        buy: bool,
+        position: [f32; 2],
+        barter_skill: u8,
+    ) -> Result<(), ActionError> {
         if trade_at(position).is_none() {
             return Err(ActionError::AwayFromMarket);
         }
         if key == "cig" || !TRADE_ITEMS.contains(&key) {
             return Err(ActionError::NotTraded);
         }
-        let price = self.price(key) as u32;
         if buy {
-            if !bag.take("cig", price) {
+            let cost = self.buy_price(key, barter_skill) as u32;
+            if !bag.take("cig", cost) {
                 return Err(ActionError::InsufficientCigarettes);
             }
             bag.add(key, 1);
@@ -592,7 +603,7 @@ impl Shelter {
             if !bag.take(key, 1) {
                 return Err(ActionError::MissingItem);
             }
-            bag.add("cig", price.saturating_sub(1).max(1));
+            bag.add("cig", self.sell_price(key, barter_skill) as u32);
         }
         Ok(())
     }
@@ -736,6 +747,23 @@ impl Shelter {
         .into_iter()
         .any(|part| key.contains(part));
         js_round(if scarce { base * self.scarcity } else { base }).max(1)
+    }
+
+    pub fn buy_price(&self, key: &str, barter: u8) -> i32 {
+        let base = self.price(key);
+        let discount = match barter {
+            0 => 0,
+            1 => i32::from(base >= 4),
+            _ => i32::from(base >= 3),
+        };
+        (base - discount).max(1)
+    }
+
+    pub fn sell_price(&self, key: &str, barter: u8) -> i32 {
+        let buy = self.buy_price(key, barter);
+        let base = self.price(key);
+        let bonus = i32::from(barter >= 2);
+        ((base - 1).max(1) + bonus).min(buy).max(1)
     }
 
     pub fn pray(&mut self, lang: Language) -> String {
@@ -1437,6 +1465,15 @@ mod tests {
         assert_eq!(s.price("medkit"), 16);
         assert_eq!(s.price("battery"), 2);
         assert_eq!(s.price("rainwater"), 2);
+        assert!(s.buy_price("medkit", 2) < s.buy_price("medkit", 0));
+        assert!(s.sell_price("battery", 2) >= s.sell_price("battery", 0));
+        for key in TRADE_ITEMS.iter().copied().filter(|k| *k != "cig") {
+            for barter in 0..=2 {
+                let buy = s.buy_price(key, barter);
+                let sell = s.sell_price(key, barter);
+                assert!(sell >= 1 && sell <= buy, "{key} b={barter}: {sell}/{buy}");
+            }
+        }
     }
 
     #[test]

@@ -758,6 +758,7 @@ pub(crate) fn exterior_blocks_camera(b: &data::Bld, p: Vec2) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn cutaway(
     player: Option<Single<&Transform, With<Player>>>,
+    prefs: Option<Res<crate::settings::GamePreferences>>,
     mats: Option<Res<MapMaterials>>,
     cutaway_mats: Option<Res<occlusion::CutawayMaterials>>,
     mut walls: Query<
@@ -789,11 +790,18 @@ fn cutaway(
         .live_bld_at(p)
         .filter(|b| b.arcade.is_some() && inside != Some(b.id))
         .map(|b| b.id);
+    let cutaway_mode = prefs
+        .as_deref()
+        .map_or(crate::settings::CutawayMode::SmartCircle, |p| {
+            p.cutaway_mode
+        });
     let mut front: HashSet<u32> = HashSet::new();
-    for id in w.live_blds_in(p - 40.0, p + 40.0) {
-        let b = &w.blds[id as usize];
-        if exterior_blocks_camera(b, p) {
-            front.insert(id);
+    if cutaway_mode != crate::settings::CutawayMode::IndoorOnly {
+        for id in w.live_blds_in(p - 40.0, p + 40.0) {
+            let b = &w.blds[id as usize];
+            if exterior_blocks_camera(b, p) {
+                front.insert(id);
+            }
         }
     }
     let up = upstairs

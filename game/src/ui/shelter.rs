@@ -933,7 +933,13 @@ fn shelter_rows(
     rows
 }
 
-fn trade_rows(shelter: &Shelter, inventory: &Inventory, pos: [f32; 2], lang: Language) -> Vec<Row> {
+fn trade_rows(
+    shelter: &Shelter,
+    inventory: &Inventory,
+    pos: [f32; 2],
+    lang: Language,
+    barter: u8,
+) -> Vec<Row> {
     let nearby = trade_at(pos).is_some();
     let mut rows = Vec::new();
     if !nearby {
@@ -951,8 +957,8 @@ fn trade_rows(shelter: &Shelter, inventory: &Inventory, pos: [f32; 2], lang: Lan
         }
     }
     for id in TRADE_ITEMS.iter().copied().filter(|id| *id != "cig") {
-        let buy = shelter.price(id);
-        let sell = (buy - 1).max(1);
+        let buy = shelter.buy_price(id, barter);
+        let sell = shelter.sell_price(id, barter);
         rows.push(Row {
             text: format!("{} ×{}", item_name(id, lang), inventory.count(id)),
             item_kind: item(id).map(|d| d.kind),
@@ -1211,6 +1217,7 @@ struct PanelExtras<'a> {
     outbreak: Option<&'a crate::outbreak::OutbreakState>,
     home_barricaded: bool,
     home_cover: Option<crate::outbreak::siege::ShelterCover>,
+    selected: Option<crate::roles::SelectedRole>,
 }
 
 /// Wave 4: urgent rows for each infected companion (treat / isolate).
@@ -1478,23 +1485,36 @@ fn make_frame(
         }
         y += 46.0;
     }
+    let barter = extras.selected.map_or(0, |s| s.role().skills.barter);
     let summary = match view {
-        View::Inventory => match lang {
-            Language::ZhTw => format!(
-                "負重 {:.1} kg · 飽食 {:.0} · 水分 {:.0} · 疲勞 {:.0}",
-                inventory.weight(),
-                needs.hunger,
-                needs.thirst,
-                needs.fatigue
-            ),
-            Language::En => format!(
-                "Pack {:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}",
-                inventory.weight(),
-                needs.hunger,
-                needs.thirst,
-                needs.fatigue
-            ),
-        },
+        View::Inventory => {
+            let base = match lang {
+                Language::ZhTw => format!(
+                    "負重 {:.1} kg · 飽食 {:.0} · 水分 {:.0} · 疲勞 {:.0}",
+                    inventory.weight(),
+                    needs.hunger,
+                    needs.thirst,
+                    needs.fatigue
+                ),
+                Language::En => format!(
+                    "Pack {:.1} kg · Fullness {:.0} · Hydration {:.0} · Fatigue {:.0}",
+                    inventory.weight(),
+                    needs.hunger,
+                    needs.thirst,
+                    needs.fatigue
+                ),
+            };
+            if let Some(sel) = extras.selected {
+                let role = sel.role();
+                format!(
+                    "{base}\n{} · {}",
+                    role.card_line(sel.gender, lang),
+                    role.skill_summary(lang)
+                )
+            } else {
+                base
+            }
+        }
         // The Web's own line (`main.ts` openSurv).
         View::Shelter => {
             let line = match lang {
@@ -1517,18 +1537,29 @@ fn make_frame(
                 format!("{}\n{line}", shelter.event)
             }
         }
-        View::Trade => match lang {
-            Language::ZhTw => format!(
-                "你有 長樂菸 ×{}。今天的行情（物資緊縮 ×{:.2}），以包菸計價。",
-                inventory.count("cig"),
-                shelter.scarcity
-            ),
-            Language::En => format!(
-                "You have Changle cigarettes ×{}. Today's prices (supply scarcity ×{:.2}), in packs.",
-                inventory.count("cig"),
-                shelter.scarcity
-            ),
-        },
+        View::Trade => {
+            let base = match lang {
+                Language::ZhTw => format!(
+                    "你有 長樂菸 ×{}。今天的行情（物資緊縮 ×{:.2}），以包菸計價。",
+                    inventory.count("cig"),
+                    shelter.scarcity
+                ),
+                Language::En => format!(
+                    "You have Changle cigarettes ×{}. Today's prices (supply scarcity ×{:.2}), in packs.",
+                    inventory.count("cig"),
+                    shelter.scarcity
+                ),
+            };
+            if barter > 0 {
+                let suffix = match lang {
+                    Language::ZhTw => format!("議價專長 Lv{barter}"),
+                    Language::En => format!("Barter perk Lv{barter}"),
+                };
+                format!("{base}\n{suffix}")
+            } else {
+                base
+            }
+        }
         View::Journal | View::Moral | View::Scavenge | View::Talk => String::new(),
     };
     if !summary.is_empty() {
@@ -1555,7 +1586,7 @@ fn make_frame(
     let rows = match view {
         View::Inventory => inventory_rows(inventory, campaign, lang, extras.door),
         View::Shelter => shelter_rows(shelter, inventory, campaign, pos, lang, &extras),
-        View::Trade => trade_rows(shelter, inventory, pos, lang),
+        View::Trade => trade_rows(shelter, inventory, pos, lang, barter),
         View::Moral => moral_rows(inventory, lang),
         View::Talk => talk_rows(extras.talk),
         View::Journal => journal_rows(campaign, shelter, lang),
@@ -1635,6 +1666,7 @@ pub(super) struct PanelWorld<'w, 's> {
     progress: Option<Res<'w, ScavengeState>>,
     obstacles: Option<Res<'w, crate::map::Obstacles>>,
     outbreak: Option<ResMut<'w, crate::outbreak::OutbreakState>>,
+    selected: Option<Res<'w, crate::roles::SelectedRole>>,
 }
 
 /// What scrolls a panel's list: the wheel, and a held mouse or finger.
@@ -1707,6 +1739,7 @@ pub(super) fn drive_panels(
         progress,
         obstacles,
         mut outbreak,
+        selected,
     } = world;
     let home_barricaded = obstacles.as_deref().is_some_and(|o| {
         crate::outbreak::siege::home_door_for(shelter.home)
@@ -1781,6 +1814,7 @@ pub(super) fn drive_panels(
             home_cover: obstacles.as_deref().and_then(|o| {
                 crate::outbreak::siege::shelter_cover(o, shelter.home, Vec2::from_array(pos))
             }),
+            selected: selected.as_deref().copied(),
         },
     );
     apply_interaction_label(&mut frame, hint.as_deref(), *lang);
@@ -1940,17 +1974,19 @@ pub(super) fn drive_panels(
             }
         }
         Some(Action::Buy(id)) | Some(Action::Sell(id)) => {
-            notice.text = match shelter.barter(&mut inventory, &id, buying, pos) {
-                Ok(()) => {
-                    sound.write(SfxEvent::Ui { confirm: true });
-                    format!(
-                        "{} {}",
-                        tr(*lang, "交易完成：", "Traded:"),
-                        item_name(&id, *lang)
-                    )
-                }
-                Err(error) => error.message(*lang).to_owned(),
-            };
+            let barter_skill = selected.as_deref().map_or(0, |s| s.role().skills.barter);
+            notice.text =
+                match shelter.barter_with_skill(&mut inventory, &id, buying, pos, barter_skill) {
+                    Ok(()) => {
+                        sound.write(SfxEvent::Ui { confirm: true });
+                        format!(
+                            "{} {}",
+                            tr(*lang, "交易完成：", "Traded:"),
+                            item_name(&id, *lang)
+                        )
+                    }
+                    Err(error) => error.message(*lang).to_owned(),
+                };
         }
         Some(Action::Use(id)) => {
             world_actions.write(WorldAction::Use(id));
@@ -2105,6 +2141,7 @@ pub(super) struct PanelRenderWorld<'w> {
     controls: Option<Res<'w, crate::input::ControlPreferences>>,
     dialogue: Option<Res<'w, crate::dialogue::Dialogue>>,
     outbreak: Option<Res<'w, crate::outbreak::OutbreakState>>,
+    selected: Option<Res<'w, crate::roles::SelectedRole>>,
 }
 
 pub(super) fn render_panels(
@@ -2136,6 +2173,7 @@ pub(super) fn render_panels(
         controls,
         dialogue,
         outbreak,
+        selected,
     } = world;
     let home_barricaded = obstacles.as_deref().is_some_and(|o| {
         crate::outbreak::siege::home_door_for(shelter.home)
@@ -2175,6 +2213,7 @@ pub(super) fn render_panels(
                             Vec2::from_array(position(&player)),
                         )
                     }),
+                    selected: selected.as_deref().copied(),
                 },
             )
         } else {

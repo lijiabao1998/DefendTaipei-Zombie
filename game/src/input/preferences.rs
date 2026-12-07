@@ -110,6 +110,8 @@ impl ControlAction {
 #[serde(default)]
 pub struct ControlPreferences {
     pub vibration: bool,
+    /// 1 = light, 2 = strong.
+    pub haptic_strength: u8,
     /// Original Web button presets, represented as integer percentages.
     pub button_percent: u8,
     pub bindings: BTreeMap<ControlAction, String>,
@@ -119,6 +121,7 @@ impl Default for ControlPreferences {
     fn default() -> Self {
         Self {
             vibration: true,
+            haptic_strength: 2,
             button_percent: 100,
             bindings: CONTROL_ACTIONS
                 .into_iter()
@@ -135,6 +138,9 @@ impl ControlPreferences {
     }
 
     pub fn sanitize(mut self) -> Self {
+        if !matches!(self.haptic_strength, 1 | 2) {
+            self.haptic_strength = 2;
+        }
         if !matches!(self.button_percent, 85 | 100 | 110) {
             self.button_percent = 100;
         }
@@ -240,7 +246,14 @@ impl ControlPreferences {
     }
 
     pub fn haptic(&self, duration_ms: u32) -> bool {
-        self.vibration && crate::device::request_haptic(duration_ms)
+        if !self.vibration {
+            return false;
+        }
+        let scaled = match self.haptic_strength {
+            1 => duration_ms.div_ceil(2).max(1),
+            _ => duration_ms,
+        };
+        crate::device::request_haptic(scaled)
     }
 }
 
