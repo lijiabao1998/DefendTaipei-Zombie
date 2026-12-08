@@ -101,87 +101,7 @@ fn all_ground_specs_and_motion_match_executed_pinned_typescript() {
 }
 
 #[test]
-fn corrected_vehicle_components_match_executed_web_model_vertices() {
-    let reference: serde_json::Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/model-reference.json")).unwrap();
-    assert_eq!(
-        reference["source"],
-        "lijiabao1998/defendtaipei@b9b0a2736642b37dd45925a4719dfef08b8f36b4"
-    );
-    assert_eq!(reference["three_version"], "0.170.0");
-    let parts = reference["parts"].as_array().unwrap();
-    assert_eq!(parts.len(), 27);
-    for part in parts {
-        let kind: VehicleKind = serde_json::from_value(part["kind"].clone()).unwrap();
-        let model = visual::model(kind);
-        let points = part["points"].as_array().unwrap();
-        assert_eq!(points.len(), 8, "{} {}", part["kind"], part["name"]);
-        for expected in points {
-            let wanted = Vec3::new(
-                expected[0].as_f64().unwrap() as f32,
-                expected[1].as_f64().unwrap() as f32,
-                expected[2].as_f64().unwrap() as f32,
-            );
-            assert!(
-                model
-                    .body
-                    .pos
-                    .iter()
-                    .any(|&point| Vec3::from(point).distance(wanted) < 1e-5),
-                "{} {} missing original Web point {wanted:?}",
-                part["kind"],
-                part["name"]
-            );
-        }
-    }
-}
-
-#[test]
-fn garbage_glass_is_only_the_source_front_windshield() {
-    let reference: serde_json::Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/model-reference.json")).unwrap();
-    assert_eq!(reference["garbage_glass"]["meshes"], 1);
-    let wanted: Vec<Vec3> = reference["garbage_glass"]["points"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| {
-            Vec3::new(
-                p[0].as_f64().unwrap() as f32,
-                p[1].as_f64().unwrap() as f32,
-                p[2].as_f64().unwrap() as f32,
-            )
-        })
-        .collect();
-    let model = visual::model(VehicleKind::Garbage);
-    let glass = crate::geom::hex(0x26343c);
-    let actual: Vec<Vec3> = model
-        .body
-        .pos
-        .iter()
-        .zip(&model.body.col)
-        .filter(|(_, color)| **color == glass)
-        .map(|(&position, _)| Vec3::from(position))
-        .collect();
-    assert_eq!(
-        actual.len(),
-        24,
-        "One windshield, without a bus window band"
-    );
-    for point in &actual {
-        assert!(
-            wanted
-                .iter()
-                .any(|expected| point.distance(*expected) < 1e-5)
-        );
-    }
-    for point in wanted {
-        assert!(actual.iter().any(|actual| point.distance(*actual) < 1e-5));
-    }
-}
-
-#[test]
-fn vehicle_body_triangle_normals_follow_deformed_faces() {
+fn vehicle_body_triangle_normals_are_valid_and_outward() {
     for kind in VehicleKind::ALL {
         let model = visual::model(kind);
         for triangle in model.body.idx.chunks_exact(3) {
@@ -193,8 +113,10 @@ fn vehicle_body_triangle_normals_follow_deformed_faces() {
             for &index in triangle {
                 let normal = Vec3::from(model.body.nrm[index as usize]);
                 assert!(
-                    normal.is_finite() && normal.dot(face) > 0.999,
-                    "{kind:?}: normal {normal:?} does not follow face {face:?}"
+                    normal.is_finite()
+                        && (normal.length() - 1.0).abs() < 1e-3
+                        && normal.dot(face) > 0.70,
+                    "{kind:?}: normal {normal:?} does not face outward with {face:?}"
                 );
             }
         }

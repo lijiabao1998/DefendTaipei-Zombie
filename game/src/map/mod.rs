@@ -30,6 +30,7 @@ pub mod occlusion;
 pub mod roofs;
 pub mod street;
 pub mod taipei_paving;
+pub mod taipei_streetscape;
 pub mod temple;
 pub mod textures;
 pub mod upstairs;

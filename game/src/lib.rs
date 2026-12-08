@@ -187,6 +187,7 @@ pub fn run() {
             map::landmarks::LandmarkPlugin,
             map::huaxi::HuaxiPlugin,
             map::taipei_paving::TaipeiPavingPlugin,
+            map::taipei_streetscape::TaipeiStreetscapePlugin,
             endings::EndingsPlugin,
         ));
     #[cfg(not(target_os = "android"))]
