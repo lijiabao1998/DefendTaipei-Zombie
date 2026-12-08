@@ -19,7 +19,7 @@ use crate::combat::{
     armor::shield_damage, tuning::GunFam,
 };
 use crate::game_flow::{Campaign, GameFlow};
-use crate::geom::{MeshBuf, cuboid, cylinder, hex, place, plane};
+use crate::geom::{MeshBuf, cuboid, cylinder, hex, place, plane, sphere, trs};
 use crate::i18n::{Language, tr};
 use crate::inventory::Inventory;
 use crate::player::Player;
@@ -232,80 +232,461 @@ fn bx(m: &mut MeshBuf, col: u32, w: f32, h: f32, l: f32, x: f32, y: f32, z: f32)
     m.add(&cuboid(w, h, l), place(x, y, z, 0.0), hex(col));
 }
 
-fn z20_mesh() -> MeshBuf {
-    let (c, c2, dark, glass, tyre) = (0x6a7276, 0x585f63, 0x1c2022, 0x28343c, 0x141414);
-    let mut m = MeshBuf::default();
-    bx(&mut m, c, 2.3, 1.9, 5.4, 0.0, 1.75, 0.4);
-    bx(&mut m, c, 1.6, 1.25, 2.0, 0.0, 1.52, 4.1);
-    bx(&mut m, glass, 1.4, 0.6, 1.4, 0.0, 2.15, 3.7);
-    bx(&mut m, c2, 1.4, 0.6, 3.4, 0.0, 2.95, 0.3);
-    bx(&mut m, c, 0.9, 0.9, 7.2, 0.0, 2.15, -5.9);
-    bx(&mut m, c, 0.22, 2.7, 1.2, 0.0, 3.45, -10.0);
-    bx(&mut m, c2, 3.2, 0.1, 0.85, 0.0, 1.75, -9.6);
-    bx(&mut m, glass, 0.05, 0.85, 2.3, 1.17, 2.05, 0.6);
-    bx(&mut m, glass, 0.05, 0.85, 2.3, -1.17, 2.05, 0.6);
-    bx(&mut m, c2, 0.5, 0.35, 1.4, 1.35, 1.1, 0.6);
-    bx(&mut m, c2, 0.5, 0.35, 1.4, -1.35, 1.1, 0.6);
+fn rot_bx(m: &mut MeshBuf, col: u32, size: [f32; 3], pos: [f32; 3], rot: [f32; 3]) {
     m.add(
-        &cylinder(0.16, 0.16, 0.85, 8),
-        place(0.0, 3.72, 0.3, 0.0),
+        &cuboid(size[0], size[1], size[2]),
+        trs(pos, rot, [1.0; 3]),
+        hex(col),
+    );
+}
+
+fn rot_cyl(
+    m: &mut MeshBuf,
+    col: u32,
+    rt: f32,
+    rb: f32,
+    len: f32,
+    seg: usize,
+    pos: [f32; 3],
+    rot: [f32; 3],
+) {
+    m.add(
+        &cylinder(rt, rb, len, seg),
+        trs(pos, rot, [1.0; 3]),
+        hex(col),
+    );
+}
+
+fn z20_mesh() -> MeshBuf {
+    let (c, c2, dark, glass, tyre, metal) =
+        (0x626c70, 0x4b5357, 0x1b1f22, 0x26353e, 0x141414, 0x8a9298);
+    let mut m = MeshBuf::default();
+    // Main cabin fuselage + lower chine belly & angled shoulder sponsons
+    bx(&mut m, c, 2.26, 1.72, 5.2, 0.0, 1.72, 0.4);
+    bx(&mut m, c2, 2.38, 0.24, 5.1, 0.0, 0.92, 0.4);
+    for s in [-1.0_f32, 1.0] {
+        rot_bx(
+            &mut m,
+            c2,
+            [0.34, 0.42, 4.6],
+            [s * 1.12, 2.52, 0.3],
+            [0.0, 0.0, s * -0.45],
+        );
+        // Cabin sliding door recess strips + multi-pane windows + pintle gun barrel
+        bx(&mut m, c2, 0.06, 1.38, 2.5, s * 1.15, 1.66, 0.5);
+        bx(&mut m, glass, 0.06, 0.68, 1.05, s * 1.17, 2.02, 1.05);
+        bx(&mut m, glass, 0.06, 0.68, 1.05, s * 1.17, 2.02, -0.15);
+        bx(&mut m, dark, 0.07, 0.72, 0.10, s * 1.17, 2.02, 0.45);
+        bx(&mut m, dark, 0.48, 0.08, 1.50, s * 1.32, 1.02, 0.55);
+        rot_cyl(
+            &mut m,
+            dark,
+            0.032,
+            0.032,
+            0.85,
+            6,
+            [s * 1.32, 1.66, 0.85],
+            [0.15, s * 1.1, 0.0],
+        );
+    }
+    // Sculpted forward nose cone + dark weather-radar radome + pitot needles
+    bx(&mut m, c, 1.64, 1.02, 1.85, 0.0, 1.44, 3.85);
+    m.add(
+        &sphere(0.46, 10, 6),
+        trs([0.0, 1.34, 4.78], [0.0; 3], [1.45, 0.85, 1.15]),
         hex(dark),
     );
+    for sx in [-0.36_f32, 0.36] {
+        rot_cyl(
+            &mut m,
+            metal,
+            0.018,
+            0.012,
+            0.55,
+            6,
+            [sx, 1.38, 4.95],
+            [FRAC_PI_2, 0.0, 0.0],
+        );
+    }
+    // Armored angled windshield & pilot side glazing with center divider
+    rot_bx(
+        &mut m,
+        glass,
+        [1.52, 0.82, 0.14],
+        [0.0, 2.18, 3.45],
+        [-0.56, 0.0, 0.0],
+    );
+    rot_bx(
+        &mut m,
+        dark,
+        [0.10, 0.86, 0.18],
+        [0.0, 2.18, 3.46],
+        [-0.56, 0.0, 0.0],
+    );
     for s in [-1.0_f32, 1.0] {
+        rot_bx(
+            &mut m,
+            dark,
+            [0.10, 0.86, 0.18],
+            [s * 0.76, 2.18, 3.46],
+            [-0.56, 0.0, 0.0],
+        );
+        bx(&mut m, glass, 0.06, 0.68, 0.92, s * 1.08, 2.04, 2.45);
+    }
+    // Twin upper turboshaft engine nacelles, intakes & IR exhaust shrouds
+    bx(&mut m, c2, 1.56, 0.64, 3.45, 0.0, 2.90, 0.25);
+    for s in [-1.0_f32, 1.0] {
+        rot_cyl(
+            &mut m,
+            c,
+            0.32,
+            0.30,
+            1.65,
+            8,
+            [s * 0.52, 2.94, 0.40],
+            [FRAC_PI_2, 0.0, 0.0],
+        );
+        rot_cyl(
+            &mut m,
+            dark,
+            0.24,
+            0.24,
+            0.22,
+            8,
+            [s * 0.52, 2.94, 1.18],
+            [FRAC_PI_2, 0.0, 0.0],
+        );
+        rot_bx(
+            &mut m,
+            dark,
+            [0.40, 0.36, 0.72],
+            [s * 0.58, 2.96, -1.25],
+            [0.18, s * 0.32, 0.0],
+        );
+    }
+    // Main rotor transmission housing & shaft cleanly meeting MainRotor at (0.0, 4.2, 0.3)
+    m.add(
+        &cylinder(0.46, 0.64, 0.42, 8),
+        place(0.0, 3.38, 0.3, 0.0),
+        hex(c2),
+    );
+    m.add(
+        &cylinder(0.16, 0.18, 0.85, 8),
+        place(0.0, 3.80, 0.3, 0.0),
+        hex(metal),
+    );
+    m.add(
+        &cylinder(0.28, 0.28, 0.10, 8),
+        place(0.0, 3.94, 0.3, 0.0),
+        hex(dark),
+    );
+    // Tapered tail boom + dorsal spine + swept vertical fin + stabilator + gearbox at (0, 3.8, -10.0)
+    bx(&mut m, c, 0.88, 0.82, 3.8, 0.0, 2.15, -4.1);
+    bx(&mut m, c, 0.62, 0.64, 3.8, 0.0, 2.22, -7.8);
+    bx(&mut m, c2, 0.34, 0.22, 6.2, 0.0, 2.62, -5.6);
+    rot_bx(
+        &mut m,
+        c,
+        [0.24, 2.15, 1.18],
+        [0.0, 3.12, -9.85],
+        [-0.34, 0.0, 0.0],
+    );
+    bx(&mut m, c2, 3.30, 0.12, 0.88, 0.0, 1.85, -9.55);
+    for s in [-1.0_f32, 1.0] {
+        bx(&mut m, c, 0.08, 0.46, 0.82, s * 1.66, 1.92, -9.55);
+    }
+    bx(&mut m, c2, 0.34, 0.42, 0.48, 0.0, 3.80, -10.0);
+    rot_cyl(
+        &mut m,
+        metal,
+        0.08,
+        0.08,
+        0.28,
+        6,
+        [0.12, 3.80, -10.0],
+        [0.0, 0.0, FRAC_PI_2],
+    );
+    // Main trailing landing gear struts & hubbed tires + aft tailwheel assembly
+    for (s, nav) in [(-1.0_f32, 0xc83228), (1.0, 0x2ea048)] {
         m.add(
             &cylinder(0.36, 0.36, 0.26, 10),
-            Mat4::from_translation(Vec3::new(s * 1.35, 0.36, 2.0))
-                * Mat4::from_rotation_z(FRAC_PI_2),
+            trs([s * 1.35, 0.36, 2.0], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
             hex(tyre),
         );
-        bx(&mut m, dark, 0.12, 0.8, 0.14, s * 1.25, 0.72, 2.0);
+        m.add(
+            &cylinder(0.18, 0.18, 0.28, 6),
+            trs([s * 1.35, 0.36, 2.0], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
+            hex(metal),
+        );
+        rot_bx(
+            &mut m,
+            dark,
+            [0.12, 0.78, 0.14],
+            [s * 1.24, 0.72, 2.0],
+            [-0.22, 0.0, s * -0.15],
+        );
+        bx(&mut m, nav, 0.12, 0.10, 0.18, s * 1.46, 1.06, 0.55);
     }
     m.add(
-        &cylinder(0.2, 0.2, 0.14, 10),
-        Mat4::from_translation(Vec3::new(0.0, 0.42, -7.8)) * Mat4::from_rotation_z(FRAC_PI_2),
+        &cylinder(0.20, 0.20, 0.14, 10),
+        trs([0.0, 0.42, -7.8], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
         hex(tyre),
     );
-    bx(&mut m, dark, 0.08, 1.3, 0.1, 0.0, 1.05, -7.8);
+    bx(&mut m, dark, 0.09, 1.30, 0.11, 0.0, 1.05, -7.8);
     m
 }
 
 fn z10_mesh() -> MeshBuf {
-    let (c, c2, dark, glass, tyre) = (0x5e6a5e, 0x4c574c, 0x1c2022, 0x28343c, 0x141414);
+    let (c, c2, dark, glass, tyre, metal) =
+        (0x546054, 0x404a40, 0x1a1e20, 0x22333b, 0x141414, 0x7c848a);
     let mut m = MeshBuf::default();
-    bx(&mut m, c, 1.15, 1.75, 5.2, 0.0, 1.75, 0.6);
-    bx(&mut m, c, 0.8, 1.1, 1.9, 0.0, 1.5, 4.1);
-    bx(&mut m, glass, 0.82, 0.62, 1.4, 0.0, 2.6, 3.0);
-    bx(&mut m, glass, 0.88, 0.72, 1.4, 0.0, 2.95, 1.55);
-    bx(&mut m, c2, 1.1, 0.7, 2.6, 0.0, 2.85, -0.4);
-    bx(&mut m, c, 0.7, 0.75, 6.8, 0.0, 2.05, -5.2);
-    bx(&mut m, c, 0.2, 2.6, 1.1, 0.0, 3.3, -8.8);
-    bx(&mut m, c2, 2.6, 0.1, 0.75, 0.0, 1.75, -8.4);
-    bx(&mut m, c2, 4.2, 0.18, 1.0, 0.0, 1.55, 0.2);
-    m.add(
-        &cylinder(0.15, 0.15, 0.8, 8),
-        place(0.0, 3.45, -0.2, 0.0),
-        hex(dark),
-    );
-    bx(&mut m, dark, 0.32, 0.32, 1.5, 0.0, 0.95, 3.7);
-    m.add(
-        &cylinder(0.06, 0.06, 1.4, 6),
-        Mat4::from_translation(Vec3::new(0.0, 0.95, 4.9)) * Mat4::from_rotation_x(FRAC_PI_2),
-        hex(dark),
+    // Narrow stealth-chined fuselage & tapered chisel nose
+    bx(&mut m, c, 1.12, 1.48, 5.1, 0.0, 1.66, 0.6);
+    bx(&mut m, c2, 0.86, 0.38, 4.9, 0.0, 0.90, 0.6);
+    bx(&mut m, c, 0.82, 0.98, 1.95, 0.0, 1.46, 4.05);
+    rot_bx(
+        &mut m,
+        c,
+        [0.72, 0.64, 1.05],
+        [0.0, 1.38, 5.05],
+        [0.22, 0.0, 0.0],
     );
     for s in [-1.0_f32, 1.0] {
-        m.add(
-            &cylinder(0.24, 0.24, 1.5, 8),
-            Mat4::from_translation(Vec3::new(s * 1.65, 1.2, 0.2))
-                * Mat4::from_rotation_x(FRAC_PI_2),
-            hex(dark),
+        rot_bx(
+            &mut m,
+            c2,
+            [0.28, 0.42, 4.6],
+            [s * 0.62, 1.92, 0.6],
+            [0.0, 0.0, s * -0.52],
         );
+        // Flanking turbine intakes & upward IR exhaust suppressors
+        bx(&mut m, c2, 0.38, 0.58, 2.25, s * 0.68, 2.28, -0.2);
+        bx(&mut m, dark, 0.28, 0.42, 0.18, s * 0.68, 2.28, 0.94);
+        rot_bx(
+            &mut m,
+            dark,
+            [0.32, 0.36, 0.68],
+            [s * 0.72, 2.58, -1.25],
+            [-0.35, s * 0.25, 0.0],
+        );
+    }
+    // Tandem stepped armored cockpits (front gunner + rear elevated pilot) with mullions
+    rot_bx(
+        &mut m,
+        glass,
+        [0.80, 0.58, 1.50],
+        [0.0, 2.26, 2.82],
+        [-0.28, 0.0, 0.0],
+    );
+    rot_bx(
+        &mut m,
+        glass,
+        [0.86, 0.66, 1.50],
+        [0.0, 2.66, 1.42],
+        [-0.14, 0.0, 0.0],
+    );
+    bx(&mut m, dark, 0.88, 0.10, 0.12, 0.0, 2.52, 2.18);
+    bx(&mut m, dark, 0.90, 0.10, 0.12, 0.0, 2.94, 0.72);
+    // Nose chin electro-optical FLIR ball turret + 23mm autocannon turret & long barrel
+    m.add(
+        &sphere(0.28, 8, 6),
+        trs([0.0, 1.18, 4.92], [0.0; 3], [1.0; 3]),
+        hex(dark),
+    );
+    bx(&mut m, metal, 0.16, 0.16, 0.18, 0.0, 1.16, 5.14);
+    bx(&mut m, dark, 0.34, 0.30, 1.38, 0.0, 0.92, 3.65);
+    rot_cyl(
+        &mut m,
+        dark,
+        0.052,
+        0.052,
+        1.55,
+        6,
+        [0.0, 0.92, 4.95],
+        [FRAC_PI_2, 0.0, 0.0],
+    );
+    // Main rotor transmission housing & shaft rising cleanly to (0.0, 3.9, -0.2)
+    m.add(
+        &cylinder(0.38, 0.54, 0.44, 8),
+        place(0.0, 3.12, -0.2, 0.0),
+        hex(c2),
+    );
+    m.add(
+        &cylinder(0.15, 0.16, 0.78, 8),
+        place(0.0, 3.56, -0.2, 0.0),
+        hex(metal),
+    );
+    bx(&mut m, c2, 1.05, 0.55, 2.40, 0.0, 2.75, -0.4);
+    // Stub weapon wings, inner 4-tube ATGM racks & outer 19-tube rocket pods + tip pods
+    for (s, nav) in [(-1.0_f32, 0xc83228), (1.0, 0x2ea048)] {
+        rot_bx(
+            &mut m,
+            c2,
+            [1.85, 0.16, 0.98],
+            [s * 1.18, 1.60, 0.20],
+            [0.0, s * -0.06, s * -0.08],
+        );
+        bx(&mut m, dark, 0.10, 0.24, 0.58, s * 1.12, 1.36, 0.20);
+        // Inner 4-tube ATGM cluster
+        for (dx, dy) in [
+            (-0.10_f32, 0.08),
+            (0.10, 0.08),
+            (-0.10, -0.08),
+            (0.10, -0.08),
+        ] {
+            rot_cyl(
+                &mut m,
+                0x363b36,
+                0.075,
+                0.075,
+                1.42,
+                6,
+                [s * 1.12 + dx, 1.14 + dy, 0.22],
+                [FRAC_PI_2, 0.0, 0.0],
+            );
+        }
+        // Outer 19-tube cylindrical 90mm rocket pod
+        bx(&mut m, dark, 0.10, 0.24, 0.60, s * 1.72, 1.34, 0.20);
+        rot_cyl(
+            &mut m,
+            0x353b38,
+            0.24,
+            0.24,
+            1.56,
+            8,
+            [s * 1.72, 1.12, 0.22],
+            [FRAC_PI_2, 0.0, 0.0],
+        );
+        rot_cyl(
+            &mut m,
+            dark,
+            0.21,
+            0.21,
+            0.08,
+            8,
+            [s * 1.72, 1.12, 1.00],
+            [FRAC_PI_2, 0.0, 0.0],
+        );
+        // Wingtip ECM/nav pod
+        bx(&mut m, c, 0.22, 0.24, 1.18, s * 2.12, 1.54, 0.14);
+        bx(&mut m, nav, 0.10, 0.09, 0.16, s * 2.22, 1.56, 0.58);
+    }
+    // Tapered tail boom, tall swept fin, ventral fin & tail rotor gearbox at (0, 3.6, -8.8)
+    bx(&mut m, c, 0.68, 0.72, 3.5, 0.0, 2.02, -3.5);
+    bx(&mut m, c, 0.48, 0.56, 3.4, 0.0, 2.12, -6.9);
+    rot_bx(
+        &mut m,
+        c,
+        [0.20, 2.05, 1.08],
+        [0.0, 2.95, -8.72],
+        [-0.36, 0.0, 0.0],
+    );
+    bx(&mut m, c2, 0.14, 0.52, 0.72, 0.0, 1.62, -7.8);
+    bx(&mut m, c2, 2.65, 0.11, 0.78, 0.0, 1.76, -8.38);
+    bx(&mut m, c2, 0.32, 0.40, 0.44, 0.0, 3.60, -8.8);
+    rot_cyl(
+        &mut m,
+        metal,
+        0.075,
+        0.075,
+        0.26,
+        6,
+        [0.12, 3.60, -8.8],
+        [0.0, 0.0, FRAC_PI_2],
+    );
+    // Forward trailing landing gear + hubbed tires + tailwheel
+    for s in [-1.0_f32, 1.0] {
         m.add(
-            &cylinder(0.26, 0.26, 0.2, 10),
-            Mat4::from_translation(Vec3::new(s * 0.85, 0.3, 1.8))
-                * Mat4::from_rotation_z(FRAC_PI_2),
+            &cylinder(0.26, 0.26, 0.20, 10),
+            trs([s * 0.85, 0.30, 1.8], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
             hex(tyre),
         );
-        bx(&mut m, dark, 0.1, 0.6, 0.12, s * 0.8, 0.65, 1.8);
+        m.add(
+            &cylinder(0.13, 0.13, 0.22, 6),
+            trs([s * 0.85, 0.30, 1.8], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
+            hex(metal),
+        );
+        rot_bx(
+            &mut m,
+            dark,
+            [0.10, 0.62, 0.12],
+            [s * 0.78, 0.64, 1.8],
+            [-0.20, 0.0, s * -0.14],
+        );
+    }
+    m.add(
+        &cylinder(0.15, 0.15, 0.12, 8),
+        trs([0.0, 0.92, -7.4], [0.0, 0.0, FRAC_PI_2], [1.0; 3]),
+        hex(tyre),
+    );
+    bx(&mut m, dark, 0.08, 0.85, 0.09, 0.0, 1.35, -7.4);
+    m
+}
+
+fn main_rotor_mesh() -> MeshBuf {
+    let (blade, tip, metal) = (0x1a1e22, 0xe6c838, 0x848c92);
+    let mut m = MeshBuf::default();
+    // Central rotor hub boss + domed top cap
+    m.add(&cylinder(0.38, 0.42, 0.26, 10), Mat4::IDENTITY, hex(metal));
+    m.add(
+        &sphere(0.32, 10, 6),
+        trs([0.0, 0.14, 0.0], [0.0; 3], [1.0, 0.45, 1.0]),
+        hex(0x525a60),
+    );
+    // 5 swept carbon-fiber blades at 72 deg intervals (authentic Z-20 & Z-10 5-blade hub)
+    for i in 0..5 {
+        let ang = i as f32 * (TAU / 5.0);
+        let rot = Mat4::from_rotation_y(ang);
+        m.add(
+            &cuboid(0.24, 0.08, 0.55),
+            rot * place(0.0, 0.02, 0.58, 0.0),
+            hex(metal),
+        );
+        m.add(
+            &cuboid(0.36, 0.045, 6.80),
+            rot * place(0.0, 0.02, 4.10, 0.0),
+            hex(blade),
+        );
+        m.add(
+            &cuboid(0.36, 0.048, 0.48),
+            rot * place(0.0, 0.02, 7.66, 0.0),
+            hex(tip),
+        );
+    }
+    m
+}
+
+fn tail_rotor_mesh() -> MeshBuf {
+    let (blade, tip, metal) = (0x1a1e22, 0xe6c838, 0x848c92);
+    let mut m = MeshBuf::default();
+    // Hub oriented along local X axis (TailRotor spins around X in YZ plane)
+    rot_cyl(
+        &mut m,
+        metal,
+        0.16,
+        0.16,
+        0.16,
+        8,
+        [0.0; 3],
+        [0.0, 0.0, FRAC_PI_2],
+    );
+    for ang in [
+        0.42_f32,
+        -0.42,
+        std::f32::consts::PI + 0.42,
+        std::f32::consts::PI - 0.42,
+    ] {
+        let rx = Mat4::from_rotation_x(ang);
+        m.add(
+            &cuboid(0.055, 1.05, 0.22),
+            rx * place(0.0, 0.66, 0.0, 0.0),
+            hex(blade),
+        );
+        m.add(
+            &cuboid(0.058, 0.22, 0.22),
+            rx * place(0.0, 1.28, 0.0, 0.0),
+            hex(tip),
+        );
     }
     m
 }
@@ -315,15 +696,8 @@ fn setup_art(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mut main_r = MeshBuf::default();
-    main_r.add(&cuboid(0.5, 0.05, 16.0), Mat4::IDENTITY, hex(0x15181a));
-    main_r.add(
-        &cuboid(0.5, 0.05, 16.0),
-        Mat4::from_rotation_y(FRAC_PI_2),
-        hex(0x15181a),
-    );
-    let mut tail_r = MeshBuf::default();
-    tail_r.add(&cuboid(0.08, 2.8, 0.26), Mat4::IDENTITY, hex(0x15181a));
+    let main_r = main_rotor_mesh();
+    let tail_r = tail_rotor_mesh();
     let mut beam_m = cylinder(0.05, 1.0, 1.0, 14);
     beam_m = beam_m.transformed(Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0)));
     let pool_m = plane(2.0, 2.0);
@@ -336,13 +710,15 @@ fn setup_art(
         pool: meshes.add(pool_m.into_mesh()),
         tracer: meshes.add(Cuboid::new(0.07, 0.07, 1.0)),
         body_mat: materials.add(StandardMaterial {
-            perceptual_roughness: 0.72,
-            metallic: 0.18,
+            perceptual_roughness: 0.56,
+            metallic: 0.28,
+            reflectance: 0.50,
             ..default()
         }),
         blade_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(0x15, 0x18, 0x1a),
-            perceptual_roughness: 0.7,
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.48,
+            metallic: 0.25,
             ..default()
         }),
         beam_mat: materials.add(StandardMaterial {
@@ -1032,8 +1408,22 @@ mod tests {
 
     #[test]
     fn z20_and_z10_meshes_have_geometry_and_zero_lights() {
-        assert_ne!(z20_mesh().vcount(), 0);
-        assert_ne!(z10_mesh().vcount(), 0);
+        for (name, mesh, max_verts) in [
+            ("z20", z20_mesh(), 3_000),
+            ("z10", z10_mesh(), 3_000),
+            ("main_rotor", main_rotor_mesh(), 800),
+            ("tail_rotor", tail_rotor_mesh(), 800),
+        ] {
+            assert_ne!(mesh.vcount(), 0, "{name} should not be empty");
+            assert!(
+                mesh.vcount() <= max_verts,
+                "{name} vertices {} > {max_verts}",
+                mesh.vcount()
+            );
+            assert!(mesh.pos.iter().flatten().all(|v| v.is_finite()));
+            assert!(mesh.nrm.iter().flatten().all(|v| v.is_finite()));
+            assert!(mesh.idx.iter().all(|&idx| (idx as usize) < mesh.pos.len()));
+        }
         let mut world = World::new();
         world.insert_resource(Assets::<Mesh>::default());
         world.insert_resource(Assets::<StandardMaterial>::default());

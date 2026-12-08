@@ -3,6 +3,7 @@
 //! A bounded near layer batches each room into one body and one stock draw.
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash, Hasher};
 
 use bevy::prelude::*;
@@ -471,6 +472,14 @@ pub fn restore_position(world: &WorldData, position: Vec2) -> Vec2 {
         .unwrap_or(position)
 }
 
+fn rot_box(out: &mut MeshBuf, size: Vec3, p: Vec3, r: [f32; 3], color: u32) {
+    out.add(
+        &geom::cuboid(size.x, size.y, size.z),
+        geom::trs(p.into(), r, [1.0; 3]),
+        hex(color),
+    );
+}
+
 fn box_part(out: &mut MeshBuf, size: Vec3, p: Vec3, color: u32) {
     out.add(
         &geom::cuboid(size.x, size.y, size.z),
@@ -487,6 +496,31 @@ fn cylinder_part(out: &mut MeshBuf, r: f32, height: f32, p: Vec3, color: u32) {
     );
 }
 
+fn tapered_cyl(
+    out: &mut MeshBuf,
+    rt: f32,
+    rb: f32,
+    height: f32,
+    seg: usize,
+    p: Vec3,
+    r: [f32; 3],
+    color: u32,
+) {
+    out.add(
+        &geom::cylinder(rt, rb, height, seg),
+        geom::trs(p.into(), r, [1.0; 3]),
+        hex(color),
+    );
+}
+
+fn sphere_part(out: &mut MeshBuf, r: f32, p: Vec3, scale: Vec3, color: u32) {
+    out.add(
+        &geom::sphere(r, 8, 5),
+        geom::trs(p.into(), [0.0; 3], scale.into()),
+        hex(color),
+    );
+}
+
 pub(crate) fn body_mesh(kind: FixtureKind) -> MeshBuf {
     let mut m = MeshBuf::default();
     let s = kind.size();
@@ -499,377 +533,973 @@ pub(crate) fn body_mesh(kind: FixtureKind) -> MeshBuf {
             let fridge = kind == FixtureKind::Fridge;
             let pharmacy = kind == FixtureKind::Medicine;
             let frame = if fridge {
-                0x35443e
+                0x2e3b36
             } else if pharmacy {
-                0xd6d8ca
+                0xe4e8e2
             } else {
-                0xc0c7bd
+                0xc8cfc6
             };
+            // Backplate & dark base kick plinth
             box_part(
                 &mut m,
-                Vec3::new(w, h, 0.06),
-                Vec3::new(0.0, h * 0.5, -d * 0.5 + 0.03),
-                if fridge { 0xd2d9cc } else { 0xd4ccb3 },
+                Vec3::new(w, h - 0.10, 0.05),
+                Vec3::new(0.0, h * 0.5 + 0.05, -d * 0.5 + 0.025),
+                if fridge { 0xd8dfd4 } else { 0xd8d2be },
             );
-            for x in [-w * 0.5 + 0.035, w * 0.5 - 0.035] {
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.02, 0.10, d - 0.03),
+                Vec3::new(0.0, 0.05, 0.0),
+                0x232829,
+            );
+            // Tapered side cheek uprights
+            for x in [-w * 0.5 + 0.03, w * 0.5 - 0.03] {
                 box_part(
                     &mut m,
-                    Vec3::new(0.07, h, d),
+                    Vec3::new(0.06, h, d),
                     Vec3::new(x, h * 0.5, 0.0),
                     frame,
                 );
+                if !fridge {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.018, h * 0.85, 0.04),
+                        Vec3::new(x * 0.96, h * 0.48, d * 0.5 - 0.015),
+                        if pharmacy { 0x267e66 } else { 0x3b4448 },
+                    );
+                }
             }
-            for y in [0.14, 0.57, 1.0, 1.43] {
+            // Shelves with front wire rail + price strip + promotional cards
+            for (row, y) in [0.14_f32, 0.57, 1.0, 1.43].into_iter().enumerate() {
                 box_part(
                     &mut m,
-                    Vec3::new(w, 0.045, d),
-                    Vec3::new(0.0, y, 0.0),
+                    Vec3::new(w - 0.06, 0.04, d - 0.04),
+                    Vec3::new(0.0, y, -0.01),
                     frame,
                 );
                 box_part(
                     &mut m,
-                    Vec3::new(w - 0.1, 0.07, 0.025),
-                    Vec3::new(0.0, y - 0.01, d * 0.5),
-                    if pharmacy { 0x277d65 } else { 0xa43e30 },
+                    Vec3::new(w - 0.09, 0.055, 0.022),
+                    Vec3::new(0.0, y - 0.008, d * 0.5 - 0.012),
+                    if pharmacy {
+                        0x267e66
+                    } else if fridge {
+                        0x2c6d92
+                    } else {
+                        0xae3c2a
+                    },
                 );
-                for i in 0..4 {
-                    box_part(
-                        &mut m,
-                        Vec3::new(0.14, 0.045, 0.008),
-                        Vec3::new(-w * 0.37 + i as f32 * w * 0.245, y - 0.005, d * 0.5 + 0.016),
-                        0xece0b5,
-                    );
-                }
-            }
-            box_part(
-                &mut m,
-                Vec3::new(w, 0.14, d),
-                Vec3::new(0.0, h - 0.07, 0.0),
-                if pharmacy { 0x277d65 } else { frame },
-            );
-            if fridge {
                 box_part(
                     &mut m,
-                    Vec3::new(0.035, h - 0.2, 0.045),
-                    Vec3::new(0.0, h * 0.5, d * 0.5),
+                    Vec3::new(w - 0.12, 0.012, 0.012),
+                    Vec3::new(0.0, y + 0.038, d * 0.5 - 0.025),
                     steel,
                 );
-                for x in [-0.08, 0.08] {
+                if row > 0 {
+                    for i in 0..4 {
+                        box_part(
+                            &mut m,
+                            Vec3::new(0.13, 0.045, 0.008),
+                            Vec3::new(-w * 0.35 + i as f32 * w * 0.23, y - 0.006, d * 0.5 + 0.004),
+                            if i % 2 == 0 { 0xf4dd72 } else { 0xeee8d2 },
+                        );
+                    }
+                }
+            }
+            // Header fascia & signature top detailing
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.18, d),
+                Vec3::new(0.0, h - 0.09, 0.0),
+                if pharmacy {
+                    0x267e66
+                } else if fridge {
+                    0x232d2b
+                } else {
+                    0x475156
+                },
+            );
+            if fridge {
+                // Taiwanese convenience store backlit brand header & twin glass-frame doors
+                for (dy, col) in [(0.05, 0xeb6a2b), (0.01, 0x2a8d56), (-0.03, 0xd83226)] {
                     box_part(
                         &mut m,
-                        Vec3::new(0.025, 0.35, 0.06),
-                        Vec3::new(x, 1.1, d * 0.5 + 0.02),
-                        0xe1e0d3,
+                        Vec3::new(w - 0.14, 0.034, 0.016),
+                        Vec3::new(0.0, h - 0.09 + dy, d * 0.5 + 0.004),
+                        col,
                     );
                 }
-                for x in [-0.5, -0.25, 0.0, 0.25, 0.5] {
+                // Brushed aluminum vertical mullions + rails
+                for x in [-w * 0.44, 0.0, w * 0.44] {
                     box_part(
                         &mut m,
-                        Vec3::new(0.15, 0.025, 0.012),
-                        Vec3::new(x, 0.055, d * 0.5 + 0.01),
-                        0x1e2927,
+                        Vec3::new(0.04, h - 0.38, 0.038),
+                        Vec3::new(x, 0.99, d * 0.5 - 0.004),
+                        0xc4cbd0,
                     );
                 }
+                for y in [0.19, 1.81] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(w - 0.08, 0.04, 0.038),
+                        Vec3::new(0.0, y, d * 0.5 - 0.004),
+                        0xc4cbd0,
+                    );
+                }
+                // Ergonomic vertical curved chrome handles with standoffs
+                for x in [-0.075_f32, 0.075] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.024, 0.42, 0.024),
+                        Vec3::new(x, 1.06, d * 0.5 + 0.038),
+                        0xe3e7ea,
+                    );
+                    for dy in [-0.17, 0.17] {
+                        box_part(
+                            &mut m,
+                            Vec3::new(0.022, 0.024, 0.034),
+                            Vec3::new(x, 1.06 + dy, d * 0.5 + 0.02),
+                            0x8a9298,
+                        );
+                    }
+                }
+                // Compressor louver slats
+                for i in 0..5 {
+                    box_part(
+                        &mut m,
+                        Vec3::new(w - 0.24, 0.016, 0.012),
+                        Vec3::new(0.0, 0.03 + i as f32 * 0.024, d * 0.5 - 0.005),
+                        0x141a18,
+                    );
+                }
+            } else if pharmacy {
+                // Illuminated white signboard plaque & 3D emerald cross badge
+                box_part(
+                    &mut m,
+                    Vec3::new(w * 0.72, 0.13, 0.022),
+                    Vec3::new(0.0, h - 0.09, d * 0.5 - 0.002),
+                    0xf6f8f5,
+                );
+                box_part(
+                    &mut m,
+                    Vec3::new(0.038, 0.10, 0.018),
+                    Vec3::new(-w * 0.24, h - 0.09, d * 0.5 + 0.012),
+                    0x228b5b,
+                );
+                box_part(
+                    &mut m,
+                    Vec3::new(0.10, 0.038, 0.018),
+                    Vec3::new(-w * 0.24, h - 0.09, d * 0.5 + 0.012),
+                    0x228b5b,
+                );
+                // Apothecary lower door handles
+                for x in [-0.14, 0.14] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.022, 0.12, 0.024),
+                        Vec3::new(x, 0.34, d * 0.5 - 0.005),
+                        steel,
+                    );
+                }
+            } else {
+                // Taiwanese supermarket top promo valence
+                box_part(
+                    &mut m,
+                    Vec3::new(w - 0.12, 0.10, 0.024),
+                    Vec3::new(0.0, h - 0.09, d * 0.5 + 0.004),
+                    0xc9422b,
+                );
+                box_part(
+                    &mut m,
+                    Vec3::new(w * 0.65, 0.055, 0.016),
+                    Vec3::new(0.0, h - 0.09, d * 0.5 + 0.016),
+                    0xf4de78,
+                );
             }
         }
         FixtureKind::Wardrobe | FixtureKind::Locker => {
             let locker = kind == FixtureKind::Locker;
-            let paint = if locker { 0x52615b } else { wood };
+            let paint = if locker { 0x4b5c55 } else { 0x7e5435 };
+            let accent = if locker { 0x62736a } else { 0x996b45 };
+            // Main body & kick base / bun feet
             box_part(
                 &mut m,
-                Vec3::new(w, h, d),
-                Vec3::new(0.0, h * 0.5, 0.0),
+                Vec3::new(w, h - 0.14, d - 0.04),
+                Vec3::new(0.0, h * 0.5 + 0.02, -0.01),
                 paint,
             );
+            if locker {
+                box_part(
+                    &mut m,
+                    Vec3::new(w - 0.02, 0.09, d - 0.04),
+                    Vec3::new(0.0, 0.045, -0.01),
+                    0x2a332f,
+                );
+                // Sloped dust-hood top
+                rot_box(
+                    &mut m,
+                    Vec3::new(w + 0.02, 0.10, d),
+                    Vec3::new(0.0, h - 0.05, 0.0),
+                    [0.12, 0.0, 0.0],
+                    0x3e4d47,
+                );
+            } else {
+                // Crown cornice molding + four tapered bun feet
+                box_part(
+                    &mut m,
+                    Vec3::new(w + 0.04, 0.09, d + 0.02),
+                    Vec3::new(0.0, h - 0.045, 0.0),
+                    0x5c3b24,
+                );
+                for x in [-w * 0.42, w * 0.42] {
+                    for z in [-d * 0.36, d * 0.32] {
+                        tapered_cyl(
+                            &mut m,
+                            0.045,
+                            0.028,
+                            0.09,
+                            6,
+                            Vec3::new(x, 0.045, z),
+                            [0.0; 3],
+                            0x422918,
+                        );
+                    }
+                }
+            }
+            // Twin paneled doors & central astragal bar
+            let door_h = if locker { h - 0.24 } else { h - 0.60 };
+            let door_y = if locker { 0.95 } else { 1.15 };
             box_part(
                 &mut m,
-                Vec3::new(0.025, h - 0.08, 0.018),
-                Vec3::new(0.0, h * 0.5, d * 0.5 + 0.012),
+                Vec3::new(0.032, door_h, 0.032),
+                Vec3::new(0.0, door_y, d * 0.5 - 0.01),
                 dark,
             );
             for x in [-w * 0.25, w * 0.25] {
                 box_part(
                     &mut m,
-                    Vec3::new(w * 0.43, h - 0.17, 0.025),
-                    Vec3::new(x, h * 0.5, d * 0.5 + 0.025),
-                    if locker { 0x657066 } else { 0x9b7048 },
+                    Vec3::new(w * 0.44, door_h, 0.028),
+                    Vec3::new(x, door_y, d * 0.5 - 0.015),
+                    accent,
                 );
                 box_part(
                     &mut m,
-                    Vec3::new(0.035, 0.16, 0.07),
-                    Vec3::new(x * 0.32, 1.0, d * 0.5 + 0.07),
-                    0xb89a55,
+                    Vec3::new(w * 0.34, door_h - 0.14, 0.012),
+                    Vec3::new(x, door_y, d * 0.5 + 0.002),
+                    paint,
                 );
                 if locker {
-                    for y in [1.48, 1.57, 1.66] {
+                    for y in [1.46, 1.54, 1.62, 0.26, 0.34] {
                         box_part(
                             &mut m,
-                            Vec3::new(w * 0.3, 0.025, 0.008),
-                            Vec3::new(x, y, d * 0.5 + 0.043),
-                            0x27352f,
+                            Vec3::new(w * 0.28, 0.022, 0.010),
+                            Vec3::new(x, y, d * 0.5 + 0.01),
+                            0x232d29,
                         );
                     }
+                    // Nameplate frame & padlock hasp
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.14, 0.055, 0.010),
+                        Vec3::new(x, 1.32, d * 0.5 + 0.01),
+                        0xd8dccf,
+                    );
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.038, 0.075, 0.032),
+                        Vec3::new(x * 0.28, 0.98, d * 0.5 + 0.02),
+                        steel,
+                    );
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.034, 0.042, 0.022),
+                        Vec3::new(x * 0.28, 0.94, d * 0.5 + 0.032),
+                        0xc49f46,
+                    );
+                } else {
+                    tapered_cyl(
+                        &mut m,
+                        0.022,
+                        0.016,
+                        0.036,
+                        8,
+                        Vec3::new(x * 0.30, 1.05, d * 0.5 + 0.018),
+                        [FRAC_PI_2, 0.0, 0.0],
+                        0xc8a654,
+                    );
+                }
+            }
+            if !locker {
+                // Two lower drawers with brass bail handles
+                for y in [0.22, 0.44] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(w - 0.14, 0.18, 0.024),
+                        Vec3::new(0.0, y, d * 0.5 - 0.01),
+                        accent,
+                    );
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.16, 0.022, 0.024),
+                        Vec3::new(0.0, y, d * 0.5 + 0.012),
+                        0xc8a654,
+                    );
                 }
             }
         }
         FixtureKind::Counter => {
+            // Base cabinet, kick plinth & wrap convenience fascia
             box_part(
                 &mut m,
-                Vec3::new(w, 0.82, d),
-                Vec3::new(0.0, 0.41, 0.0),
-                0xb5b5a2,
+                Vec3::new(w - 0.04, 0.09, d - 0.04),
+                Vec3::new(0.0, 0.045, 0.0),
+                0x242a2d,
             );
             box_part(
                 &mut m,
-                Vec3::new(w + 0.04, 0.065, d + 0.02),
-                Vec3::new(0.0, 0.84, 0.0),
-                0x344a3a,
+                Vec3::new(w, 0.75, d - 0.04),
+                Vec3::new(0.0, 0.46, -0.01),
+                0xc4c3b2,
+            );
+            // Countertop slab + raised edge trim
+            box_part(
+                &mut m,
+                Vec3::new(w + 0.02, 0.055, d),
+                Vec3::new(0.0, 0.85, 0.0),
+                0x2e4238,
+            );
+            // Convenience-store color stripes
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.15, 0.022),
+                Vec3::new(0.0, 0.58, d * 0.5 - 0.012),
+                0xeb6a2b,
             );
             box_part(
                 &mut m,
-                Vec3::new(0.42, 0.09, 0.32),
-                Vec3::new(w * 0.25, 0.91, 0.02),
-                0xbbb9a6,
+                Vec3::new(w, 0.09, 0.022),
+                Vec3::new(0.0, 0.44, d * 0.5 - 0.012),
+                0x227c4e,
             );
             box_part(
                 &mut m,
-                Vec3::new(0.32, 0.2, 0.16),
-                Vec3::new(w * 0.25, 1.04, -0.07),
-                0x3b443e,
+                Vec3::new(w, 0.08, 0.022),
+                Vec3::new(0.0, 0.34, d * 0.5 - 0.012),
+                0xd4332a,
+            );
+            // Dual-screen touchscreen POS terminal & receipt printer
+            box_part(
+                &mut m,
+                Vec3::new(0.32, 0.045, 0.24),
+                Vec3::new(w * 0.25, 0.90, 0.02),
+                0x24282b,
             );
             box_part(
                 &mut m,
-                Vec3::new(0.26, 0.13, 0.015),
-                Vec3::new(w * 0.25, 1.05, 0.018),
-                0x1c2d29,
+                Vec3::new(0.07, 0.16, 0.07),
+                Vec3::new(w * 0.25, 0.98, -0.04),
+                0x353b40,
+            );
+            rot_box(
+                &mut m,
+                Vec3::new(0.28, 0.19, 0.026),
+                Vec3::new(w * 0.25, 1.07, -0.02),
+                [-0.35, 0.0, 0.0],
+                0x22262a,
+            );
+            rot_box(
+                &mut m,
+                Vec3::new(0.24, 0.15, 0.014),
+                Vec3::new(w * 0.25, 1.07, -0.005),
+                [-0.35, 0.0, 0.0],
+                0x3d7aa8,
+            );
+            // Receipt printer & paper ticket
+            box_part(
+                &mut m,
+                Vec3::new(0.14, 0.10, 0.16),
+                Vec3::new(w * 0.04, 0.93, 0.04),
+                0x34383b,
             );
             box_part(
                 &mut m,
-                Vec3::new(w * 0.68, 0.2, 0.015),
-                Vec3::new(-0.08, 0.52, d * 0.5 + 0.013),
-                0x8e3d29,
+                Vec3::new(0.06, 0.06, 0.008),
+                Vec3::new(w * 0.04, 1.00, 0.06),
+                0xf5f5ee,
             );
-            for x in [-0.25, -0.08, 0.09] {
-                box_part(
+            // Iconic Taiwanese tea-egg pot (茶葉蛋電鍋) + 4 oval tea eggs
+            cylinder_part(&mut m, 0.14, 0.16, Vec3::new(-0.56, 0.96, 0.02), 0x8e3326);
+            cylinder_part(&mut m, 0.146, 0.022, Vec3::new(-0.56, 1.035, 0.02), steel);
+            cylinder_part(
+                &mut m,
+                0.125,
+                0.015,
+                Vec3::new(-0.56, 1.028, 0.02),
+                0x2c1b12,
+            );
+            for (ex, ez) in [(-0.04, -0.03), (0.04, -0.02), (-0.02, 0.04), (0.05, 0.04)] {
+                sphere_part(
                     &mut m,
-                    Vec3::new(0.07, 0.025, 0.015),
-                    Vec3::new(x, 0.52, d * 0.5 + 0.025),
-                    0xe1d5ae,
+                    0.026,
+                    Vec3::new(-0.56 + ex, 1.04, 0.02 + ez),
+                    Vec3::new(1.0, 0.82, 1.25),
+                    0x7c4f2e,
                 );
             }
-        }
-        FixtureKind::Kitchen => {
+            // Stainless oden tray (關東煮格槽)
             box_part(
                 &mut m,
-                Vec3::new(w, 0.82, d),
-                Vec3::new(0.0, 0.41, 0.0),
-                0xa4b9ad,
-            );
-            box_part(
-                &mut m,
-                Vec3::new(w + 0.03, 0.04, d),
-                Vec3::new(0.0, 0.86, 0.0),
+                Vec3::new(0.30, 0.075, 0.26),
+                Vec3::new(-0.22, 0.915, 0.02),
                 steel,
             );
+            box_part(
+                &mut m,
+                Vec3::new(0.26, 0.015, 0.22),
+                Vec3::new(-0.22, 0.95, 0.02),
+                0x7d582e,
+            );
+            for x in [-0.28, -0.16] {
+                box_part(
+                    &mut m,
+                    Vec3::new(0.012, 0.025, 0.22),
+                    Vec3::new(x, 0.955, 0.02),
+                    steel,
+                );
+            }
+            // Invoice donation box (發票捐贈箱)
+            box_part(
+                &mut m,
+                Vec3::new(0.16, 0.18, 0.14),
+                Vec3::new(w * 0.42, 0.97, 0.14),
+                0xe6ecea,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(0.17, 0.03, 0.15),
+                Vec3::new(w * 0.42, 1.07, 0.14),
+                0xd23a2c,
+            );
+        }
+        FixtureKind::Kitchen => {
+            // Mint-sage Taiwanese base cabinetry + dark kick plinth
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.04, 0.09, d - 0.04),
+                Vec3::new(0.0, 0.045, 0.0),
+                0x2a332e,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.74, d - 0.03),
+                Vec3::new(0.0, 0.46, -0.01),
+                0x9cb4a6,
+            );
+            // Stainless countertop + rear splash lip + cream ceramic tile backsplash
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.045, d),
+                Vec3::new(0.0, 0.855, 0.0),
+                steel,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.56, 0.035),
+                Vec3::new(0.0, 1.15, -d * 0.5 + 0.02),
+                0xe4dfd0,
+            );
+            // Three recessed lower cabinet doors + chrome bar pulls
             for x in [-w * 0.33, 0.0, w * 0.33] {
                 box_part(
                     &mut m,
-                    Vec3::new(w * 0.29, 0.66, 0.02),
-                    Vec3::new(x, 0.43, d * 0.5 + 0.012),
-                    0x607e70,
+                    Vec3::new(w * 0.29, 0.64, 0.022),
+                    Vec3::new(x, 0.46, d * 0.5 - 0.01),
+                    0x5d7d6e,
                 );
                 box_part(
                     &mut m,
-                    Vec3::new(0.11, 0.03, 0.035),
-                    Vec3::new(x, 0.68, d * 0.5 + 0.035),
-                    0xd8d6c1,
+                    Vec3::new(0.11, 0.024, 0.028),
+                    Vec3::new(x, 0.69, d * 0.5 + 0.014),
+                    0xdadcd6,
+                );
+            }
+            // Recessed stainless sink + drain + curved swan-neck chrome faucet
+            box_part(
+                &mut m,
+                Vec3::new(0.54, 0.026, 0.42),
+                Vec3::new(-0.46, 0.882, 0.02),
+                0x4f5c57,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(0.42, 0.028, 0.31),
+                Vec3::new(-0.46, 0.892, 0.02),
+                0x7e8d84,
+            );
+            cylinder_part(&mut m, 0.035, 0.22, Vec3::new(-0.46, 0.99, -0.19), steel);
+            tapered_cyl(
+                &mut m,
+                0.018,
+                0.018,
+                0.15,
+                6,
+                Vec3::new(-0.46, 1.11, -0.13),
+                [1.15, 0.0, 0.0],
+                steel,
+            );
+            // Iconic Red Tatung Electric Rice Cooker (大同電鍋) centered on counter
+            cylinder_part(&mut m, 0.135, 0.16, Vec3::new(0.02, 0.96, 0.04), 0xc72b23);
+            cylinder_part(&mut m, 0.140, 0.022, Vec3::new(0.02, 1.03, 0.04), 0xd8ddda);
+            sphere_part(
+                &mut m,
+                0.125,
+                Vec3::new(0.02, 1.045, 0.04),
+                Vec3::new(1.0, 0.46, 1.0),
+                0xc8cfd2,
+            );
+            cylinder_part(&mut m, 0.024, 0.032, Vec3::new(0.02, 1.115, 0.04), 0x1a1c1e);
+            for sx in [-0.145_f32, 0.145] {
+                box_part(
+                    &mut m,
+                    Vec3::new(0.036, 0.024, 0.065),
+                    Vec3::new(0.02 + sx, 0.98, 0.04),
+                    0x1a1c1e,
                 );
             }
             box_part(
                 &mut m,
-                Vec3::new(0.55, 0.025, 0.4),
-                Vec3::new(-0.42, 0.89, 0.01),
-                0x505f5a,
+                Vec3::new(0.042, 0.036, 0.018),
+                Vec3::new(0.02, 0.94, 0.175),
+                0xeb7828,
             );
+            // Dual gas stove grates & overhead angled stainless range hood (抽油煙機)
             box_part(
                 &mut m,
-                Vec3::new(0.42, 0.028, 0.29),
-                Vec3::new(-0.42, 0.9, 0.01),
-                0x85958b,
+                Vec3::new(0.58, 0.036, 0.44),
+                Vec3::new(0.47, 0.892, 0.02),
+                0x262c29,
             );
-            box_part(
-                &mut m,
-                Vec3::new(0.035, 0.25, 0.035),
-                Vec3::new(-0.42, 0.98, -0.21),
-                steel,
-            );
-            box_part(
-                &mut m,
-                Vec3::new(0.035, 0.035, 0.16),
-                Vec3::new(-0.42, 1.1, -0.14),
-                steel,
-            );
-            for x in [0.25, 0.62] {
-                cylinder_part(&mut m, 0.13, 0.025, Vec3::new(x, 0.9, 0.0), 0x2e3430);
-                cylinder_part(&mut m, 0.08, 0.026, Vec3::new(x, 0.92, 0.0), 0x61746a);
+            for x in [0.33, 0.61] {
+                cylinder_part(&mut m, 0.095, 0.022, Vec3::new(x, 0.916, 0.02), 0x171a18);
+                box_part(
+                    &mut m,
+                    Vec3::new(0.18, 0.016, 0.018),
+                    Vec3::new(x, 0.924, 0.02),
+                    0x4c5450,
+                );
+                box_part(
+                    &mut m,
+                    Vec3::new(0.018, 0.016, 0.18),
+                    Vec3::new(x, 0.924, 0.02),
+                    0x4c5450,
+                );
             }
+            box_part(
+                &mut m,
+                Vec3::new(0.68, 0.08, 0.46),
+                Vec3::new(0.47, 1.56, -0.05),
+                0xb4bcb7,
+            );
+            rot_box(
+                &mut m,
+                Vec3::new(0.62, 0.18, 0.34),
+                Vec3::new(0.47, 1.66, -0.10),
+                [-0.18, 0.0, 0.0],
+                0x8e9892,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(0.28, 0.24, 0.22),
+                Vec3::new(0.47, 1.82, -0.18),
+                0x9ea7a2,
+            );
         }
         FixtureKind::Altar => {
+            // Rosewood upper altar table (上桌) with upturned scrolled ends (翹頭案)
             box_part(
                 &mut m,
-                Vec3::new(w, 1.02, d * 0.62),
-                Vec3::new(0.0, 0.51, -0.12),
+                Vec3::new(w - 0.06, 0.96, d * 0.46),
+                Vec3::new(0.0, 0.48, -d * 0.22),
                 dark,
             );
             box_part(
                 &mut m,
-                Vec3::new(w + 0.04, 0.06, d * 0.72),
-                Vec3::new(0.0, 1.05, -0.12),
-                0x742e25,
+                Vec3::new(w + 0.02, 0.055, d * 0.54),
+                Vec3::new(0.0, 1.00, -d * 0.20),
+                0x6e281f,
             );
-            box_part(
-                &mut m,
-                Vec3::new(w * 0.9, 0.72, 0.075),
-                Vec3::new(0.0, 1.52, -d * 0.43),
-                0x721e1b,
-            );
-            for x in [-w * 0.4, w * 0.4] {
-                box_part(
+            for sx in [-1.0_f32, 1.0] {
+                rot_box(
                     &mut m,
-                    Vec3::new(0.025, 0.64, 0.018),
-                    Vec3::new(x, 1.53, -d * 0.37),
-                    0xc8a457,
+                    Vec3::new(0.09, 0.065, d * 0.54),
+                    Vec3::new(sx * (w * 0.5 + 0.02), 1.03, -d * 0.20),
+                    [0.0, 0.0, sx * 0.32],
+                    0x5d1f18,
                 );
             }
+            // Backlit crimson deity backdrop panel (佛祖彩) + gilded frame & side couplets
             box_part(
                 &mut m,
-                Vec3::new(w * 0.78, 0.64, d * 0.52),
-                Vec3::new(0.0, 0.32, d * 0.2),
-                0x9a6541,
+                Vec3::new(w * 0.88, 0.76, 0.055),
+                Vec3::new(0.0, 1.44, -d * 0.44),
+                0x741c19,
             );
             box_part(
                 &mut m,
-                Vec3::new(w * 0.82, 0.04, d * 0.56),
-                Vec3::new(0.0, 0.66, d * 0.2),
+                Vec3::new(w * 0.66, 0.62, 0.02),
+                Vec3::new(0.0, 1.44, -d * 0.405),
+                0xb92b21,
+            );
+            for x in [-w * 0.38, w * 0.38] {
+                box_part(
+                    &mut m,
+                    Vec3::new(0.06, 0.62, 0.02),
+                    Vec3::new(x, 1.44, -d * 0.40),
+                    0xc9a44c,
+                );
+            }
+            // Lower offering table (下桌) + crimson embroidered front valance (桌裙)
+            box_part(
+                &mut m,
+                Vec3::new(w * 0.76, 0.58, d * 0.44),
+                Vec3::new(0.0, 0.29, d * 0.22),
+                0x8f5d3b,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w * 0.82, 0.045, d * 0.48),
+                Vec3::new(0.0, 0.60, d * 0.22),
                 dark,
             );
-            cylinder_part(&mut m, 0.11, 0.12, Vec3::new(-0.1, 1.14, -0.03), 0xb29147);
-            for x in [-0.13, -0.1, -0.07] {
+            box_part(
+                &mut m,
+                Vec3::new(w * 0.66, 0.36, 0.025),
+                Vec3::new(0.0, 0.40, d * 0.45),
+                0x9c201b,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w * 0.56, 0.04, 0.015),
+                Vec3::new(0.0, 0.24, d * 0.465),
+                0xd2ad4c,
+            );
+            // Brass twin-ear incense burner (雙耳銅香爐) + pale ash + 3 glowing incense sticks
+            cylinder_part(&mut m, 0.095, 0.11, Vec3::new(-0.10, 1.09, -0.14), 0xb89445);
+            cylinder_part(
+                &mut m,
+                0.105,
+                0.024,
+                Vec3::new(-0.10, 1.14, -0.14),
+                0xd4b25c,
+            );
+            cylinder_part(
+                &mut m,
+                0.082,
+                0.015,
+                Vec3::new(-0.10, 1.146, -0.14),
+                0xd6d2c5,
+            );
+            for sx in [-0.105_f32, 0.105] {
                 box_part(
                     &mut m,
-                    Vec3::new(0.009, 0.22, 0.009),
-                    Vec3::new(x, 1.3, -0.03),
-                    0xb88145,
+                    Vec3::new(0.028, 0.045, 0.024),
+                    Vec3::new(-0.10 + sx, 1.11, -0.14),
+                    0xc29e4c,
                 );
             }
+            for x in [-0.125, -0.10, -0.075] {
+                box_part(
+                    &mut m,
+                    Vec3::new(0.008, 0.20, 0.008),
+                    Vec3::new(x, 1.24, -0.14),
+                    0xae763a,
+                );
+                box_part(
+                    &mut m,
+                    Vec3::new(0.011, 0.014, 0.011),
+                    Vec3::new(x, 1.34, -0.14),
+                    0xee3822,
+                );
+            }
+            // Ancestral shrine (公媽龕) with miniature stepped eaves
             box_part(
                 &mut m,
-                Vec3::new(0.21, 0.42, 0.18),
-                Vec3::new(w * 0.27, 1.29, -0.18),
-                0x3b2217,
+                Vec3::new(0.22, 0.40, 0.16),
+                Vec3::new(w * 0.26, 1.23, -0.22),
+                0x3a2015,
             );
             box_part(
                 &mut m,
-                Vec3::new(0.14, 0.3, 0.018),
-                Vec3::new(w * 0.27, 1.3, -0.08),
-                0xb89b52,
+                Vec3::new(0.26, 0.04, 0.19),
+                Vec3::new(w * 0.26, 1.44, -0.22),
+                0x5b281c,
             );
-            for x in [-w * 0.35, w * 0.35] {
-                cylinder_part(&mut m, 0.055, 0.16, Vec3::new(x, 1.19, 0.01), 0x98271e);
+            box_part(
+                &mut m,
+                Vec3::new(0.14, 0.28, 0.016),
+                Vec3::new(w * 0.26, 1.24, -0.135),
+                0xc6a34f,
+            );
+            // Pair of lotus-bud electric altar lamps (光明燈)
+            for x in [-w * 0.36, w * 0.36] {
+                cylinder_part(&mut m, 0.052, 0.05, Vec3::new(x, 1.06, -0.12), 0xb89445);
+                tapered_cyl(
+                    &mut m,
+                    0.024,
+                    0.050,
+                    0.15,
+                    8,
+                    Vec3::new(x, 1.16, -0.12),
+                    [0.0; 3],
+                    0xb8241c,
+                );
+            }
+            // Lower offering plate & 3 orange tangerines (敬果)
+            cylinder_part(
+                &mut m,
+                0.13,
+                0.024,
+                Vec3::new(0.0, 0.64, d * 0.24),
+                0xe6e0cf,
+            );
+            for (fx, fz) in [(-0.04, 0.02), (0.04, 0.02), (0.0, -0.04)] {
+                sphere_part(
+                    &mut m,
+                    0.032,
+                    Vec3::new(fx, 0.675, d * 0.24 + fz),
+                    Vec3::new(1.05, 0.85, 1.05),
+                    0xe87b22,
+                );
             }
         }
         FixtureKind::Bed => {
+            // Wood frame & corner legs
             box_part(
                 &mut m,
-                Vec3::new(w, 0.31, d),
-                Vec3::new(0.0, 0.2, 0.0),
+                Vec3::new(w, 0.26, d - 0.02),
+                Vec3::new(0.0, 0.20, 0.0),
                 wood,
             );
-            box_part(
-                &mut m,
-                Vec3::new(w, 0.15, d - 0.05),
-                Vec3::new(0.0, 0.43, 0.0),
-                0xc5c4b1,
-            );
-            box_part(
-                &mut m,
-                Vec3::new(w - 0.08, 0.06, d * 0.64),
-                Vec3::new(0.0, 0.54, d * 0.14),
-                0x557a89,
-            );
-            box_part(
-                &mut m,
-                Vec3::new(w, 0.66, 0.07),
-                Vec3::new(0.0, 0.35, -d * 0.5),
-                dark,
-            );
-            for x in [-w * 0.23, w * 0.23] {
+            for x in [-w * 0.44, w * 0.44] {
+                for z in [-d * 0.46, d * 0.46] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.09, 0.12, 0.09),
+                        Vec3::new(x, 0.06, z),
+                        dark,
+                    );
+                }
+            }
+            // Slatted wooden headboard with top cap rail
+            for x in [-w * 0.47, w * 0.47] {
                 box_part(
                     &mut m,
-                    Vec3::new(0.5, 0.11, 0.34),
-                    Vec3::new(x, 0.56, -d * 0.33),
-                    0xe0dac4,
+                    Vec3::new(0.075, 0.72, 0.075),
+                    Vec3::new(x, 0.36, -d * 0.5 + 0.04),
+                    dark,
+                );
+            }
+            box_part(
+                &mut m,
+                Vec3::new(w, 0.07, 0.08),
+                Vec3::new(0.0, 0.70, -d * 0.5 + 0.04),
+                dark,
+            );
+            for i in -2..=2 {
+                box_part(
+                    &mut m,
+                    Vec3::new(0.14, 0.42, 0.03),
+                    Vec3::new(i as f32 * 0.24, 0.48, -d * 0.5 + 0.04),
+                    wood,
+                );
+            }
+            // Stitched mattress + Taiwanese woven bamboo cooling mat (涼蓆) band at head
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.04, 0.16, d - 0.10),
+                Vec3::new(0.0, 0.40, 0.02),
+                0xd2d0be,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.08, 0.024, d * 0.28),
+                Vec3::new(0.0, 0.49, -d * 0.28),
+                0xc5a66c,
+            );
+            // Quilted duvet & lighter turn-down cuff + rounded pillows
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.06, 0.065, d * 0.62),
+                Vec3::new(0.0, 0.515, d * 0.14),
+                0x4f7686,
+            );
+            box_part(
+                &mut m,
+                Vec3::new(w - 0.05, 0.072, 0.18),
+                Vec3::new(0.0, 0.525, -d * 0.14),
+                0xdbe2df,
+            );
+            for x in [-w * 0.23, w * 0.23] {
+                sphere_part(
+                    &mut m,
+                    0.18,
+                    Vec3::new(x, 0.54, -d * 0.34),
+                    Vec3::new(1.35, 0.42, 0.92),
+                    0xede7d5,
                 );
             }
         }
         FixtureKind::Sofa => {
+            // Traditional Taiwanese carved teak frame & splayed legs
             box_part(
                 &mut m,
-                Vec3::new(w, 0.38, d),
-                Vec3::new(0.0, 0.25, 0.0),
+                Vec3::new(w, 0.28, d - 0.04),
+                Vec3::new(0.0, 0.26, 0.0),
                 dark,
             );
+            for x in [-w * 0.45, w * 0.45] {
+                for z in [-d * 0.40, d * 0.38] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.08, 0.16, 0.08),
+                        Vec3::new(x, 0.08, z),
+                        dark,
+                    );
+                }
+            }
+            // Slatted wood backrest + top rail + vertical spindles
             box_part(
                 &mut m,
-                Vec3::new(w, 0.56, 0.08),
-                Vec3::new(0.0, 0.66, -d * 0.43),
-                wood,
+                Vec3::new(w, 0.08, 0.075),
+                Vec3::new(0.0, 0.91, -d * 0.44),
+                dark,
             );
-            for x in [-w * 0.46, w * 0.46] {
+            for i in -4..=4 {
                 box_part(
                     &mut m,
-                    Vec3::new(0.12, 0.34, d),
-                    Vec3::new(x, 0.59, 0.0),
+                    Vec3::new(0.055, 0.54, 0.036),
+                    Vec3::new(i as f32 * 0.20, 0.62, -d * 0.44),
                     wood,
                 );
             }
-            for x in [-0.57, 0.0, 0.57] {
+            // Slatted side armrests
+            for x in [-w * 0.46, w * 0.46] {
                 box_part(
                     &mut m,
-                    Vec3::new(0.53, 0.09, d * 0.8),
-                    Vec3::new(x, 0.48, 0.05),
-                    0xb9a075,
+                    Vec3::new(0.11, 0.06, d - 0.02),
+                    Vec3::new(x, 0.65, 0.0),
+                    dark,
                 );
+                for z in [-d * 0.35, 0.0, d * 0.35] {
+                    box_part(
+                        &mut m,
+                        Vec3::new(0.07, 0.28, 0.07),
+                        Vec3::new(x, 0.50, z),
+                        wood,
+                    );
+                }
+            }
+            // Three tailored seat cushions, angled backrest cushions + accent throw pillows
+            for (idx, x) in [-0.56_f32, 0.0, 0.56].into_iter().enumerate() {
                 box_part(
                     &mut m,
-                    Vec3::new(0.48, 0.34, 0.045),
-                    Vec3::new(x, 0.7, -d * 0.35),
-                    0xa98a59,
+                    Vec3::new(0.54, 0.11, d * 0.78),
+                    Vec3::new(x, 0.44, 0.04),
+                    0xbca47b,
                 );
+                rot_box(
+                    &mut m,
+                    Vec3::new(0.50, 0.36, 0.075),
+                    Vec3::new(x, 0.67, -d * 0.32),
+                    [-0.14, 0.0, 0.0],
+                    0xa98c5f,
+                );
+                if idx != 1 {
+                    let sign = if idx == 0 { -1.0 } else { 1.0 };
+                    rot_box(
+                        &mut m,
+                        Vec3::new(0.16, 0.24, 0.10),
+                        Vec3::new(x + sign * 0.14, 0.58, 0.02),
+                        [0.0, sign * 0.35, sign * -0.25],
+                        0xc46b3b,
+                    );
+                }
             }
         }
         FixtureKind::Table => {
+            // Folding Taiwanese dining table with laminated woodgrain top + edge rim
             box_part(
                 &mut m,
-                Vec3::new(0.9, 0.05, 0.66),
+                Vec3::new(0.92, 0.042, 0.68),
                 Vec3::new(0.0, 0.76, 0.0),
-                0xc6b786,
+                0xc8b989,
             );
+            box_part(
+                &mut m,
+                Vec3::new(0.94, 0.022, 0.70),
+                Vec3::new(0.0, 0.75, 0.0),
+                0x3e4842,
+            );
+            // Stainless tubular legs + X cross stretchers
             for x in [-0.36, 0.36] {
                 for z in [-0.24, 0.24] {
                     box_part(
                         &mut m,
-                        Vec3::new(0.055, 0.73, 0.055),
-                        Vec3::new(x, 0.37, z),
-                        0x455146,
+                        Vec3::new(0.042, 0.73, 0.042),
+                        Vec3::new(x, 0.365, z),
+                        0x8b9590,
+                    );
+                }
+                rot_box(
+                    &mut m,
+                    Vec3::new(0.026, 0.66, 0.026),
+                    Vec3::new(x, 0.37, 0.0),
+                    [0.62, 0.0, 0.0],
+                    0x6a736e,
+                );
+            }
+            // Iconic Taiwanese red plastic round stools (紅色塑膠圓凳) with center finger hole
+            for x in [-0.46, 0.46] {
+                let sz = 0.32;
+                tapered_cyl(
+                    &mut m,
+                    0.148,
+                    0.132,
+                    0.042,
+                    10,
+                    Vec3::new(x, 0.40, sz),
+                    [0.0; 3],
+                    0xc03223,
+                );
+                cylinder_part(&mut m, 0.018, 0.045, Vec3::new(x, 0.40, sz), 0x261210);
+                for a in 0..4 {
+                    let ang = a as f32 * FRAC_PI_2 + 0.785;
+                    let (sa, ca) = ang.sin_cos();
+                    rot_box(
+                        &mut m,
+                        Vec3::new(0.036, 0.38, 0.036),
+                        Vec3::new(x + sa * 0.105, 0.19, sz + ca * 0.105),
+                        [ca * 0.10, 0.0, -sa * 0.10],
+                        0xad2a1e,
                     );
                 }
             }
-            for x in [-0.47, 0.47] {
-                cylinder_part(&mut m, 0.14, 0.38, Vec3::new(x, 0.2, 0.32), 0xa63b28);
+            // Rice bowls, soy-sauce bottle & chopstick tube on the tabletop
+            for (bx, bz) in [(0.14, 0.04), (-0.18, -0.06)] {
+                tapered_cyl(
+                    &mut m,
+                    0.072,
+                    0.044,
+                    0.052,
+                    8,
+                    Vec3::new(bx, 0.808, bz),
+                    [0.0; 3],
+                    0xebe6d2,
+                );
             }
-            cylinder_part(&mut m, 0.1, 0.025, Vec3::new(0.1, 0.8, 0.0), 0xe6e0c3);
-            cylinder_part(&mut m, 0.05, 0.11, Vec3::new(-0.18, 0.83, 0.0), 0x897452);
+            cylinder_part(&mut m, 0.038, 0.11, Vec3::new(-0.04, 0.84, 0.10), steel);
+            cylinder_part(&mut m, 0.032, 0.12, Vec3::new(0.24, 0.84, -0.10), 0x261914);
+            cylinder_part(&mut m, 0.014, 0.025, Vec3::new(0.24, 0.91, -0.10), 0xc03223);
         }
     }
     m.jitter()
@@ -887,8 +1517,7 @@ pub fn market_cart_fixture(b: &Bld, kind: FixtureKind) -> bool {
 pub fn market_cart_mesh() -> MeshBuf {
     let mut m = MeshBuf::default();
     let (w, d) = (1.7, 0.65);
-    // Stainless pushcart silhouette, inside the old kitchen's 1.7 × 1.0 × 0.65
-    // collision box. Shelved crates and a recessed refuse bucket add no solids.
+    // Stainless pushcart silhouette, strictly inside 1.7 x 1.0 x 0.65 collision bounds.
     for x in [-0.66, 0.66] {
         for z in [-0.215, 0.215] {
             m.add(
@@ -904,47 +1533,65 @@ pub fn market_cart_mesh() -> MeshBuf {
             );
         }
     }
+    // Side stainless push-handle rails strictly inside |x| <= 0.84
+    for sx in [-0.79_f32, 0.79] {
+        box_part(
+            &mut m,
+            Vec3::new(0.03, 0.03, d - 0.14),
+            Vec3::new(sx, 0.83, 0.0),
+            0xc8d0ca,
+        );
+        for z in [-0.215, 0.215] {
+            box_part(
+                &mut m,
+                Vec3::new(0.12, 0.028, 0.028),
+                Vec3::new(sx * 0.90, 0.83, z),
+                0x96a09a,
+            );
+        }
+    }
+    // Stainless countertop & lower utility shelf
     box_part(
         &mut m,
-        Vec3::new(w - 0.05, 0.05, d - 0.03),
+        Vec3::new(w - 0.06, 0.045, d - 0.04),
         Vec3::new(0.0, 0.78, 0.0),
-        0xb6beb5,
+        0xb8c0b8,
     );
     box_part(
         &mut m,
-        Vec3::new(w - 0.05, 0.045, d - 0.06),
+        Vec3::new(w - 0.08, 0.04, d - 0.08),
         Vec3::new(0.0, 0.24, 0.0),
         0x657b6b,
     );
-    for z in [-0.29, 0.29] {
+    // Side fascia strips & guard rails
+    for z in [-0.285, 0.285] {
         box_part(
             &mut m,
-            Vec3::new(w - 0.09, 0.11, 0.025),
+            Vec3::new(w - 0.12, 0.10, 0.022),
             Vec3::new(0.0, 0.68, z),
-            0x607c70,
+            0x5d7a6e,
         );
         box_part(
             &mut m,
-            Vec3::new(w - 0.03, 0.035, 0.04),
-            Vec3::new(0.0, 0.817, z),
+            Vec3::new(w - 0.06, 0.032, 0.032),
+            Vec3::new(0.0, 0.818, z),
             0xc4c8b6,
         );
     }
-    // Separate rectangular crate shells, deliberately empty. Actual food stocks
-    // continue to come exclusively from the saved container ledger below.
+    // Twin open slatted produce crates under counter (empty interiors, stock from ledger)
     for (x, paint) in [(-0.43, 0x8d653f), (0.07, 0x496c60)] {
         for y in [0.39, 0.55] {
             box_part(
                 &mut m,
-                Vec3::new(0.42, 0.025, 0.43),
+                Vec3::new(0.42, 0.025, 0.42),
                 Vec3::new(x, y - 0.065, 0.0),
                 paint,
             );
-            for z in [-0.205, 0.205] {
+            for z in [-0.20, 0.20] {
                 for dy in [-0.025, 0.035] {
                     box_part(
                         &mut m,
-                        Vec3::new(0.42, 0.028, 0.025),
+                        Vec3::new(0.42, 0.028, 0.024),
                         Vec3::new(x, y + dy, z),
                         paint,
                     );
@@ -953,25 +1600,72 @@ pub fn market_cart_mesh() -> MeshBuf {
             for dx in [-0.195, 0.195] {
                 box_part(
                     &mut m,
-                    Vec3::new(0.025, 0.13, 0.43),
+                    Vec3::new(0.024, 0.125, 0.42),
                     Vec3::new(x + dx, y, 0.0),
                     paint,
                 );
             }
         }
     }
-    cylinder_part(&mut m, 0.115, 0.33, Vec3::new(0.57, 0.43, 0.0), 0x37664f);
-    cylinder_part(&mut m, 0.12, 0.03, Vec3::new(0.57, 0.61, 0.0), 0x263e35);
-    box_part(
+    // Recessed refuse bucket
+    tapered_cyl(
         &mut m,
-        Vec3::new(0.36, 0.11, 0.2),
-        Vec3::new(0.49, 0.87, -0.12),
-        0xb4b7a9,
+        0.115,
+        0.10,
+        0.33,
+        6,
+        Vec3::new(0.57, 0.43, 0.0),
+        [0.0; 3],
+        0x37664f,
+    );
+    tapered_cyl(
+        &mut m,
+        0.12,
+        0.12,
+        0.028,
+        6,
+        Vec3::new(0.57, 0.605, 0.0),
+        [0.0; 3],
+        0x263e35,
+    );
+    // Compact rear stainless soup pot + ladle + condiment box (strictly y <= 0.99, |z| <= 0.30)
+    tapered_cyl(
+        &mut m,
+        0.135,
+        0.135,
+        0.11,
+        8,
+        Vec3::new(0.50, 0.855, -0.10),
+        [0.0; 3],
+        0xb8c0ba,
+    );
+    tapered_cyl(
+        &mut m,
+        0.115,
+        0.115,
+        0.015,
+        8,
+        Vec3::new(0.50, 0.905, -0.10),
+        [0.0; 3],
+        0x5a3e22,
+    );
+    rot_box(
+        &mut m,
+        Vec3::new(0.018, 0.14, 0.018),
+        Vec3::new(0.55, 0.93, -0.06),
+        [0.45, 0.0, -0.35],
+        0xd4dad6,
     );
     box_part(
         &mut m,
-        Vec3::new(0.28, 0.035, 0.16),
-        Vec3::new(0.49, 0.941, -0.12),
+        Vec3::new(0.30, 0.10, 0.16),
+        Vec3::new(0.18, 0.855, -0.14),
+        0xaab0a4,
+    );
+    box_part(
+        &mut m,
+        Vec3::new(0.24, 0.028, 0.13),
+        Vec3::new(0.18, 0.915, -0.14),
         0x424c45,
     );
     m.jitter()
@@ -1033,7 +1727,9 @@ fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>
     commands.insert_resource(InteriorArt {
         material: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            perceptual_roughness: 0.88,
+            perceptual_roughness: 0.68,
+            metallic: 0.08,
+            reflectance: 0.48,
             ..default()
         }),
         fixtures,
@@ -1056,39 +1752,121 @@ fn product_mesh(item: &str) -> MeshBuf {
             | "soymilk"
             | "oil"
     ) {
-        cylinder_part(
+        // Contoured PET bottle (stays strictly inside 0.0 <= y <= 0.25)
+        tapered_cyl(
             &mut m,
-            0.045,
-            0.18,
-            Vec3::new(0.0, 0.09, 0.0),
-            if item == "water" { 0x77a6ae } else { color },
+            0.044,
+            0.044,
+            0.144,
+            8,
+            Vec3::new(0.0, 0.073, 0.0),
+            [0.0; 3],
+            if item == "water" { 0x7ab4c4 } else { color },
         );
-        cylinder_part(&mut m, 0.025, 0.055, Vec3::new(0.0, 0.205, 0.0), 0xc7d3bf);
-        cylinder_part(&mut m, 0.028, 0.025, Vec3::new(0.0, 0.24, 0.0), 0x346176);
+        tapered_cyl(
+            &mut m,
+            0.022,
+            0.044,
+            0.048,
+            8,
+            Vec3::new(0.0, 0.168, 0.0),
+            [0.0; 3],
+            0xc7d6cc,
+        );
+        tapered_cyl(
+            &mut m,
+            0.025,
+            0.025,
+            0.032,
+            6,
+            Vec3::new(0.0, 0.208, 0.0),
+            [0.0; 3],
+            0x2d6482,
+        );
         box_part(
             &mut m,
-            Vec3::new(0.07, 0.06, 0.012),
-            Vec3::new(0.0, 0.1, 0.04),
-            0xddd9bf,
+            Vec3::new(0.068, 0.068, 0.014),
+            Vec3::new(0.0, 0.082, 0.038),
+            0xe4dfc2,
+        );
+    } else if matches!(item, "noodle" | "hotnoodle" | "oden") {
+        // Tapered Taiwanese instant-noodle cup + foil rim lid (y <= 0.165)
+        tapered_cyl(
+            &mut m,
+            0.056,
+            0.040,
+            0.135,
+            8,
+            Vec3::new(0.0, 0.068, 0.0),
+            [0.0; 3],
+            color,
+        );
+        tapered_cyl(
+            &mut m,
+            0.059,
+            0.057,
+            0.020,
+            8,
+            Vec3::new(0.0, 0.145, 0.0),
+            [0.0; 3],
+            0xebe5cc,
+        );
+        box_part(
+            &mut m,
+            Vec3::new(0.074, 0.044, 0.014),
+            Vec3::new(0.0, 0.080, 0.046),
+            0xd8462c,
         );
     } else if matches!(
         item,
         "can" | "peanutcan" | "canfruit" | "pill" | "vitamin" | "antibiotic"
     ) {
-        cylinder_part(&mut m, 0.055, 0.14, Vec3::new(0.0, 0.07, 0.0), color);
-        cylinder_part(&mut m, 0.057, 0.015, Vec3::new(0.0, 0.148, 0.0), 0xbec3b8);
-    } else {
+        // Rolled-rim tin can + top silver lid + pull-tab strip (y <= 0.165)
+        tapered_cyl(
+            &mut m,
+            0.054,
+            0.054,
+            0.135,
+            8,
+            Vec3::new(0.0, 0.068, 0.0),
+            [0.0; 3],
+            color,
+        );
+        tapered_cyl(
+            &mut m,
+            0.056,
+            0.056,
+            0.016,
+            8,
+            Vec3::new(0.0, 0.143, 0.0),
+            [0.0; 3],
+            0xc8cdc2,
+        );
         box_part(
             &mut m,
-            Vec3::new(0.13, 0.19, 0.085),
-            Vec3::new(0.0, 0.095, 0.0),
+            Vec3::new(0.024, 0.008, 0.036),
+            Vec3::new(0.0, 0.155, 0.0),
+            0x7b8280,
+        );
+    } else {
+        // Taiwanese bento / snack box + wraparound paper sleeve (y <= 0.185)
+        box_part(
+            &mut m,
+            Vec3::new(0.135, 0.165, 0.085),
+            Vec3::new(0.0, 0.083, 0.0),
             color,
         );
         box_part(
             &mut m,
-            Vec3::new(0.09, 0.055, 0.012),
-            Vec3::new(0.0, 0.11, 0.043),
-            0xded9be,
+            Vec3::new(0.140, 0.052, 0.090),
+            Vec3::new(0.0, 0.095, 0.0),
+            0xe4dec2,
+        );
+        box_part(
+            &mut m,
+            Vec3::new(0.142, 0.018, 0.092),
+            Vec3::new(0.0, 0.172, 0.0),
+            0x3c4448,
         );
     }
     m
@@ -1168,23 +1946,38 @@ fn room_body(b: &Bld, fixtures: &[&Fixture], art: &HashMap<FixtureKind, MeshBuf>
         && let Some(door) = b.door
     {
         let transform = geom::place(door.p.x, 0.06, door.p.y, door.n.x.atan2(door.n.y));
-        // Blue-and-white slippers, scuffed threshold mat: flat, non-obstructing.
-        for x in [-0.84, -0.64] {
+        // Sculpted Taiwanese blue-and-white slippers (藍白拖) & layered coir welcome mat
+        for (idx, x) in [-0.84_f32, -0.64].into_iter().enumerate() {
+            let yaw = if idx == 0 { 0.08 } else { -0.06 };
+            let slip_tf = transform * geom::place(x, 0.0, -0.65, yaw);
             mesh.add(
-                &geom::cuboid(0.12, 0.024, 0.28),
-                transform * geom::at(x, 0.0, -0.65),
-                hex(0x3c5d99),
+                &geom::capsule(0.056, 0.16, 2, 6),
+                slip_tf
+                    * Mat4::from_translation(Vec3::new(0.0, 0.012, 0.0))
+                    * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+                    * Mat4::from_scale(Vec3::new(1.0, 1.0, 0.28)),
+                hex(0x2e58a2),
             );
             mesh.add(
-                &geom::cuboid(0.12, 0.026, 0.07),
-                transform * geom::at(x, 0.025, -0.64),
-                hex(0xc7ccbf),
+                &geom::cuboid(0.116, 0.022, 0.075),
+                slip_tf * geom::at(0.0, 0.024, 0.015),
+                hex(0xdce2d6),
+            );
+            mesh.add(
+                &geom::cuboid(0.120, 0.012, 0.016),
+                slip_tf * geom::at(0.0, 0.028, 0.015),
+                hex(0x2e58a2),
             );
         }
         mesh.add(
-            &geom::cuboid(0.75, 0.013, 0.42),
+            &geom::cuboid(0.76, 0.014, 0.44),
             transform * geom::at(0.0, 0.0, -0.68),
-            hex(0x7a7058),
+            hex(0x8c2f26),
+        );
+        mesh.add(
+            &geom::cuboid(0.68, 0.017, 0.36),
+            transform * geom::at(0.0, 0.002, -0.68),
+            hex(0x8f7e5e),
         );
     }
     mesh
@@ -1513,11 +2306,41 @@ mod tests {
         for kind in [
             FixtureKind::Shelf,
             FixtureKind::Fridge,
+            FixtureKind::Counter,
             FixtureKind::Medicine,
+            FixtureKind::Locker,
+            FixtureKind::Wardrobe,
+            FixtureKind::Kitchen,
             FixtureKind::Altar,
+            FixtureKind::Bed,
+            FixtureKind::Sofa,
             FixtureKind::Table,
         ] {
-            assert!(body_mesh(kind).vcount() < 2300);
+            let mesh = body_mesh(kind);
+            assert!(
+                mesh.vcount() > 0 && mesh.vcount() < 2300,
+                "{kind:?}: {}",
+                mesh.vcount()
+            );
+            assert!(
+                mesh.pos.iter().flatten().all(|v| v.is_finite()),
+                "{kind:?} contains non-finite vertex"
+            );
+        }
+        for item in ["water", "noodle", "can", "bento"] {
+            let pmesh = product_mesh(item);
+            assert!(
+                pmesh.vcount() > 0 && pmesh.vcount() <= 260,
+                "{item}: {} verts",
+                pmesh.vcount()
+            );
+            assert!(
+                pmesh
+                    .pos
+                    .iter()
+                    .all(|v| v[1] >= 0.0 && v[1] <= 0.26 && v.iter().all(|c| c.is_finite())),
+                "{item} vertex out of cart bounds"
+            );
         }
         let mut stock = Stash::default();
         stock.add("water", 1000);
