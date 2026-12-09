@@ -3576,7 +3576,9 @@ fn commercial_evidence(
                 && atmosphere.power
                 && atmosphere.active_lights > 0
                 && atmosphere.active_lights <= 6
-                && sign_emissive.iter().all(|value| *value > 0.8)
+                // The Web's signs glow at emissiveIntensity 0.4; three.js ACES scales
+                // that by 1/0.6, so a lit night reads 0.67 here.
+                && sign_emissive.iter().all(|value| *value > 0.6)
         }
         CommercialScene::Blackout => {
             atmosphere.night > 0.9

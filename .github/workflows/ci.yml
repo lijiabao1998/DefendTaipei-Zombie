@@ -399,7 +399,7 @@ jobs:
           for key in ("building_id", "player", "camera", "zoom", "projected_bounds", "sign_index"):
               assert day[key] == night[key] == blackout[key], (key, day, night, blackout)
           assert night["night"] > 0.9 and night["power"] and 0 < night["active_lights"] <= 6, night
-          assert all(value > 0.8 for value in night["sign_emissive"]), night
+          assert all(value > 0.6 for value in night["sign_emissive"]), night
           assert blackout["night"] > 0.9 and not blackout["power"] and blackout["active_lights"] == 0, blackout
           assert all(value == 0.0 for value in blackout["sign_emissive"]), blackout
           streets = [capture["streets"] for capture in report["captures"] if "streets" in capture]
