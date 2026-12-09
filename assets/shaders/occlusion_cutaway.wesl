@@ -36,6 +36,62 @@ struct OcclusionCutawayUniform {
     player_radius: vec4<f32>,
     // xyz = normalized camera look-from offset, w = minimum world Y to cut (0.35 m keeps ground solid).
     cam_dir_miny: vec4<f32>,
+    // x = glow of the painted wall windows that are lit tonight (0 = none; walls only).
+    lit_windows: vec4<f32>,
+}
+
+// PCG hash; integer so a phone GPU gives the same pattern as a desktop one.
+fn lit_pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+fn lit_rnd(seed: u32, k: u32) -> f32 {
+    return f32(lit_pcg(seed ^ lit_pcg(k)) >> 8u) / 16777216.0;
+}
+
+// The Web's v24.32 lit windows: one painted window per wall tile (u: a 3.2 m
+// bay, v: a storey), glass at (66, 52, 124, 96) / 256. A fifth of them are lit
+// at night while there is power: a bulb's yellow, a tube's white, now and then
+// a television's blue, some behind a curtain or a blind, iron bars across.
+fn lit_window(uv: vec2<f32>, world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    if abs(normal.y) > 0.5 {
+        return vec3(0.0);
+    }
+    let f = fract(uv);
+    let g = (f - vec2(66.0, 52.0) / 256.0) / (vec2(124.0, 96.0) / 256.0);
+    if any(g < vec2(0.0)) || any(g > vec2(1.0)) {
+        return vec3(0.0);
+    }
+    // which wall: its facing and its plane, so neighbouring walls differ
+    let n = normalize(normal.xz);
+    let plane = i32(round(dot(world.xz, n) * 2.0));
+    let facing = i32(round(atan2(n.y, n.x) * 1.2732395));
+    let tile = vec2<i32>(floor(uv));
+    let seed = lit_pcg(bitcast<u32>(tile.x) ^ lit_pcg(bitcast<u32>(tile.y) ^ lit_pcg(bitcast<u32>(plane * 8 + facing))));
+    if lit_rnd(seed, 1u) > 0.2 {
+        return vec3(0.0);
+    }
+    let k = lit_rnd(seed, 2u);
+    var col = vec3(0.3231, 0.4793, 0.8070); // #9ab8e8
+    if k < 0.5 {
+        col = vec3(1.0, 0.6939, 0.3515); // #ffd9a0
+    } else if k < 0.88 {
+        col = vec3(0.7913, 0.9047, 0.8550); // #e6f4ee
+    }
+    let alpha = 0.55 + lit_rnd(seed, 3u) * 0.45;
+    var light = col * pow(alpha, 2.2);
+    let curtain = lit_rnd(seed, 4u);
+    let cover = 0.3 + lit_rnd(seed, 5u) * 0.3;
+    if (curtain < 0.35 && g.x < cover) || (curtain >= 0.35 && curtain < 0.55 && g.y < cover) {
+        light = light * 0.16;
+    }
+    // the frame between the two panes and the transom
+    if abs(g.x - 0.5) < 0.017 || abs(g.y - 0.45) < 0.011 {
+        light = vec3(0.0);
+    }
+    return light;
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -107,6 +163,13 @@ fn fragment(
     } else {
         out.color = pbr_input.material.base_color;
     }
+
+@if(!PREPASS_PIPELINE && VERTEX_UVS_A) {
+    if cutaway.lit_windows.x > 0.0 {
+        let lit = lit_window(in.uv, in.world_position.xyz, in.world_normal);
+        out.color = vec4(out.color.rgb + lit * cutaway.lit_windows.x, out.color.a);
+    }
+}
 
 @if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

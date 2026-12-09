@@ -72,9 +72,40 @@ systems.
 Rain is a local presentation effect, not an exact reproduction of the Web particle
 stream. The six spill lights are deliberately shadowless and do not establish correct
 light occlusion through every wall. This work also does not add the Web alley's entire
-market/cart/temple scene, point-light pool sizes, puddle simulations or per-window
-emissive atlas. Existing geometry and shared materials keep this bounded on mobile;
+market/cart/temple scene, point-light pool sizes or puddle simulations. Existing geometry and shared materials keep this bounded on mobile;
 measured physical-phone performance remains a separate check.
+
+## Night glow after the Web (2026-12-09)
+
+Side by side with the Web at the same hour, the first port's night was about twice
+as bright on average and a flat blue-grey: the sky light (260 with power, 95 without)
+lit everything, while the city's own lights were dim and a single orange. Changes:
+
+- **Emitters carry three.js' ACES input scale** (`atmosphere::ACES_INPUT`, 1/0.6).
+  Camera exposure only applies it to lit surfaces, so the Web's emissive numbers
+  land lower on Bevy's curve without it. All levels live in `atmosphere::glow`.
+- **Occupied panes are unlit**, like the Web's `MeshBasicMaterial`: each pane keeps
+  its own colour (bulb, warm, cold white), at `0.42 + 0.58 min(1, 1.3 night)` with
+  power and `0.18 (1 − night) + 0.04` without. The 16 % the Web draws as
+  `paneCandle` are `Mat::CandleGlow`: lit like the others with power, and after the
+  blackout an unsteady candle or camping lamp, the only light left in the street.
+- **Lit windows in the walls** (`litwin.ts`, v24.32): a fifth of the painted
+  windows in the wall textures light up at night while there is power, in a bulb's
+  yellow, a tube's white or a television's blue, some behind a curtain or a blind.
+  The cutaway shader decides per window tile with an integer hash of the tile and
+  the wall's plane, so there is no texture, geometry or draw call added.
+- **Street lamps** are the Web's 0xffc070: the heads at `2.5 night`, the pools
+  stronger (400 000 lm) and a little wider (16 m, 0.95 rad), so they stand clear of
+  the sky. Arcade tubes are the Web's warm white. Signs follow the Web's night
+  values (0.4 for shop signs, 0.97 for projecting ones) but stay dark by day: the
+  sun already lights them, and the temple's plaques share their atlas.
+- **The sky at night** is 150 with power and 60 without (still well above the Web,
+  whose street sinks on a phone), and a soft 0xb8c8df light follows the survivor at
+  night, the Web's `nightAdapt`.
+
+Measured on the lighting fixture at 22:00 (mean luma, Web / native before / after):
+powered night 0.057 / 0.109 / 0.079, blackout 0.035 / — / 0.030. The difference
+between power and blackout is now larger than the Web's.
 
 ## Verification
 
