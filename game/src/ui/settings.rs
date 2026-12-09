@@ -484,14 +484,15 @@ pub(crate) fn controls_layout(layout: &SettingsLayout, viewport: Vec2) -> Contro
     let height = if short { 30.0 } else { 42.0 };
     let vibration = ScreenRect::new(x, top, (w - 8.0) * 0.65, height);
     let preview = ScreenRect::new(vibration.max.x + 8.0, top, (w - 8.0) * 0.35, height);
-    let sizes_top = top + height + if short { 22.0 } else { 34.0 };
+    // Each row's label sits on its own 18 px line, short screens included.
+    let sizes_top = top + height + if short { 24.0 } else { 34.0 };
     let size_w = (w - 16.0) / 3.0;
     let sizes = std::array::from_fn(|i| {
         ScreenRect::new(x + i as f32 * (size_w + 8.0), sizes_top, size_w, height)
     });
-    let levels_off = if short { 15.0 } else { 28.0 };
+    let levels_off = if short { 24.0 } else { 28.0 };
     let levels_h = if short {
-        (bottom - sizes[0].max.y - levels_off - 4.0).clamp(22.0, 28.0)
+        (bottom - sizes[0].max.y - levels_off).clamp(22.0, 30.0)
     } else {
         38.0
     };
@@ -690,24 +691,22 @@ fn render_controls(
                 font,
             );
         }
-        let level_label_off = if short { 14.0 } else { 20.0 };
-        let level_label_h = if short { 12.0 } else { 18.0 };
         label(
             root,
             ScreenRect::new(
                 controls.haptic_levels[0].min.x,
-                controls.haptic_levels[0].min.y - level_label_off,
+                controls.haptic_levels[0].min.y - 20.0,
                 layout.frame.width() - 24.0,
-                level_label_h,
+                18.0,
             ),
             tr(language, "震動強度", "Haptic strength"),
-            if short { 10.5 } else { 12.0 },
+            12.0,
             PAPER,
             font,
         );
         for (index, title) in [
             tr(language, "輕微", "Light"),
-            tr(language, "標準", "Strong"),
+            tr(language, "標準", "Standard"),
         ]
         .into_iter()
         .enumerate()
@@ -1626,14 +1625,15 @@ pub(super) fn render(
             ));
             label(
                 root,
+                // On a short screen the tabs start 28 px down: the title ends above them.
                 ScreenRect::new(
                     l.frame.min.x + 12.0,
-                    l.frame.min.y + 4.0,
+                    l.frame.min.y + if short { 3.0 } else { 4.0 },
                     l.frame.width() - 24.0,
-                    28.0,
+                    if short { 22.0 } else { 28.0 },
                 ),
                 tr(lang, "設定", "Settings"),
-                if short { 20.0 } else { 24.0 },
+                if short { 18.0 } else { 24.0 },
                 PAPER,
                 &font,
             );
@@ -2001,15 +2001,15 @@ fn render_game(
                 layout.frame.width() - 24.0,
                 label_h,
             ),
-            tr(lang, "建築遮擋透視模式", "Building occlusion cutaway"),
+            tr(lang, "建築擋住角色時", "When buildings hide you"),
             label_size,
             PAPER,
             font,
         );
         let cutaway_labels = [
-            tr(lang, "智慧開窗", "Smart circle"),
-            tr(lang, "半透明淡出", "Translucent"),
-            tr(lang, "僅室內透視", "Indoors only"),
+            tr(lang, "圓形切開", "Cut a circle"),
+            tr(lang, "半透明", "Translucent"),
+            tr(lang, "只在室內切", "Indoors only"),
         ];
         for (i, mode) in CutawayMode::ALL.iter().enumerate() {
             button_sized(
@@ -2076,8 +2076,8 @@ fn render_game(
                 layout.assist_help,
                 tr(
                     lang,
-                    "雙指縮放仍可微調鏡頭；智慧開窗會在角色周邊圓形透視前牆與屋頂。",
-                    "Pinch/scroll still zooms anytime; Smart circle opens a cutaway window around your survivor.",
+                    "兩指或滾輪隨時可以縮放；「圓形切開」會切掉角色四周前面的牆和屋頂。",
+                    "Pinch or scroll to zoom at any time. Cut a circle removes the walls and roof in front of you, around your survivor.",
                 ),
                 if short { 9.5 } else { 12.0 },
                 MUTED,

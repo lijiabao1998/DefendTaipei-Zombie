@@ -643,7 +643,7 @@ pub const ITEMS: &[ItemDef] = &[
         weight: 4.5,
         armor_slot: Some(ArmorSlot::Vest),
         armor: 0.24,
-        desc_zh: "可裝備於軀幹，降低 24% 槍傷、破片與撕咬傷害並顯著降低流血風險。",
+        desc_zh: "可裝備於軀幹，降低 24% 槍傷、破片與撕咬傷害，也比較不會流血。",
         desc_en: "Equippable torso armor. Cuts gunfire, shrapnel and bite damage by 24% and lowers bleed risk.",
         ..ItemDef::DEFAULT
     },
@@ -1541,8 +1541,8 @@ pub const ITEMS: &[ItemDef] = &[
         armor_slot: Some(ArmorSlot::Vest),
         armor: 0.18,
         roc: true,
-        desc_zh: "台北警網巡邏配發的輕量化防彈背心，兼顧機動性並降低 18% 傷害與咬傷感染負荷。",
-        desc_en: "Lightweight patrol Kevlar vest issued to Taipei police. Keeps mobility high while cutting damage and bite load by 18%.",
+        desc_zh: "台北警察巡邏配發的輕量防彈背心，降低 18% 傷害與咬傷感染負荷。",
+        desc_en: "Lightweight patrol vest issued to Taipei police. Cuts damage and bite load by 18%.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1554,8 +1554,8 @@ pub const ITEMS: &[ItemDef] = &[
         armor_slot: Some(ArmorSlot::Vest),
         armor: 0.28,
         roc: true,
-        desc_zh: "新一代制式戰術背心，內置三級陶瓷防彈插板與模組化彈匣袋，降低 28% 傷害與咬傷感染負荷。",
-        desc_en: "Modern service ceramic Level-III plate carrier with MOLLE pouches. Cuts incoming damage and bite load by 28%.",
+        desc_zh: "插著三級陶瓷防彈板的制式戰術背心，附彈匣袋。降低 28% 傷害與咬傷感染負荷。",
+        desc_en: "Service plate carrier with Level III ceramic plates and magazine pouches. Cuts damage and bite load by 28%.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1568,8 +1568,8 @@ pub const ITEMS: &[ItemDef] = &[
         range: 2.4,
         cooldown: 1.05,
         noise: 8.0,
-        desc_zh: "重型雙手消防破門斧，揮擊力道極強、破壞力驚人。",
-        desc_en: "Heavy rescue breaching axe with forged steel head and pick spike. High single-hit damage.",
+        desc_zh: "消防隊破門用的雙手斧。揮得慢，一下的傷害最高。",
+        desc_en: "Two-handed fire-service breaching axe. Slow swing, the hardest single hit.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1582,8 +1582,8 @@ pub const ITEMS: &[ItemDef] = &[
         range: 2.1,
         cooldown: 0.68,
         noise: 6.0,
-        desc_zh: "台灣山林開路用寬刃砍刀，揮砍距離與傷害兼備。",
-        desc_en: "Wide-blade Taiwanese bushcraft machete with balanced reach and slicing power.",
+        desc_zh: "上山開路用的寬刃砍刀。比斧頭快，比棍子砍得重。",
+        desc_en: "Wide-blade machete for clearing mountain trails. Quicker than the axe, heavier than a baton.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1596,8 +1596,8 @@ pub const ITEMS: &[ItemDef] = &[
         range: 1.9,
         cooldown: 0.56,
         noise: 5.0,
-        desc_zh: "輕便三節式硬化鋼製伸縮警棍，收揮迅速且便於隨身攜帶。",
-        desc_en: "Compact hardened-steel telescopic baton with fast recovery and solid reach.",
+        desc_zh: "三節式伸縮警棍。揮得快，打得輕。",
+        desc_en: "Telescopic police baton. Quick to swing, light on damage.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1610,8 +1610,8 @@ pub const ITEMS: &[ItemDef] = &[
         range: 2.1,
         cooldown: 0.78,
         noise: 6.5,
-        desc_zh: "工地與五金行常見的高碳鋼撬棍，近身防禦可靠。",
-        desc_en: "Tempered hex-steel pry bar common on Taipei construction sites. Reliable heavy bludgeon.",
+        desc_zh: "工地和五金行都有的鋼撬棍，能撬也能打。",
+        desc_en: "Steel pry bar from any building site or hardware shop. Pries and hits.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1624,7 +1624,7 @@ pub const ITEMS: &[ItemDef] = &[
         range: 1.95,
         cooldown: 0.76,
         noise: 6.0,
-        desc_zh: "機車行黑手慣用的重型鋼製板手，砸擊紮實有力。",
+        desc_zh: "機車行修車用的大型鋼製活動板手。",
         desc_en: "Heavy forged steel mechanic wrench from a neighborhood scooter shop.",
         ..ItemDef::DEFAULT
     },
@@ -1639,8 +1639,8 @@ pub const ITEMS: &[ItemDef] = &[
         cooldown: 0.42,
         noise: 2.5,
         roc: true,
-        desc_zh: "軍品店與退伍弟兄常備的極輕量戰術折刀，出刀迅速、極為安靜。",
-        desc_en: "Featherweight G10 folding knife carried by reservists. Fast and quiet.",
+        desc_zh: "退伍的人常帶在身上的戰術折刀。出手快，聲音很小。",
+        desc_en: "Light folding knife reservists carry. Fast and nearly silent.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1675,7 +1675,7 @@ pub const ITEMS: &[ItemDef] = &[
         cal: Some("9×19mm"),
         cap: 30,
         roc: true,
-        desc_zh: "國造緊緻型 9mm 衝鋒槍，附伸縮槍托與高射速連發能力，適合巷弄近戰。",
+        desc_zh: "國造 9mm 衝鋒槍，伸縮槍托，射速快，適合巷子裡的近距離。",
         desc_en: "Locally made compact 9×19mm submachine gun with telescoping stock and high rate of fire.",
         ..ItemDef::DEFAULT
     },
@@ -1692,8 +1692,8 @@ pub const ITEMS: &[ItemDef] = &[
         ammo: Some("a9"),
         cal: Some("9×19mm"),
         cap: 30,
-        desc_zh: "特勤警力配備的一體消音 9mm 衝鋒槍，槍聲極低、精準穩定。",
-        desc_en: "Tactical squad integrally suppressed 9mm SMG. Low acoustic signature and steady control.",
+        desc_zh: "特勤警力用的一體消音 9mm 衝鋒槍，槍聲很小。",
+        desc_en: "Integrally suppressed 9mm SMG used by police tactical units. Quiet.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1710,8 +1710,8 @@ pub const ITEMS: &[ItemDef] = &[
         cal: Some("18.4mm / 12-gauge"),
         cal_zh: Some("18.4mm／12 號"),
         cap: 6,
-        desc_zh: "警用泵動式 12 號霰彈槍，槍身附四發備彈座，巷戰近距離壓制力極強。",
-        desc_en: "Pump-action 12-gauge police shotgun with side-saddle shell holder. Devastating indoors.",
+        desc_zh: "警用泵動式 12 號霰彈槍，槍身側邊插著四發備彈。適合室內和巷子裡的近距離。",
+        desc_en: "Pump-action 12-gauge police shotgun with a four-shell side saddle. Best at close range, indoors and in alleys.",
         ..ItemDef::DEFAULT
     },
     ItemDef {
@@ -1745,7 +1745,7 @@ pub const ITEMS: &[ItemDef] = &[
         cal: Some("7.62×51mm NATO"),
         cap: 5,
         roc: true,
-        desc_zh: "重型栓動精密狙擊步槍，附多室制退器與高精度倍率鏡。",
+        desc_zh: "重型栓動狙擊步槍，附多室制退器和倍率鏡。",
         desc_en: "Heavy bolt-action precision sniper rifle with baffled brake and long-range scope.",
         ..ItemDef::DEFAULT
     },
