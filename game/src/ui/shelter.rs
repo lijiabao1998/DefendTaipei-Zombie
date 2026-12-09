@@ -584,7 +584,17 @@ fn apply_binding_labels(
             .iter()
             .all(|(index, _, keyed)| fits(&frame.widgets[*index], keyed));
     for (index, label, keyed) in labels {
-        frame.widgets[index].text = if keys { keyed } else { label };
+        let widget = &mut frame.widgets[index];
+        widget.text = if keys { keyed } else { label };
+        // A five-way toolbar on a 320 px phone leaves about 45 px for 避難所:
+        // the word shrinks a little rather than breaking over two lines.
+        let units: f32 = widget
+            .text
+            .chars()
+            .map(|ch| if ch.is_ascii() { 0.56 } else { 1.0 })
+            .sum();
+        let fit = ((widget.rect.width() - 14.0) / units.max(1.0)).floor();
+        widget.font_size = widget.font_size.min(fit).max(12.0);
     }
 }
 
@@ -598,7 +608,8 @@ fn apply_interaction_label(frame: &mut Frame, hint: Option<&InteractionHint>, la
                 } else {
                     format!("{} E", hint.label)
                 };
-                widget.font_size = 13.0;
+                // apply_binding_labels shrinks a long one to fit.
+                widget.font_size = 15.0;
                 if active {
                     widget.tone = Tone::Context;
                 }
@@ -1621,8 +1632,10 @@ fn make_frame(
             frame.middle();
             y += 26.0;
         } else {
-            frame.text(ScreenRect::new(x, y, width, 44.0), summary, 14.0);
-            y += 48.0;
+            // Two lines, or three when the survivor's skills wrap on a phone.
+            let height = wrapped_lines(&summary, 14.0, width - 4.0).clamp(2.0, 4.0) * 19.0 + 6.0;
+            frame.text(ScreenRect::new(x, y, width, height), summary, 14.0);
+            y += height + 4.0;
         }
         frame.tone(Tone::Muted);
     }
