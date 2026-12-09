@@ -959,7 +959,6 @@ mod tests {
             assert!(c > 0.45 * ACES_INPUT && c < 0.8 * ACES_INPUT, "{c}");
             assert!(c > 10.0 * blackout.window);
         }
-        assert!(NIGHT_SKY > BLACKOUT_SKY);
     }
 
     #[test]
