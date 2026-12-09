@@ -55,10 +55,19 @@ impl Humanoid {
     }
 }
 
-fn player_opts(sel: SelectedRole) -> RigOpts {
-    let role = sel.role();
-    let female = sel.gender == Gender::Female;
+/// Builds a survivor [`RigOpts`] from role, gender, weapon and armor identifiers.
+pub fn survivor_opts(role_id: &str, female: bool, gun: &str, helmet: &str, vest: &str) -> RigOpts {
+    let role = crate::roles::role_by_id(Some(role_id));
     let look = if female { role.look_f } else { role.look_m };
+    let resolve_gun = crate::inventory::item(gun)
+        .filter(|d| d.kind.is_weapon())
+        .map_or("", |d| d.id);
+    let resolve_helmet = crate::inventory::item(helmet)
+        .filter(|d| d.armor_slot == Some(crate::inventory::ArmorSlot::Helmet))
+        .map_or("", |d| d.id);
+    let resolve_vest = crate::inventory::item(vest)
+        .filter(|d| d.armor_slot == Some(crate::inventory::ArmorSlot::Vest))
+        .map_or("", |d| d.id);
     RigOpts {
         female,
         top: look.top,
@@ -68,10 +77,14 @@ fn player_opts(sel: SelectedRole) -> RigOpts {
         jacket: look.jacket,
         pack: None,
         outfit: role.id,
-        gun: "",
-        helmet: "",
-        vest: "",
+        gun: resolve_gun,
+        helmet: resolve_helmet,
+        vest: resolve_vest,
     }
+}
+
+fn player_opts(sel: SelectedRole) -> RigOpts {
+    survivor_opts(sel.id, sel.gender == Gender::Female, "", "", "")
 }
 
 /// The spawned rig: its root (under the character) and one entity per joint.
