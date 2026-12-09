@@ -29,6 +29,7 @@ pub mod japan;
 pub mod map;
 #[cfg(not(target_os = "android"))]
 mod model_qa;
+pub mod net;
 pub mod npu;
 pub mod outbreak;
 #[cfg(not(target_os = "android"))]
@@ -188,6 +189,7 @@ pub fn run() {
             map::huaxi::HuaxiPlugin,
             map::taipei_paving::TaipeiPavingPlugin,
             map::taipei_streetscape::TaipeiStreetscapePlugin,
+            net::NetPlugin,
             endings::EndingsPlugin,
         ));
     #[cfg(not(target_os = "android"))]
