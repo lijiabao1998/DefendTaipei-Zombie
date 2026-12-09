@@ -542,7 +542,7 @@ jobs:
               assert evidence["measurement"] == "actual_shadowless_spot_components_source_geometry_and_paired_gpu_pixels_not_full_occlusion", evidence
               assert capture["width"] == 1280 and capture["height"] == 720, capture
               assert evidence["actual_pool_entities"] == 6 and evidence["city_point_lights"] == 0, evidence
-              assert evidence["total_spot_lights"] == 6 and evidence["total_point_lights"] == 1 and evidence["unrelated_point_lights"] == 1, evidence
+              assert evidence["total_spot_lights"] == 6 and evidence["total_point_lights"] == 2 and evidence["unrelated_point_lights"] == 2, evidence
               assert evidence["stable_observation_frames"] == 30 and evidence["stable_source_slots"], evidence
               assert all(count > 0 for count in evidence["source_catalog_counts"]), evidence
               assert evidence["source_catalog_counts"] == catalog_counts, evidence

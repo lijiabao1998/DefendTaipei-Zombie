@@ -27,6 +27,9 @@ pub enum Mat {
     Lamp,
     /// Existing occupied-room panes; preserves the original window selection.
     WindowGlow,
+    /// The occupied panes the Web draws as `paneCandle`: lit like the others
+    /// while there is power, and a candle or camping lamp after the blackout.
+    CandleGlow,
     /// Existing fluorescent fixtures under arcade ceilings.
     ArcadeGlow,
     /// Six shared road signal lenses: axis A/B × red/amber/green.

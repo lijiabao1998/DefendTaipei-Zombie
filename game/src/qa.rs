@@ -4014,7 +4014,8 @@ fn lighting_evidence(
     let stable = observations.len() == 30 && observations.windows(2).all(|pair| pair[0] == pair[1]);
     if pool_entities != CITY_LIGHT_COUNT
         || total_spots != CITY_LIGHT_COUNT
-        || total_points != 1
+        // the evacuation flare and the survivor's night-adapt light
+        || total_points != 2
         || slots.len() != CITY_LIGHT_COUNT
         || city_points != 0
         || slots
@@ -4051,7 +4052,7 @@ fn lighting_evidence(
         .clone();
     let mut handles = vec![
         ("street_lamp", city.lamp),
-        ("occupied_window", city.window_glow),
+        ("occupied_window", city.window_glow.clone()),
         ("arcade_fixture", city.arcade_glow),
         ("sign", city.signs),
         ("projecting_sign", city.vsigns),
@@ -4089,13 +4090,26 @@ fn lighting_evidence(
         .take(5)
         .map(|material| (material.role, material.emissive))
         .collect::<Vec<_>>();
-    if material_emissive.iter().any(|(_, rgb)| {
-        if profile.lamp_strength == 0.0 {
+    // Occupied panes are unlit like the Web's: no emission, a level instead.
+    let expected_glow = crate::map::atmosphere::glow(&profile, power);
+    let window = world
+        .resource::<Assets<StandardMaterial>>()
+        .get(&city.window_glow)
+        .ok_or("Lighting material occupied_window is absent")?;
+    let pane = window.base_color.to_linear();
+    if material_emissive.iter().any(|(role, rgb)| {
+        if *role == "occupied_window" {
+            rgb.iter().any(|value| *value != 0.0)
+        } else if profile.lamp_strength == 0.0 {
             rgb.iter().any(|value| *value != 0.0)
         } else {
             rgb.iter().any(|value| *value <= 0.0)
         }
-    }) {
+    }) || !window.unlit
+        || [pane.red, pane.green, pane.blue]
+            .iter()
+            .any(|value| (value - expected_glow.window).abs() > 1e-4)
+    {
         return Err("Lighting emission does not follow power/daylight".into());
     }
     // the sun only: the ground fill is the lower half of the Web hemisphere light

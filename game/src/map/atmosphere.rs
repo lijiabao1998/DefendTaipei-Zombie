@@ -55,6 +55,80 @@ pub struct LightingProfile {
     pub warm: f32,
 }
 
+/// Night sky light with and without the city's power. Darker than the first
+/// port (260 / 95), which washed the lamp pools and lit windows into a flat
+/// blue; still well above the Web's, which sinks the street on a phone.
+pub const NIGHT_SKY: f32 = 150.0;
+pub const BLACKOUT_SKY: f32 = 60.0;
+
+/// The Web's `nightAdapt`: a soft light that follows the survivor at night
+/// (0xb8c8df, 2.6 m up, 6 m reach), so the dark around them still reads.
+#[derive(Component)]
+pub struct NightAdapt;
+const NIGHT_ADAPT_LUMENS: f32 = 21_000.0;
+
+/// three.js' ACES scales its input by `toneMappingExposure / 0.6` and Bevy's
+/// does not. Camera exposure covers lit surfaces; the Web's emitters and unlit
+/// panes need the factor themselves to land at the same place on the curve.
+pub const ACES_INPUT: f32 = 1.0 / 0.6;
+
+/// How bright the city's own lights are for this hour and supply, in the
+/// Web's numbers times [`ACES_INPUT`]. Emissive colours are linear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow {
+    /// `lampHeadMat`: emissive 0xffc070 at `night × 2.5`.
+    pub lamp: [f32; 3],
+    /// `litMat`, an unlit level that each pane's vertex colour tints.
+    pub window: f32,
+    /// `arcade.ts` `LAMP_M`: 0xfff4e0 at 1.2, here only while there is power.
+    pub arcade: [f32; 3],
+    /// Shop and fascia signs, `emissiveIntensity` 0.4 at night. The Web keeps
+    /// a daytime floor too; here the sun already makes them read, and the
+    /// temple's plaques share this atlas and must not glow in its colours.
+    pub sign: f32,
+    /// The projecting signs, `0.12 + 0.85 night`, at night only (as above).
+    pub vsign: f32,
+    /// `litwin.ts`: the painted windows in the walls, `0.9 night` with power.
+    pub wall_windows: f32,
+}
+
+pub fn glow(p: &LightingProfile, power: bool) -> Glow {
+    let rgb = |hex: Color, k: f32| {
+        let c = hex.to_linear();
+        [c.red * k, c.green * k, c.blue * k]
+    };
+    let lit = p.lamp_strength;
+    Glow {
+        lamp: rgb(Color::srgb_u8(0xff, 0xc0, 0x70), 2.5 * lit * ACES_INPUT),
+        window: window_level(p.night, power) * ACES_INPUT,
+        arcade: rgb(Color::srgb_u8(0xff, 0xf4, 0xe0), 1.2 * lit * ACES_INPUT),
+        sign: 0.4 * lit * ACES_INPUT,
+        vsign: 0.97 * lit * ACES_INPUT,
+        wall_windows: 0.9 * lit * ACES_INPUT,
+    }
+}
+
+/// `facade.ts`: occupied rooms behind the glass, `0.42 + 0.58 min(1, 1.3 night)`
+/// with power and `0.18 (1 − night) + 0.04` without.
+pub fn window_level(night: f32, power: bool) -> f32 {
+    if power {
+        0.42 + 0.58 * (night * 1.3).min(1.0)
+    } else {
+        0.18 * (1.0 - night) + 0.04
+    }
+}
+
+/// The candle or camping lamp in the rooms people still live in (v24.10):
+/// lit like the rest while there is power, and after the blackout the only
+/// light left in the street, unsteady. `seconds` drives the flicker.
+pub fn candle_level(night: f32, power: bool, seconds: f32) -> f32 {
+    if power {
+        return window_level(night, power) * ACES_INPUT;
+    }
+    let flicker = 0.82 + 0.1 * (seconds * 7.3).sin() + 0.08 * (seconds * 13.1 + 1.7).sin();
+    (0.12 * (1.0 - night) + (night * 1.3).min(1.0) * 0.78 * flicker) * ACES_INPUT
+}
+
 fn smooth(x: f32) -> f32 {
     let k = x.clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
@@ -157,7 +231,7 @@ pub fn lighting_profile(minute: f32, power: bool, rain: f32, wet: f32) -> Lighti
     let (daylight, warm) = taipei_light(minute / 60.0);
     let night = 1.0 - daylight;
     let rain = rain.clamp(0.0, 1.0);
-    let night_ambient = if power { 260.0 } else { 95.0 };
+    let night_ambient = if power { NIGHT_SKY } else { BLACKOUT_SKY };
     LightingProfile {
         daylight,
         night,
@@ -270,7 +344,9 @@ impl Plugin for AtmospherePlugin {
                 Update,
                 (
                     update_materials,
+                    flicker_candles,
                     update_sky,
+                    follow_night_adapt,
                     apply_shadow_policy,
                     update_lights,
                     update_rain,
@@ -299,6 +375,19 @@ fn setup(
             ..default()
         },
         Transform::from_xyz(0.0, -1.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
+    ));
+    commands.spawn((
+        NightAdapt,
+        PointLight {
+            color: Color::srgb_u8(0xb8, 0xc8, 0xdf),
+            intensity: 0.0,
+            range: 6.0,
+            radius: 0.2,
+            shadow_maps_enabled: false,
+            contact_shadows_enabled: false,
+            ..default()
+        },
+        Transform::default(),
     ));
     for slot in 0..CITY_LIGHT_COUNT {
         commands.spawn((
@@ -380,56 +469,58 @@ fn update_materials(
         light.illuminance = p.sun;
         light.color = sun_color(&p);
     }
-    for (handle, cut_handle, rgb) in [
+    let g = glow(&p, power);
+    if let (Some(cut), Some(cut_mats)) = (cutaway_city.as_deref(), cutaway_materials.as_deref_mut())
+    {
+        for handle in &cut.walls {
+            if let Some(mut m) = cut_mats.get_mut(handle) {
+                m.extension.data.lit_windows.x = g.wall_windows;
+            }
+        }
+    }
+    let pane = Color::linear_rgb(g.window, g.window, g.window);
+    let grey = |k: f32| [k, k, k];
+    for (handle, cut_handle, base, emissive) in [
         (
             &city.lamp,
             cutaway_city.as_deref().map(|c| &c.lamp),
-            [2.4, 1.85, 1.1],
+            Color::srgb_u8(0xdd, 0xdd, 0xdd),
+            g.lamp,
         ),
         (
             &city.window_glow,
             cutaway_city.as_deref().map(|c| &c.window_glow),
-            [0.85, 0.58, 0.30],
+            pane,
+            [0.0; 3],
         ),
         (
             &city.arcade_glow,
             cutaway_city.as_deref().map(|c| &c.arcade_glow),
-            [1.45, 1.6, 1.75],
+            Color::WHITE,
+            g.arcade,
         ),
-    ] {
-        let strength = p.lamp_strength;
-        // Keep the previous daylight base. Independent shared emission adds
-        // neither geometry nor a light entity for each occupied window.
-        let glass = 0.28 + 0.46 * strength;
-        let base_color = Color::srgb(glass, glass, glass);
-        let emissive = LinearRgba::rgb(strength * rgb[0], strength * rgb[1], strength * rgb[2]);
-        if let Some(mut m) = materials.get_mut(handle) {
-            m.base_color = base_color;
-            m.emissive = emissive;
-        }
-        if let (Some(cut_handle), Some(cut_mats)) = (cut_handle, cutaway_materials.as_deref_mut())
-            && let Some(mut m) = cut_mats.get_mut(cut_handle)
-        {
-            m.base.base_color = base_color;
-            m.base.emissive = emissive;
-        }
-    }
-    for (handle, cut_handle, gain) in [
-        (&city.signs, cutaway_city.as_deref().map(|c| &c.signs), 0.95),
+        (
+            &city.signs,
+            cutaway_city.as_deref().map(|c| &c.signs),
+            Color::WHITE,
+            grey(g.sign),
+        ),
         (
             &city.vsigns,
             cutaway_city.as_deref().map(|c| &c.vsigns),
-            1.2,
+            Color::WHITE,
+            grey(g.vsign),
         ),
     ] {
-        let k = p.lamp_strength * gain;
-        let emissive = LinearRgba::rgb(k, k, k);
+        let emissive = LinearRgba::rgb(emissive[0], emissive[1], emissive[2]);
         if let Some(mut m) = materials.get_mut(handle) {
+            m.base_color = base;
             m.emissive = emissive;
         }
         if let (Some(cut_handle), Some(cut_mats)) = (cut_handle, cutaway_materials.as_deref_mut())
             && let Some(mut m) = cut_mats.get_mut(cut_handle)
         {
+            m.base.base_color = base;
             m.base.emissive = emissive;
         }
     }
@@ -449,6 +540,68 @@ fn update_materials(
     if let Some(mut m) = materials.get_mut(&rain.material) {
         let k = 0.35 + 0.65 * p.daylight;
         m.base_color = Color::srgba(0.72 * k, 0.79 * k, 0.82 * k, 0.38);
+    }
+}
+
+/// The candle panes flicker after the blackout; with power they match the
+/// other occupied windows. One shared material, so one small upload a frame.
+#[allow(clippy::too_many_arguments)]
+fn flicker_candles(
+    time: Res<Time>,
+    flow: Res<State<GameFlow>>,
+    campaign: Res<Campaign>,
+    env: Res<ShelterEnvironment>,
+    city: Res<MapMaterials>,
+    cutaway_city: Option<Res<super::occlusion::CutawayMaterials>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cutaway_materials: Option<ResMut<Assets<super::occlusion::CutawayMaterial>>>,
+    mut previous: Local<f32>,
+) {
+    let live = session(flow.get());
+    let power = !live || env.power;
+    let minute = if live { campaign.game_min } else { 480.0 };
+    let p = lighting_profile(minute, power, 0.0, 0.0);
+    let level = candle_level(p.night, power, time.elapsed_secs());
+    if (level - *previous).abs() < 0.004 {
+        return;
+    }
+    *previous = level;
+    let base = Color::linear_rgb(level, level, level);
+    if let Some(mut m) = materials.get_mut(&city.candle_glow) {
+        m.base_color = base;
+    }
+    if let (Some(cut), Some(cut_mats)) = (cutaway_city.as_deref(), cutaway_materials.as_deref_mut())
+        && let Some(mut m) = cut_mats.get_mut(&cut.candle_glow)
+    {
+        m.base.base_color = base;
+    }
+}
+
+fn follow_night_adapt(
+    flow: Res<State<GameFlow>>,
+    campaign: Res<Campaign>,
+    player: Query<&Transform, (With<Player>, Without<NightAdapt>)>,
+    mut adapt: Query<(&mut PointLight, &mut Transform), With<NightAdapt>>,
+) {
+    let live = session(flow.get());
+    let at = player
+        .single()
+        .ok()
+        .map(|t| t.translation)
+        .filter(|p| p.is_finite());
+    let night = if live && at.is_some() {
+        lighting_profile(campaign.game_min, true, 0.0, 0.0).night
+    } else {
+        0.0
+    };
+    for (mut light, mut transform) in &mut adapt {
+        let intensity = NIGHT_ADAPT_LUMENS * night;
+        if light.intensity != intensity {
+            light.intensity = intensity;
+        }
+        if let Some(at) = at {
+            transform.translation = at + Vec3::Y * 2.6;
+        }
     }
 }
 
@@ -776,6 +929,38 @@ fn update_rain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn city_glow_follows_the_web_and_the_power() {
+        let at = |hour: f32, power: bool| {
+            let p = lighting_profile(hour * 60.0, power, 0.0, 0.0);
+            (glow(&p, power), p)
+        };
+        let (night, _) = at(22.0, true);
+        let (blackout, b) = at(22.0, false);
+        let (day, _) = at(12.0, true);
+        // the blackout leaves no emitter on (CI checks the same in the report)
+        for g in [blackout, day] {
+            assert_eq!(g.lamp, [0.0; 3]);
+            assert_eq!(g.arcade, [0.0; 3]);
+            assert_eq!((g.sign, g.vsign, g.wall_windows), (0.0, 0.0, 0.0));
+        }
+        // the Web's lamp head: 0xffc070 at 2.5, through its ACES input scale
+        assert!((night.lamp[0] - 2.5 * ACES_INPUT).abs() < 1e-4);
+        assert!(night.lamp[0] > night.lamp[1] && night.lamp[1] > night.lamp[2]);
+        // occupied panes: full at night, dim without power, between by day
+        assert!((night.window - ACES_INPUT).abs() < 1e-4);
+        assert!((blackout.window - 0.04 * ACES_INPUT).abs() < 1e-4);
+        assert!((day.window - 0.42 * ACES_INPUT).abs() < 1e-4);
+        // candles match the other panes with power and keep burning without
+        assert_eq!(candle_level(1.0, true, 3.0), night.window);
+        for t in 0..200 {
+            let c = candle_level(b.night, false, t as f32 * 0.05);
+            assert!(c > 0.45 * ACES_INPUT && c < 0.8 * ACES_INPUT, "{c}");
+            assert!(c > 10.0 * blackout.window);
+        }
+        assert!(NIGHT_SKY > BLACKOUT_SKY);
+    }
 
     #[test]
     fn day_night_power_and_wetness_follow_game_state() {

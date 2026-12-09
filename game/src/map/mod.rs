@@ -251,6 +251,7 @@ pub(crate) fn material(m: &MapMaterials, k: Mat) -> Handle<StandardMaterial> {
         Mat::Ceiling => m.ceiling.clone(),
         Mat::Lamp => m.lamp.clone(),
         Mat::WindowGlow => m.window_glow.clone(),
+        Mat::CandleGlow => m.candle_glow.clone(),
         Mat::ArcadeGlow => m.arcade_glow.clone(),
         Mat::Signal(index) => m.signals[index as usize].clone(),
         Mat::VCol => m.vcol.clone(),

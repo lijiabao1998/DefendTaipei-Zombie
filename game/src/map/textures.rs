@@ -80,6 +80,7 @@ pub struct MapMaterials {
     pub lamp: Handle<StandardMaterial>,
     /// Existing lit-window panes, independent of street-lamp and arcade colour.
     pub window_glow: Handle<StandardMaterial>,
+    pub candle_glow: Handle<StandardMaterial>,
     /// Existing arcade ceiling fixtures; one shared material for the entire city.
     pub arcade_glow: Handle<StandardMaterial>,
     /// Shared signal lens materials; emission cycles without adding light entities.
@@ -1346,9 +1347,16 @@ pub fn build_materials(
             emissive: LinearRgba::rgb(1.2, 1.1, 0.95),
             ..default()
         }),
+        // The Web's MeshBasicMaterial panes: unlit, tinted by each pane's
+        // vertex colour; `atmosphere` sets the level for the hour and power.
         window_glow: mats.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(1.2, 1.1, 0.95),
+            unlit: true,
+            ..default()
+        }),
+        candle_glow: mats.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
             ..default()
         }),
         arcade_glow: mats.add(StandardMaterial {

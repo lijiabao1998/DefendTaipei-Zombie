@@ -27,6 +27,9 @@ pub struct OcclusionCutawayUniform {
     pub player_radius: Vec4,
     /// `xyz` = normalized camera offset direction, `w` = minimum world `Y` to cut (`0.35`).
     pub cam_dir_miny: Vec4,
+    /// `x` = how bright the painted wall windows that are lit glow (0 = none);
+    /// only the solid wall materials set it. See `atmosphere::Glow::wall_windows`.
+    pub lit_windows: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -55,6 +58,7 @@ pub struct CutawayMaterials {
     pub ceiling: Handle<CutawayMaterial>,
     pub lamp: Handle<CutawayMaterial>,
     pub window_glow: Handle<CutawayMaterial>,
+    pub candle_glow: Handle<CutawayMaterial>,
     pub arcade_glow: Handle<CutawayMaterial>,
     pub vcol: Handle<CutawayMaterial>,
     pub metal: Handle<CutawayMaterial>,
@@ -130,6 +134,7 @@ impl CutawayMaterials {
             ceiling: wrap(&map_mats.ceiling),
             lamp: wrap(&map_mats.lamp),
             window_glow: wrap(&map_mats.window_glow),
+            candle_glow: wrap(&map_mats.candle_glow),
             arcade_glow: wrap(&map_mats.arcade_glow),
             vcol: wrap(&map_mats.vcol),
             metal: wrap(&map_mats.metal),
@@ -155,6 +160,7 @@ impl CutawayMaterials {
             Mat::Ceiling => self.ceiling.clone(),
             Mat::Lamp => self.lamp.clone(),
             Mat::WindowGlow => self.window_glow.clone(),
+            Mat::CandleGlow => self.candle_glow.clone(),
             Mat::ArcadeGlow => self.arcade_glow.clone(),
             Mat::VCol => self.vcol.clone(),
             Mat::Metal => self.metal.clone(),
@@ -187,6 +193,7 @@ impl CutawayMaterials {
                 &self.ceiling,
                 &self.lamp,
                 &self.window_glow,
+                &self.candle_glow,
                 &self.arcade_glow,
                 &self.vcol,
                 &self.metal,
@@ -243,6 +250,7 @@ pub fn update_occlusion_uniforms(
     let next = OcclusionCutawayUniform {
         player_radius: Vec4::new(pos.x, pos.y + 1.1, pos.z, radius),
         cam_dir_miny: Vec4::new(cam_dir.x, cam_dir.y, cam_dir.z, 0.35),
+        lit_windows: Vec4::ZERO,
     };
     if last.as_ref().is_some_and(|prev| {
         (prev.player_radius - next.player_radius).length_squared() <= 0.0004
@@ -252,7 +260,9 @@ pub fn update_occlusion_uniforms(
     }
     for handle in mats.all_handles() {
         if let Some(mut mat) = assets.get_mut(handle) {
-            mat.extension.data = next;
+            // the lit wall windows belong to the hour; keep each material's own
+            mat.extension.data.player_radius = next.player_radius;
+            mat.extension.data.cam_dir_miny = next.cam_dir_miny;
         }
     }
     *last = Some(next);
@@ -293,6 +303,7 @@ mod tests {
             Mat::Foliage,
             Mat::Lamp,
             Mat::WindowGlow,
+            Mat::CandleGlow,
             Mat::ArcadeGlow,
         ] {
             assert!(is_occludable(mat));

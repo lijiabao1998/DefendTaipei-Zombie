@@ -744,17 +744,18 @@ fn outbreak_bopiliao(p: &mut Parts) {
 }
 
 /// The upper arched windows of the [`LIT`] units, drawn with the city's
-/// window glow (dark by day, lit at night while there is power).
+/// window glow (dim by day, lit at night while there is power).
 pub fn lit_windows() -> MeshBuf {
     let mut out = MeshBuf::default();
     let arc = 5.0_f32;
     for i in LIT {
         let x = i as f32 * 6.0 - 24.0;
         for s in [-1.0_f32, 1.0] {
+            // the glow material is unlit and tinted per pane, like the facades'
             out.add(
                 &geom::plane(0.94, 1.5),
                 geom::at(x + s * 1.35, 5.5, arc + 0.275),
-                [1.0; 4],
+                hex(0xffd9a0),
             );
         }
     }

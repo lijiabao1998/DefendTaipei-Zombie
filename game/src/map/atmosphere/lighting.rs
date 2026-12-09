@@ -81,10 +81,13 @@ pub struct LightSite {
 impl LightSite {
     fn new(source: LightSource, position: Vec3, receiver: Vec3) -> Self {
         let kind = source.kind();
+        // The Web's street lamps are 0xffc070 point lights reaching 22 m, the
+        // warmest and brightest thing in its night; the pools here follow that
+        // colour and stand well clear of the darker night sky (atmosphere).
         let (color, range, intensity, inner_angle, outer_angle) = match kind {
-            LightKind::Street => (Color::srgb(1.0, 0.82, 0.57), 12.5, 168_000.0, 0.45, 0.78),
-            LightKind::Sign => (Color::srgb(1.0, 0.77, 0.56), 8.0, 64_000.0, 0.38, 0.72),
-            LightKind::Arcade => (Color::srgb(0.88, 0.95, 1.0), 6.0, 88_000.0, 0.28, 0.48),
+            LightKind::Street => (Color::srgb_u8(0xff, 0xc0, 0x70), 16.0, 400_000.0, 0.5, 0.95),
+            LightKind::Sign => (Color::srgb(1.0, 0.77, 0.56), 8.0, 96_000.0, 0.38, 0.72),
+            LightKind::Arcade => (Color::srgb_u8(0xff, 0xf4, 0xe0), 6.0, 110_000.0, 0.28, 0.48),
         };
         Self {
             id: source.id(),
