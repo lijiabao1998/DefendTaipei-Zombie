@@ -498,8 +498,7 @@ pub(super) fn siege_schedule(
             super::spawn_infected(&mut commands, s);
         }
         w.director.rng = Lcg(rng.0);
-        w.nav
-            .set_siege(super::nav::FlowField::build(obstacles, outside, 55.0, 1.5));
+        w.nav.build_siege(outside);
         w.runtime.current_wave = Some(wave);
         w.notice.text = tr(
             lang,

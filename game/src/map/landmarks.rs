@@ -1700,28 +1700,24 @@ mod tests {
         }
         let red = SITES[0].origin;
         let bop = SITES[1].origin;
-        for (from, to, cell) in [
+        // Both on the game's own field, walked with the infected's own body.
+        for (from, to) in [
             // from the street north of the Red House in by the north arm's
-            // 3 m door, then down the hall past the stalls (the game's own field)
-            (
-                red + Vec2::new(5.0, -14.0),
-                red + Vec2::new(-10.0, 2.0),
-                1.5,
-            ),
+            // 3 m door, then down the hall past the stalls
+            (red + Vec2::new(5.0, -14.0), red + Vec2::new(-10.0, 2.0)),
             // from the lane behind 剝皮寮 in by a 1.4 m back door and round the
-            // counter: finer cells, as the nav's own doorway test uses, since a
-            // 1.5 m cell can straddle a door that narrow
-            (bop + Vec2::new(8.0, -7.0), bop + Vec2::new(6.0, 0.3), 0.5),
+            // counter (the old 1.5 m cells could straddle a door this narrow)
+            (bop + Vec2::new(8.0, -7.0), bop + Vec2::new(6.0, 0.3)),
         ] {
             assert!(obstacles.static_clear(from, 0.3), "{from:?} is open ground");
             assert!(
                 !obstacles.los_static(from, to),
                 "a wall stands between {from:?} and {to:?}"
             );
-            let field = FlowField::build(&obstacles, to, 20.0, cell);
+            let field = FlowField::build(&obstacles, to, 20.0);
             let mut p = from;
             let mut arrived = false;
-            for _ in 0..500 {
+            for _ in 0..800 {
                 if p.distance(to) < 1.5 {
                     arrived = true;
                     break;
@@ -1729,7 +1725,7 @@ mod tests {
                 let Some(dir) = field.direction(p, &obstacles) else {
                     break;
                 };
-                p = obstacles.move_circle(p, p + dir * 0.5, 0.3);
+                p = obstacles.move_circle(p, p + dir * 0.3, crate::outbreak::nav::BODY);
             }
             assert!(arrived, "stuck walking from {from:?}, reached {p:?}");
         }

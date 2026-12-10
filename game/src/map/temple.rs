@@ -1778,7 +1778,7 @@ mod tests {
         let door = ORIGIN + Vec2::new(1.5, 34.0);
         assert!(obstacles.los_static(door, ORIGIN + Vec2::new(1.5, 11.0)));
         let target = ORIGIN + Vec2::new(3.0, 9.0);
-        let field = FlowField::build(&obstacles, target, 40.0, 1.5);
+        let field = FlowField::build(&obstacles, target, 40.0);
         for start in [Vec2::new(12.0, 30.0), Vec2::new(-12.0, 31.0)] {
             let start = ORIGIN + start;
             assert!(

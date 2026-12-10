@@ -71,15 +71,43 @@ and morale.
 
 Infected now follow a navigation field when there is no straight line to their
 goal: one around the survivor (rebuilt when they move and someone is hunting
-them) and one around the siege doorstep. It is a Dijkstra flow field on a 1.5 m
-grid within 40–55 m. A cell is free when nothing pushes a 0.3 m circle at its
-centre; neighbours connect only when nothing crosses between them, so open
-doorways are passages and **closed doors seal a building** — which is exactly
-why the siege has to break the door. The field uses walls, cover and doors
-only; vehicles and other moving hulls are left to collision and steering at
-movement time, which keeps a 60 × 60 rebuild at about 16 ms even in an
-unoptimized build. Wall-turning steering from Wave 3 remains the fallback
-outside the field.
+them) and one around the siege doorstep. It is a Dijkstra flow field within
+40–55 m. A cell is free when nothing pushes an infected's body (its 0.34 m
+collision radius) at its centre, so open doorways are passages and **closed
+doors seal a building** — which is exactly why the siege has to break the
+door. The field uses walls, cover and doors only; vehicles and other moving
+hulls are left to collision and steering at movement time. Wall-turning
+steering from Wave 3 remains the fallback outside the field.
+
+Since 2026-12-10 the cells are 0.45 m (they were 1.5 m). A 1.6 m city door
+leaves 0.92 m of clear band for a body, and a 1.5 m grid finds it only when a
+cell centre happens to fall in that band; 剝皮寮's 1.4 m back door and the night
+market's side lanes were the same. At 0.45 m a doorway always holds a row of
+free centres once it is 1.32 m wide (at any angle; 1.13 m square to the grid),
+and two neighbouring free centres can never have a wall between them (a wall
+across the step would pass within 0.32 m of one of them), so cells link
+without a line test. A walker looks up to four cells down the field and aims
+at the farthest one in a straight line, so a horde rounds a corner instead of
+turning 45° a cell. The Web's grid is finer still (0.25 m,
+`src/systems/nav.ts`), but it runs A* for one soldier at a time; a flow field
+serves the whole horde with one search.
+
+The finer grid has eleven times the cells (178 × 178 round the survivor, 245 ×
+245 round the doorstep). Free cells are asked a 9 × 9 block at a time: one
+wider question answers a block that is all open ground, and only blocks with a
+wall in them are split down to single cells, which mark exactly what asking
+each cell would. A new field is then built 24 blocks a frame behind the one in
+use and replaces it when done, so no frame stalls. In the unit-test build on
+this laptop (the game crate at opt-level 1):
+
+| | old 1.5 m field, at once | 0.45 m field, all | 0.45 m field, worst frame |
+|---|---|---|---|
+| survivor, 40 m | 22 ms | 44 ms over 18 frames | 6 ms |
+| doorstep, 55 m | 40 ms | 70 ms over 34 frames | 7 ms |
+
+A walker's question costs about 2 µs. Walking a body in through a sample of
+359 city doorways it can walk straight through, from four grid alignments
+each, the old field missed 91 of 1,436 walks; the new one misses none.
 
 ## Difficulty
 
@@ -107,7 +135,10 @@ schema are unchanged.
   stockpile and turning, the home door matching the new-run shelter, a
   besieging infected holding the doorstep, the navigation field walking hidden
   starts around buildings to the doorstep, a closed door sealing the shelter,
-  and difficulty persistence.
+  a body walking in through every sampled open city doorway, block-marked cells
+  matching cells asked one by one (street, temple, both walk-in landmarks, the
+  night market, an outer district), a field built a few blocks a frame matching
+  one built at once, and difficulty persistence.
 - Outbreak GPU evidence adds three real captures: infected battering the
   barricaded door after the production schedule's 22:30 wave; the breach with a
   companion bitten; and the shelter panel showing the broken door and the
