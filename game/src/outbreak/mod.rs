@@ -698,13 +698,17 @@ fn director(
 /// Reach of the survivor's field and of the siege doorstep's (m).
 const PLAYER_FIELD: f32 = 40.0;
 const SIEGE_FIELD: f32 = 55.0;
-/// Blocks of navigation cells marked per frame for each field being built:
-/// the survivor's field in about 18 frames, the siege's in about 34.
-pub(crate) const NAV_BLOCKS_PER_FRAME: u32 = 24;
+/// Work per frame on each navigation field being built.
+pub(crate) const NAV_PER_FRAME: nav::Budget = nav::Budget {
+    blocks: 12,
+    rows: 160,
+    settled: 20_000,
+};
 
 /// Navigation fields (runtime only): one around the survivor for hunters,
 /// one around the shelter doorstep for a live siege. A new field is built a
-/// few blocks a frame behind the one in use and replaces it when done.
+/// share a frame ([`NAV_PER_FRAME`]) behind the one in use and replaces it
+/// when done.
 #[derive(Resource, Default)]
 pub struct NavFields {
     pub player: Option<nav::FlowField>,
@@ -737,7 +741,7 @@ fn refresh_nav(
         return;
     };
     if let Some(next) = nav.next_siege.as_mut()
-        && let Some(field) = next.step(&obstacles, NAV_BLOCKS_PER_FRAME)
+        && let Some(field) = next.step(&obstacles, NAV_PER_FRAME)
     {
         nav.siege = Some(field);
         nav.next_siege = None;
@@ -766,7 +770,7 @@ fn refresh_nav(
         nav.player_built = nav.clock;
     }
     if let Some(next) = nav.next_player.as_mut()
-        && let Some(field) = next.step(&obstacles, NAV_BLOCKS_PER_FRAME)
+        && let Some(field) = next.step(&obstacles, NAV_PER_FRAME)
     {
         nav.player = Some(field);
         nav.next_player = None;

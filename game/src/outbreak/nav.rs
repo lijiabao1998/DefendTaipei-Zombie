@@ -7,19 +7,19 @@
 //! The field is a Dijkstra distance map (orthogonal 10, diagonal 14, no
 //! corner cutting) on [`CELL`] cells. A cell is free when an infected's body
 //! ([`BODY`], its collision radius) fits at its centre, clear of every wall and
-//! door. The cells are small enough that two neighbouring free centres can
-//! never have a wall between them: a wall crossing the step between them would
-//! pass within half a diagonal (0.32 m) of one of them, inside the body. So
-//! cells link without a line test, and a doorway always holds a row of free
-//! centres once it is wider than the body plus a cell's diagonal (1.32 m at
-//! any angle, 1.13 m square to the grid). The game's doors are 1.6 m and the
-//! landmarks' narrowest 1.4 m; the Web's own grid is finer still (0.25 m), but
-//! it searches for one soldier at a time where this field serves a horde.
+//! door. The cells are the Web's (0.25 m, `src/systems/nav.ts`), small enough
+//! that two neighbouring free centres can never have a wall between them: a
+//! wall crossing the step between them would pass within half a diagonal
+//! (0.18 m) of one of them, inside the body. So cells link without a line
+//! test, and a gap always holds a row of free centres once it is wider than
+//! the body plus a cell's diagonal (1.03 m at any angle, 0.93 m square to the
+//! grid). The game's doors are 1.6 m and the landmarks' narrowest 1.4 m. The
+//! Web searches for one soldier at a time; this field serves a whole horde.
 //!
 //! Vehicles and other moving hulls are left to collision and steering at
-//! movement time. The game builds a new field a few blocks of cells a frame
-//! ([`FieldBuild`]) behind the one in use, so a rebuild about once a second
-//! during a chase never stalls a frame.
+//! movement time. The game builds a new field a share of the work a frame
+//! ([`FieldBuild`]: marking, linking, then the search) behind the one in use,
+//! so a rebuild about once a second during a chase never stalls a frame.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -28,17 +28,18 @@ use bevy::math::Vec2;
 
 use crate::map::Obstacles;
 
-/// Cell size (m).
-pub const CELL: f32 = 0.45;
+/// Cell size (m), the Web's `NAV_CELL`.
+pub const CELL: f32 = 0.25;
 /// Body radius a free cell must hold (m): the infected's collision radius.
 pub const BODY: f32 = 0.34;
-/// How many cells down the field a walker looks for a straight line to aim at.
-const LOOKAHEAD: usize = 4;
+/// How many cells (2 m) down the field a walker looks for a straight line to
+/// aim at.
+const LOOKAHEAD: usize = 8;
 /// Cells a side of the blocks first asked whole when marking free cells (a
 /// power of three: blocks split in nine down to single cells). The widest
-/// test, a body plus the block's half-diagonal (2.9 m), must stay within the
-/// 8 m the collision grid's neighbourhood is sure to hold.
-const BLOCK: i32 = 9;
+/// test, a body plus the block's half-diagonal (4.9 m), must stay under the
+/// collision grid's 8 m cell, the widest the free test is proven for.
+const BLOCK: i32 = 27;
 const _: () = assert!(
     BODY + (BLOCK - 1) as f32 * 0.5 * CELL * std::f32::consts::SQRT_2 < crate::map::data::CELL
 );
@@ -79,15 +80,43 @@ pub struct FlowField {
     dist: Vec<u32>,
 }
 
-/// A field being built a few blocks at a time, so a rebuild never stalls a
-/// frame (the Web builds its next grid behind the one in use in the same way).
-/// The work per step is counted in blocks, not milliseconds, so a run plays
-/// out the same on every machine.
+/// How much of a field is built in one step: blocks of cells marked, rows of
+/// cells linked, and cells taken off the search's queue. Counted in work, not
+/// milliseconds, so a run plays out the same on every machine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Budget {
+    pub blocks: u32,
+    pub rows: u32,
+    pub settled: u32,
+}
+
+impl Budget {
+    /// Everything in one step.
+    pub const ALL: Self = Self {
+        blocks: u32::MAX,
+        rows: u32::MAX,
+        settled: u32::MAX,
+    };
+}
+
+/// Where a field being built has got to.
+enum Phase {
+    /// Marking free cells; the next block (row-major).
+    Mark(u32),
+    /// Linking neighbouring free cells; the next row.
+    Link(i32),
+    /// The search out from the target.
+    Flood(BinaryHeap<Reverse<(u32, usize)>>),
+}
+
+/// A field being built a step at a time, behind the one in use, so a rebuild
+/// never stalls a frame. Each step does one phase's share of the work; an
+/// unlimited budget runs them all in one step.
 pub struct FieldBuild {
     field: FlowField,
-    /// Blocks a side, and the next block to mark (row-major).
-    blocks: i32,
-    next: i32,
+    /// Blocks a side.
+    blocks: u32,
+    phase: Phase,
 }
 
 impl FieldBuild {
@@ -107,8 +136,8 @@ impl FieldBuild {
                 links: vec![0; n],
                 dist: vec![UNREACHED; n],
             },
-            blocks: (w as u32).div_ceil(BLOCK as u32) as i32,
-            next: 0,
+            blocks: (w as u32).div_ceil(BLOCK as u32),
+            phase: Phase::Mark(0),
         }
     }
 
@@ -116,29 +145,47 @@ impl FieldBuild {
         self.field.target
     }
 
-    /// Marks up to `budget` more blocks of free cells. The step after the
-    /// last block links them and works out the distances, and hands back the
-    /// field (an unlimited budget does it all in one step).
-    pub fn step(&mut self, obstacles: &Obstacles, budget: u32) -> Option<FlowField> {
-        let total = self.blocks * self.blocks;
-        if self.next < total {
-            let end = self
-                .next
-                .saturating_add(budget.min(i32::MAX as u32) as i32)
-                .min(total);
-            for b in self.next..end {
-                let (x, y) = ((b % self.blocks) * BLOCK, (b / self.blocks) * BLOCK);
-                self.field.mark_free(obstacles, x, y, BLOCK);
+    /// Does the next share of the work, and hands back the field once the
+    /// search is done.
+    pub fn step(&mut self, obstacles: &Obstacles, budget: Budget) -> Option<FlowField> {
+        let all = budget == Budget::ALL;
+        loop {
+            match &mut self.phase {
+                Phase::Mark(next) => {
+                    let total = self.blocks * self.blocks;
+                    let end = next.saturating_add(budget.blocks).min(total);
+                    for b in *next..end {
+                        let x = (b % self.blocks) as i32 * BLOCK;
+                        let y = (b / self.blocks) as i32 * BLOCK;
+                        self.field.mark_free(obstacles, x, y, BLOCK);
+                    }
+                    *next = end;
+                    if end == total {
+                        self.phase = Phase::Link(0);
+                    }
+                }
+                Phase::Link(row) => {
+                    let end = row
+                        .saturating_add(budget.rows.min(i32::MAX as u32) as i32)
+                        .min(self.field.h);
+                    for y in *row..end {
+                        self.field.link_row(y);
+                    }
+                    *row = end;
+                    if end == self.field.h {
+                        self.phase = Phase::Flood(self.field.seed(obstacles));
+                    }
+                }
+                Phase::Flood(heap) => {
+                    if self.field.settle(heap, budget.settled) {
+                        return Some(std::mem::replace(&mut self.field, FlowField::empty()));
+                    }
+                }
             }
-            self.next = end;
-            if budget != u32::MAX {
+            if !all {
                 return None;
             }
         }
-        let mut field = std::mem::replace(&mut self.field, FlowField::empty());
-        field.link();
-        field.flood(obstacles);
-        Some(field)
     }
 }
 
@@ -146,7 +193,7 @@ impl FlowField {
     /// Builds the field within `half` metres of `target`, all at once.
     pub fn build(obstacles: &Obstacles, target: Vec2, half: f32) -> Self {
         FieldBuild::new(target, half)
-            .step(obstacles, u32::MAX)
+            .step(obstacles, Budget::ALL)
             .expect("an unlimited step finishes the field")
     }
 
@@ -162,45 +209,44 @@ impl FlowField {
         }
     }
 
-    /// Links neighbouring free cells, once per unordered pair: +x, +y and the
-    /// two diagonals with +x.
-    fn link(&mut self) {
-        for y in 0..self.h {
-            for x in 0..self.w {
-                let i = (y * self.w + x) as usize;
-                if !self.free[i] {
+    /// Links the free cells of row `y` to their free neighbours, once per
+    /// unordered pair: +x, +y and the two diagonals with +x.
+    fn link_row(&mut self, y: i32) {
+        for x in 0..self.w {
+            let i = (y * self.w + x) as usize;
+            if !self.free[i] {
+                continue;
+            }
+            for (k, &(dx, dy, _)) in STEPS.iter().enumerate() {
+                if !(dx > 0 || (dx == 0 && dy > 0)) {
                     continue;
                 }
-                for (k, &(dx, dy, _)) in STEPS.iter().enumerate() {
-                    if !(dx > 0 || (dx == 0 && dy > 0)) {
-                        continue;
-                    }
-                    let Some(j) = self.index(x + dx, y + dy) else {
-                        continue;
-                    };
-                    if !self.free[j] {
-                        continue;
-                    }
-                    if dx != 0 && dy != 0 {
-                        // No corner cutting past a blocked orthogonal neighbour.
-                        let a = self.index(x + dx, y).is_some_and(|a| self.free[a]);
-                        let b = self.index(x, y + dy).is_some_and(|b| self.free[b]);
-                        if !(a && b) {
-                            continue;
-                        }
-                    }
-                    self.links[i] |= 1 << k;
-                    self.links[j] |= 1 << opposite(k);
+                let Some(j) = self.index(x + dx, y + dy) else {
+                    continue;
+                };
+                if !self.free[j] {
+                    continue;
                 }
+                if dx != 0 && dy != 0 {
+                    // No corner cutting past a blocked orthogonal neighbour.
+                    let a = self.index(x + dx, y).is_some_and(|a| self.free[a]);
+                    let b = self.index(x, y + dy).is_some_and(|b| self.free[b]);
+                    if !(a && b) {
+                        continue;
+                    }
+                }
+                self.links[i] |= 1 << k;
+                self.links[j] |= 1 << opposite(k);
             }
         }
     }
 
-    /// Dijkstra out from the target's cell.
-    fn flood(&mut self, obstacles: &Obstacles) {
+    /// Starts the search (Dijkstra) at the target's cell.
+    fn seed(&mut self, obstacles: &Obstacles) -> BinaryHeap<Reverse<(u32, usize)>> {
+        let mut heap = BinaryHeap::new();
         let target = self.target;
         let Some(start) = self.index_of(target) else {
-            return;
+            return heap;
         };
         // The target may hug a wall (a doorstep, a survivor against a wall),
         // closer than a body: link its cell to any free neighbour the target
@@ -218,9 +264,16 @@ impl FlowField {
             }
         }
         self.dist[start] = 0;
-        let mut heap = BinaryHeap::new();
         heap.push(Reverse((0u32, start)));
-        while let Some(Reverse((d, i))) = heap.pop() {
+        heap
+    }
+
+    /// Takes up to `budget` cells off the search's queue; true once it is empty.
+    fn settle(&mut self, heap: &mut BinaryHeap<Reverse<(u32, usize)>>, budget: u32) -> bool {
+        for _ in 0..budget {
+            let Some(Reverse((d, i))) = heap.pop() else {
+                return true;
+            };
             if d > self.dist[i] {
                 continue;
             }
@@ -239,6 +292,7 @@ impl FlowField {
                 }
             }
         }
+        heap.is_empty()
     }
 
     /// Marks which cells of the `size` × `size` block at (x0, y0) are free.
@@ -466,8 +520,8 @@ mod tests {
         assert!(!shut.reaches(outside), "closed door seals the shelter");
     }
 
-    /// The game builds its fields a few blocks a frame; the result is the
-    /// field built at once, and only the step after the last block finishes it.
+    /// The game builds its fields a share a frame, phase by phase; the result
+    /// is the field built at once.
     #[test]
     fn a_field_built_in_steps_is_the_field_built_at_once() {
         let world = crate::map::world();
@@ -478,20 +532,87 @@ mod tests {
         let mut build = FieldBuild::new(target, 20.0);
         assert_eq!(build.target(), target);
         let blocks = ((whole.w as u32).div_ceil(BLOCK as u32)).pow(2);
+        let small = Budget {
+            blocks: 7,
+            rows: 11,
+            settled: 997,
+        };
         let mut frames = 0;
         let stepped = loop {
             frames += 1;
-            if let Some(field) = build.step(&obstacles, 7) {
+            if let Some(field) = build.step(&obstacles, small) {
                 break field;
             }
         };
-        assert_eq!(frames, blocks.div_ceil(7) + 1);
+        // Marking, then linking, then the search, each a share at a time.
+        let reached = whole.dist.iter().filter(|&&d| d != UNREACHED).count() as u32;
+        let least = blocks.div_ceil(7) + (whole.h as u32).div_ceil(11) + reached.div_ceil(997);
+        assert!(frames >= least, "{frames} frames, at least {least}");
         assert_eq!(
             (stepped.w, stepped.h, stepped.origin),
             (whole.w, whole.h, whole.origin)
         );
         assert!(stepped.free == whole.free && stepped.links == whole.links);
         assert!(stepped.dist == whole.dist);
+    }
+
+    /// How often a body standing anywhere near the survivor gets to them by
+    /// the field, for comparing grids: `cargo test -p defend_taipei_zombie
+    /// --lib nav::tests::reach_from_anywhere -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn reach_from_anywhere() {
+        let world = crate::map::world();
+        let obstacles = Obstacles::new(world.clone());
+        let (_, door) = super::super::siege::home_door().unwrap();
+        let landmarks = crate::map::landmarks::SITES;
+        let mut sites = vec![
+            super::super::siege::door_outside(door),
+            crate::map::temple::ORIGIN + Vec2::new(1.5, 20.0),
+            landmarks[0].origin,
+            landmarks[1].origin,
+            Vec2::new(-700.0, 300.0),
+        ];
+        if let Some(h) = crate::map::huaxi::plan() {
+            sites.push(h.frames[h.frames.len() / 2].p);
+        }
+        let (mut all, mut arrived_all) = (0, 0);
+        for at in sites {
+            let Some(target) = (0..40)
+                .map(|k| at + Vec2::from_angle(k as f32 * 0.7) * (k as f32 * 0.25))
+                .find(|&p| obstacles.static_clear(p, BODY))
+            else {
+                continue;
+            };
+            let field = FlowField::build(&obstacles, target, 40.0);
+            let (mut tried, mut arrived, mut lost) = (0, 0, Vec::new());
+            let mut rng = 0x2545_f491_u32;
+            while tried < 250 {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let u = (rng & 0xffff) as f32 / 65535.0 - 0.5;
+                let v = (rng >> 16) as f32 / 65535.0 - 0.5;
+                let p = target + Vec2::new(u, v) * 60.0;
+                if !obstacles.static_clear(p, BODY) {
+                    continue;
+                }
+                tried += 1;
+                let (ok, end) = walk(&field, &obstacles, p, 1.0, 1200);
+                arrived += usize::from(ok);
+                if !ok && field.reaches(p) {
+                    lost.push((p, end));
+                }
+            }
+            eprintln!(
+                "  {at:?}: {arrived} of {tried}; {} lost on the way from a reached cell, e.g. {:?}",
+                lost.len(),
+                &lost[..lost.len().min(3)]
+            );
+            all += tried;
+            arrived_all += arrived;
+        }
+        eprintln!("cell {CELL} m: {arrived_all} of {all} bodies got to the target");
     }
 
     /// Build and query times, for comparing grids: `cargo test -p
@@ -517,24 +638,29 @@ mod tests {
                 "half {half} m: {}×{} cells, {free} free, {reached} reached, built in {best:.1} ms",
                 field.w, field.h
             );
-            // A frame's share when built a few blocks a frame, as the game does.
+            // A frame's share when built a step a frame, as the game does:
+            // the worst step of each phase.
             let mut build = FieldBuild::new(target, half);
-            let mut steps = Vec::new();
+            let (mut frames, mut worst) = (0, [0.0f32; 3]);
             loop {
+                let phase = match build.phase {
+                    Phase::Mark(_) => 0,
+                    Phase::Link(_) => 1,
+                    Phase::Flood(_) => 2,
+                };
                 let t = std::time::Instant::now();
                 let done = build
-                    .step(&obstacles, super::super::NAV_BLOCKS_PER_FRAME)
+                    .step(&obstacles, super::super::NAV_PER_FRAME)
                     .is_some();
-                steps.push(t.elapsed().as_secs_f32() * 1000.0);
+                worst[phase] = worst[phase].max(t.elapsed().as_secs_f32() * 1000.0);
+                frames += 1;
                 if done {
                     break;
                 }
             }
-            let last = steps.pop().unwrap_or(0.0);
             eprintln!(
-                "  in steps: {} frames, worst marking step {:.1} ms, last (link + flood) {last:.1} ms",
-                steps.len() + 1,
-                steps.iter().copied().fold(0.0, f32::max)
+                "  in steps: {frames} frames; worst step marking {:.1} ms, linking {:.1} ms, searching {:.1} ms",
+                worst[0], worst[1], worst[2]
             );
             let mut queries = 0;
             let t = std::time::Instant::now();
