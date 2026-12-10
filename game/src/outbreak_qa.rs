@@ -352,6 +352,20 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
     if run.started.elapsed() > Duration::from_secs(3000) {
         return Err("Outbreak QA exceeded 3000 seconds".into());
     }
+    if run.stage != Stage::Boot && run.stage != Stage::Turned {
+        // The fixture survivor never dies, or turns, before the turning stage.
+        // Full health every frame: a militia grenade or several simultaneous
+        // strikes can take 60+ in one frame, before this runs again. That
+        // includes the frames spent waiting for a screenshot to come back,
+        // while the infected round the survivor keep biting.
+        let mut game = world.resource_mut::<GameState>();
+        game.hp = 100.0;
+        game.bleed = false;
+        let mut outbreak = world.resource_mut::<OutbreakState>();
+        if outbreak.infection > 50.0 {
+            outbreak.infection = 50.0;
+        }
+    }
     if run.captured {
         run.captured = false;
         run.waiting = false;
@@ -383,18 +397,6 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         return Err(format!("Stage {:?} did not settle", run.stage));
     }
     let flow = world.resource::<State<GameFlow>>().get().clone();
-    if run.stage != Stage::Boot && run.stage != Stage::Turned {
-        // The fixture survivor never dies, or turns, before the turning stage.
-        // Full health every frame: a militia grenade or several simultaneous
-        // strikes can take 60+ in one frame, before this runs again.
-        let mut game = world.resource_mut::<GameState>();
-        game.hp = 100.0;
-        game.bleed = false;
-        let mut outbreak = world.resource_mut::<OutbreakState>();
-        if outbreak.infection > 50.0 {
-            outbreak.infection = 50.0;
-        }
-    }
     if let Some((shot, left)) = run.pending {
         if left > 0 {
             run.pending = Some((shot, left - 1));

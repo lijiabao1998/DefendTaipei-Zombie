@@ -1294,7 +1294,7 @@ mod tests {
         let from = gate.at(0.0, 4.0);
         let to = h.frames[h.frames.len() - 6].p;
         assert!(obstacles.static_clear(from, 0.3));
-        let field = FlowField::build(&obstacles, to, 40.0, 1.5);
+        let field = FlowField::build(&obstacles, to, 40.0);
         let mut p = from;
         let mut arrived = false;
         for _ in 0..800 {

@@ -46,7 +46,7 @@ The arcade comes from [DefendTaipei-Android #32](https://github.com/lijiabao1998
 
 ## Boundaries
 
-As on the Web, the arcade casts no shadows and has no real lights; it glows through its unlit lamp material and its emissive boards and floor. The game's flow field uses 1.5 m cells, so a side lane narrower than that may be missed by a horde.
+As on the Web, the arcade casts no shadows and has no real lights; it glows through its unlit lamp material and its emissive boards and floor. The infected's flow field uses 0.45 m cells, so a horde finds any side lane at least 1.32 m wide (see `docs/SHELTER-WAVE4.md`, Navigation).
 
 ## Checks
 

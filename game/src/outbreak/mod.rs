@@ -695,23 +695,35 @@ fn director(
     }
 }
 
+/// Reach of the survivor's field and of the siege doorstep's (m).
+const PLAYER_FIELD: f32 = 40.0;
+const SIEGE_FIELD: f32 = 55.0;
+/// Blocks of navigation cells marked per frame for each field being built:
+/// the survivor's field in about 18 frames, the siege's in about 34.
+pub(crate) const NAV_BLOCKS_PER_FRAME: u32 = 24;
+
 /// Navigation fields (runtime only): one around the survivor for hunters,
-/// one around the shelter doorstep for a live siege.
+/// one around the shelter doorstep for a live siege. A new field is built a
+/// few blocks a frame behind the one in use and replaces it when done.
 #[derive(Resource, Default)]
 pub struct NavFields {
     pub player: Option<nav::FlowField>,
     pub siege: Option<nav::FlowField>,
+    next_player: Option<nav::FieldBuild>,
+    next_siege: Option<nav::FieldBuild>,
     clock: f32,
     player_built: f32,
 }
 
 impl NavFields {
-    pub fn set_siege(&mut self, field: nav::FlowField) {
-        self.siege = Some(field);
+    /// Starts a field round the siege doorstep `outside`.
+    pub fn build_siege(&mut self, outside: Vec2) {
+        self.next_siege = Some(nav::FieldBuild::new(outside, SIEGE_FIELD));
     }
 }
 
-/// Rebuilds the survivor's field when someone is hunting them and they have moved.
+/// Carries on building the next fields, and starts a new one round the
+/// survivor when someone is hunting them and they have moved.
 fn refresh_nav(
     time: Res<Time>,
     mut nav: ResMut<NavFields>,
@@ -719,8 +731,18 @@ fn refresh_nav(
     player: Query<&Transform, With<Player>>,
     infected: Query<&Enemy, With<Infected>>,
 ) {
+    let nav = &mut *nav;
     nav.clock += time.delta_secs();
-    let (Some(obstacles), Ok(player)) = (obstacles, player.single()) else {
+    let Some(obstacles) = obstacles else {
+        return;
+    };
+    if let Some(next) = nav.next_siege.as_mut()
+        && let Some(field) = next.step(&obstacles, NAV_BLOCKS_PER_FRAME)
+    {
+        nav.siege = Some(field);
+        nav.next_siege = None;
+    }
+    let Ok(player) = player.single() else {
         return;
     };
     let here = player.translation.xz();
@@ -730,16 +752,24 @@ fn refresh_nav(
             && matches!(e.0.state, SolState::Combat | SolState::Investigate)
             && e.0.pos.distance(here) < 42.0
     });
-    if !hunted {
-        return;
-    }
-    let moved = nav
-        .player
+    let since = nav
+        .next_player
         .as_ref()
-        .is_none_or(|f| f.target.distance(here) > 2.5);
-    if moved && nav.clock - nav.player_built > 1.0 {
-        nav.player = Some(nav::FlowField::build(&obstacles, here, 40.0, 1.5));
+        .map(|b| b.target())
+        .or(nav.player.as_ref().map(|f| f.target));
+    if hunted
+        && nav.next_player.is_none()
+        && since.is_none_or(|at| at.distance(here) > 2.5)
+        && nav.clock - nav.player_built > 1.0
+    {
+        nav.next_player = Some(nav::FieldBuild::new(here, PLAYER_FIELD));
         nav.player_built = nav.clock;
+    }
+    if let Some(next) = nav.next_player.as_mut()
+        && let Some(field) = next.step(&obstacles, NAV_BLOCKS_PER_FRAME)
+    {
+        nav.player = Some(field);
+        nav.next_player = None;
     }
 }
 
