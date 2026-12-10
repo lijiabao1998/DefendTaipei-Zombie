@@ -48,7 +48,12 @@ pub struct LightingProfile {
     pub daylight: f32,
     pub night: f32,
     pub lamp_strength: f32,
+    /// `GlobalAmbientLight::brightness`: the brightest channel of `ambient_rgb`.
     pub ambient: f32,
+    /// The ambient light as linear colour times brightness.
+    pub ambient_rgb: Vec3,
+    /// The [`SkyFill`] light from straight above, linear colour times lux.
+    pub sky_rgb: Vec3,
     pub sun: f32,
     pub wetness: f32,
     /// v24.0 golden hour / blue dawn warmth (`taipeiLight` warm).
@@ -60,6 +65,32 @@ pub struct LightingProfile {
 /// blue; still well above the Web's, which sinks the street on a phone.
 pub const NIGHT_SKY: f32 = 150.0;
 pub const BLACKOUT_SKY: f32 = 60.0;
+/// The native moonlight, the sun's floor at night (the Web's is 0.15 × [`WEB_LUX`]).
+pub const MOONLIGHT: f32 = 220.0;
+
+/// Lux for one unit of a three.js light. Bevy shades `albedo × E / π × exposure`
+/// and three.js `albedo × I / π / 0.6`; at the day exposure, 1 / (1.2 × 2^8.96),
+/// the two meet when E = I × 2 × 2^8.96.
+pub const WEB_LUX: f32 = 996.0;
+/// Bevy's ambient term is `albedo × 0.4524` (EnvBRDFApprox at roughness 1,
+/// without the DFG table) times the light, where three.js divides by π.
+pub const AMBIENT_DIFFUSE: f32 = 0.4524;
+/// The Web hemisphere light's ground colour.
+const WEB_GROUND: Color = Color::srgb(
+    0x4a as f32 / 255.0,
+    0x40 as f32 / 255.0,
+    0x30 as f32 / 255.0,
+);
+
+/// The sky half of the Web's hemisphere light, from straight above and
+/// shadowless like it. The uniform ambient carries what a wall gets, the
+/// mean of sky and ground; this adds the rest of the sky to the ground and roofs.
+#[derive(Component)]
+pub struct SkyFill;
+
+/// The one shadow-casting sun.
+#[derive(Component)]
+pub struct Sun;
 
 /// The Web's `nightAdapt`: a soft light that follows the survivor at night
 /// (0xb8c8df, 2.6 m up, 6 m reach), so the dark around them still reads.
@@ -165,6 +196,57 @@ pub fn fog_color(day: f32, warm: f32, rain: f32) -> Color {
     Color::srgb(f.x, f.y, f.z)
 }
 
+/// The street fog for the time of day: colour, start and end in metres.
+///
+/// three.js mixes its fog into the finished, tone-mapped pixel with
+/// `smoothstep(60, 160, depth)`; Bevy mixes it into the light before the tone
+/// map, where the Web's colour and distances wash the whole street grey by
+/// day. So by day the fog colour is the one that tone-maps to the Web's
+/// on-screen fog, and the ramp runs 70–260 m: the best fit of the Web's
+/// pixels over the 52–102 m the camera sees at every zoom. The night keeps
+/// the fog PR #22 matched against the Web; dusk is in between.
+pub fn street_fog(day: f32, warm: f32, rain: f32) -> (Color, f32, f32) {
+    let web = fog_color(day, warm, rain).to_linear();
+    let web = Vec3::new(web.red, web.green, web.blue);
+    let day = day.clamp(0.0, 1.0);
+    let c = web.lerp(untonemap(web), day);
+    (
+        Color::linear_rgb(c.x, c.y, c.z),
+        60.0 + 10.0 * day,
+        160.0 + 100.0 * day,
+    )
+}
+
+/// The light that Bevy's ACES (fitted) tone map turns into `shown`, the
+/// linear colour on screen. Inverts the input matrix, the RRT/ODT curve and
+/// the output matrix of `ACESFitted` in Bevy's `tonemapping.wesl`.
+pub fn untonemap(shown: Vec3) -> Vec3 {
+    let rows = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+        Mat3::from_cols(Vec3::from(a), Vec3::from(b), Vec3::from(c)).transpose()
+    };
+    let rgb_to_rrt = rows(
+        [0.59719, 0.35458, 0.04823],
+        [0.07600, 0.90834, 0.01566],
+        [0.02840, 0.13383, 0.83777],
+    );
+    let odt_to_rgb = rows(
+        [1.60475, -0.53108, -0.07367],
+        [-0.10208, 1.10813, -0.00605],
+        [-0.00327, -0.07276, 1.07602],
+    );
+    // RRTAndODTFit: y = (v (v + 0.0245786) − 0.000090537) / (v (0.983729 v + 0.432951) + 0.238081)
+    let curve = |y: f32| {
+        let y = y.clamp(0.0, 1.0);
+        let a = 1.0 - 0.983729 * y;
+        let b = 0.0245786 - 0.432951 * y;
+        let c = -0.000090537 - 0.238081 * y;
+        ((-b + (b * b - 4.0 * a * c).max(0.0).sqrt()) / (2.0 * a)).max(0.0)
+    };
+    let fitted = odt_to_rgb.inverse() * shown.clamp(Vec3::ZERO, Vec3::splat(0.98));
+    let v = Vec3::new(curve(fitted.x), curve(fitted.y), curve(fitted.z));
+    (rgb_to_rrt.inverse() * v).max(Vec3::ZERO)
+}
+
 /// three.js `Color.setHSL`.
 pub fn hsl(h: f32, s: f32, l: f32) -> Color {
     Color::hsl(
@@ -174,15 +256,36 @@ pub fn hsl(h: f32, s: f32, l: f32) -> Color {
     )
 }
 
-/// Sky light: cool blue at night, near white by day. The Web's darker
-/// HSL(0.6, 0.5, 0.35) night sky crushes the street under ACES on a phone
-/// screen and hides the lamp pools, so the native sky keeps this brighter ramp.
+/// The ambient light's colour, `ambient_rgb` without its brightness.
 pub fn ambient_color(p: &LightingProfile) -> Color {
-    Color::srgb(
-        0.55 + 0.26 * p.daylight,
-        0.65 + 0.24 * p.daylight,
-        0.84 + 0.16 * p.daylight,
-    )
+    let c = p.ambient_rgb / p.ambient.max(1e-6);
+    Color::linear_rgb(c.x, c.y, c.z)
+}
+
+/// The night's sky light: cool blue and well above the Web's. Its darker
+/// HSL(0.6, 0.5, 0.35) at 0.25 crushes the street under ACES on a phone
+/// screen and hides the lamp pools.
+fn night_ambient(power: bool) -> Vec3 {
+    let k = if power { NIGHT_SKY } else { BLACKOUT_SKY };
+    linear(Color::srgb(0.55, 0.65, 0.84)) * k
+}
+
+fn linear(c: Color) -> Vec3 {
+    let c = c.to_linear();
+    Vec3::new(c.red, c.green, c.blue)
+}
+
+/// The Web's hemisphere light for the daylight fraction: sky
+/// `HSL(0.6, 0.5, 0.35 + 0.45 day)`, ground 0x4a4030, intensity `0.25 + 0.75 day`.
+/// Returns what a wall gets (the uniform ambient) and the extra the sky adds
+/// to an upward face (the [`SkyFill`]), both in Bevy's units.
+fn web_hemisphere(day: f32) -> (Vec3, Vec3) {
+    let sky = linear(hsl(0.6, 0.5, 0.35 + 0.45 * day));
+    let ground = linear(WEB_GROUND);
+    let k = (0.25 + 0.75 * day) * WEB_LUX;
+    let wall = (sky + ground) * 0.5 * k / (std::f32::consts::PI * AMBIENT_DIFFUSE);
+    let up = ((sky - ground) * 0.5).max(Vec3::ZERO) * k;
+    (wall, up)
 }
 
 /// `sun.color.setHSL(0.09 − 0.04 warm, 0.6 + 0.3 warm, 0.55 + 0.3 day − 0.08 warm)`.
@@ -225,28 +328,31 @@ pub fn sun_offset(hour: f32, day: f32) -> Vec3 {
     Vec3::new(ang.cos() * 60.0, 20.0 + ang.max(0.3).sin() * 60.0, 30.0)
 }
 
-/// Taipei daylight; the simulation still owns its own night rules.
+/// Taipei daylight; the simulation still owns its own night rules. By day the
+/// sun and sky are the Web's (`sun.intensity = 0.15 + 2.2 day`, the hemisphere
+/// above) in [`WEB_LUX`]; towards night they hand over to the native night sky
+/// and moonlight, which stay brighter than the Web's.
 pub fn lighting_profile(minute: f32, power: bool, rain: f32, wet: f32) -> LightingProfile {
     let minute = minute.rem_euclid(1440.0);
     let (daylight, warm) = taipei_light(minute / 60.0);
     let night = 1.0 - daylight;
     let rain = rain.clamp(0.0, 1.0);
-    let night_ambient = if power { NIGHT_SKY } else { BLACKOUT_SKY };
+    let damp = 1.0 - rain * 0.24;
+    let (wall, up) = web_hemisphere(daylight);
+    let ambient_rgb = night_ambient(power).lerp(wall, daylight) * damp;
     LightingProfile {
         daylight,
         night,
         lamp_strength: if power { night } else { 0.0 },
-        ambient: (night_ambient + (600.0 - night_ambient) * daylight) * (1.0 - rain * 0.24),
-        sun: (220.0 + 11780.0 * daylight) * (1.0 - rain * 0.55),
+        ambient: ambient_rgb.max_element(),
+        ambient_rgb,
+        sky_rgb: up * daylight * damp,
+        sun: ((0.15 + 2.2 * daylight) * WEB_LUX + (MOONLIGHT - 0.15 * WEB_LUX) * night)
+            * (1.0 - rain * 0.55),
         wetness: wet.clamp(0.0, 1.0),
         warm,
     }
 }
-
-/// The warm light thrown back up from the street (the lower half of the Web's
-/// hemisphere light, ground colour 0x4a4030).
-#[derive(Component)]
-pub struct GroundFill;
 
 #[derive(Resource)]
 pub(crate) struct CityLightSites {
@@ -367,14 +473,13 @@ fn setup(
     let index = LightSiteIndex::new(&sites);
     commands.insert_resource(CityLightSites { sites, index });
     commands.spawn((
-        GroundFill,
+        SkyFill,
         DirectionalLight {
-            color: Color::srgb_u8(0x4a, 0x40, 0x30),
             illuminance: 0.0,
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(0.0, -1.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
+        Transform::from_xyz(0.0, 1.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
     ));
     commands.spawn((
         NightAdapt,
@@ -439,7 +544,8 @@ fn update_materials(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cutaway_materials: Option<ResMut<Assets<super::occlusion::CutawayMaterial>>>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut sun: Query<&mut DirectionalLight, Without<GroundFill>>,
+    mut sun: Query<&mut DirectionalLight, (With<Sun>, Without<SkyFill>)>,
+    mut sky: Query<&mut DirectionalLight, (With<SkyFill>, Without<Sun>)>,
     mut evidence: ResMut<AtmosphereState>,
     mut previous: Local<Option<(LightingProfile, bool, bool)>>,
 ) {
@@ -468,6 +574,14 @@ fn update_materials(
     for mut light in &mut sun {
         light.illuminance = p.sun;
         light.color = sun_color(&p);
+    }
+    let lux = p.sky_rgb.max_element();
+    for mut light in &mut sky {
+        light.illuminance = lux;
+        if lux > 0.0 {
+            let c = p.sky_rgb / lux;
+            light.color = Color::linear_rgb(c.x, c.y, c.z);
+        }
     }
     let g = glow(&p, power);
     if let (Some(cut), Some(cut_mats)) = (cutaway_city.as_deref(), cutaway_materials.as_deref_mut())
@@ -643,7 +757,7 @@ fn apply_shadow_policy(
     effective: Option<Res<crate::performance::EffectivePerformance>>,
     preferences: Option<Res<crate::performance::PerformancePreferences>>,
     mut latch: Local<ShadowLatch>,
-    mut sun: Query<&mut DirectionalLight, Without<GroundFill>>,
+    mut sun: Query<&mut DirectionalLight, With<Sun>>,
 ) {
     let Some(effective) = effective else {
         return;
@@ -686,8 +800,7 @@ fn update_sky(
     mut clear: ResMut<ClearColor>,
     mut fog: Query<&mut DistanceFog>,
     player: Query<&Transform, (With<Player>, Without<DirectionalLight>)>,
-    mut sun: Query<&mut Transform, (With<DirectionalLight>, Without<GroundFill>, Without<Player>)>,
-    mut fill: Query<&mut DirectionalLight, With<GroundFill>>,
+    mut sun: Query<&mut Transform, (With<Sun>, Without<Player>)>,
     mut exposure: Query<&mut bevy::camera::Exposure, With<crate::camera::GameCamera>>,
 ) {
     let live = session(flow.get());
@@ -695,12 +808,13 @@ fn update_sky(
     let rain = if live { progress.weather.amount } else { 0.0 };
     let p = lighting_profile(minute, !live || env.power, rain, 0.0);
     let hour = minute.rem_euclid(1440.0) / 60.0;
-    let color = fog_color(p.daylight, p.warm, rain);
+    let (color, start, end) = street_fog(p.daylight, p.warm, rain);
     if clear.0 != color {
         clear.0 = color;
     }
     for mut f in &mut fog {
         f.color = color;
+        f.falloff = FogFalloff::Linear { start, end };
     }
     // Only the rotation matters to a directional light. Bevy keeps its shadow
     // cascades texel-stable only while that rotation is constant, so it comes
@@ -720,10 +834,6 @@ fn update_sky(
         if e.ev100 != ev100 {
             e.ev100 = ev100;
         }
-    }
-    // ground bounce: the Web hemisphere's intensity 0.25 + 0.75 day, scaled to the sun
-    for mut l in &mut fill {
-        l.illuminance = (0.25 + 0.75 * p.daylight) * 1600.0 * (1.0 - rain * 0.3);
     }
 }
 
@@ -987,6 +1097,103 @@ mod tests {
                 "abrupt lighting at {minute}"
             );
         }
+    }
+
+    #[test]
+    fn daylight_is_the_webs_sun_and_sky_and_the_night_stays_native() {
+        use std::f32::consts::PI;
+        let close =
+            |a: Vec3, b: Vec3| (a - b).abs().max_element() < 1e-3 * b.max_element().max(1.0);
+        let noon = lighting_profile(720.0, true, 0.0, 0.0);
+        // the Web's sun.intensity 2.35 at noon
+        assert!((noon.sun - 2.35 * WEB_LUX).abs() < 1.0);
+        // a roof or the street gets the whole sky, a wall half sky, half ground
+        let sky = linear(hsl(0.6, 0.5, 0.8));
+        let ground = linear(WEB_GROUND);
+        let upward = noon.ambient_rgb * AMBIENT_DIFFUSE + noon.sky_rgb / PI;
+        assert!(close(upward, sky * WEB_LUX / PI));
+        assert!(close(
+            noon.ambient_rgb * AMBIENT_DIFFUSE,
+            (sky + ground) * 0.5 * WEB_LUX / PI
+        ));
+        assert!(close(
+            linear(ambient_color(&noon)) * noon.ambient,
+            noon.ambient_rgb
+        ));
+        // the night is the one PR #22 matched against the Web: unchanged
+        for (power, k) in [(true, NIGHT_SKY), (false, BLACKOUT_SKY)] {
+            let night = lighting_profile(22.0 * 60.0, power, 0.0, 0.0);
+            assert!(close(
+                night.ambient_rgb,
+                linear(Color::srgb(0.55, 0.65, 0.84)) * k
+            ));
+            assert_eq!(night.sky_rgb, Vec3::ZERO);
+            assert!((night.sun - MOONLIGHT).abs() < 1e-3);
+        }
+        // the old port's sun was five times the Web's
+        assert!(noon.sun < 2_500.0);
+    }
+
+    #[test]
+    fn day_fog_tone_maps_to_the_webs_on_screen_fog_and_the_night_fog_stays() {
+        // Bevy's ACESFitted, forwards
+        let aces = |c: Vec3| {
+            let m = |r: [[f32; 3]; 3], v: Vec3| {
+                Vec3::new(
+                    Vec3::from(r[0]).dot(v),
+                    Vec3::from(r[1]).dot(v),
+                    Vec3::from(r[2]).dot(v),
+                )
+            };
+            let v = m(
+                [
+                    [0.59719, 0.35458, 0.04823],
+                    [0.07600, 0.90834, 0.01566],
+                    [0.02840, 0.13383, 0.83777],
+                ],
+                c,
+            );
+            let fit =
+                (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+            m(
+                [
+                    [1.60475, -0.53108, -0.07367],
+                    [-0.10208, 1.10813, -0.00605],
+                    [-0.00327, -0.07276, 1.07602],
+                ],
+                fit,
+            )
+            .clamp(Vec3::ZERO, Vec3::ONE)
+        };
+        for (day, warm, rain) in [
+            (1.0, 0.0, 0.0),
+            (1.0, 0.9, 0.0),
+            (0.49, 0.95, 0.0),
+            (1.0, 0.0, 1.0),
+        ] {
+            let web = linear(fog_color(day, warm, rain));
+            let back = aces(untonemap(web));
+            assert!(
+                (back - web).abs().max_element() < 2e-3,
+                "{day} {warm}: {back} vs {web}"
+            );
+        }
+        let (noon, start, end) = street_fog(1.0, 0.0, 0.0);
+        assert!(
+            (aces(linear(noon)) - linear(fog_color(1.0, 0.0, 0.0)))
+                .abs()
+                .max_element()
+                < 2e-3
+        );
+        assert_eq!((start, end), (70.0, 260.0));
+        let (night, start, end) = street_fog(0.0, 0.0, 0.0);
+        assert!(
+            (linear(night) - linear(fog_color(0.0, 0.0, 0.0)))
+                .abs()
+                .max_element()
+                < 1e-6
+        );
+        assert_eq!((start, end), (60.0, 160.0));
     }
 
     #[test]

@@ -517,6 +517,7 @@ fn setup_map(
     // them on the constrained 70%/60% tier (`atmosphere::sun_shadows`).
     commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
     commands.spawn((
+        atmosphere::Sun,
         DirectionalLight {
             color: Color::srgb(1.0, 0.93, 0.8),
             illuminance: 8_000.0,
