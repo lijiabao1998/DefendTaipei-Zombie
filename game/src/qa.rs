@@ -4114,16 +4114,25 @@ fn lighting_evidence(
     {
         return Err("Lighting emission does not follow power/daylight".into());
     }
-    // the sun only: the ground fill is the lower half of the Web hemisphere light
+    // the sun only: the ambient and the sky fill are the Web hemisphere light
     let sun = world
-        .query_filtered::<&DirectionalLight, Without<crate::map::atmosphere::GroundFill>>()
+        .query_filtered::<&DirectionalLight, With<crate::map::atmosphere::Sun>>()
         .iter(world)
         .map(|light| (light.illuminance, lighting_color(light.color)))
+        .collect::<Vec<_>>();
+    let sky = world
+        .query_filtered::<&DirectionalLight, With<crate::map::atmosphere::SkyFill>>()
+        .iter(world)
+        .map(|light| light.illuminance)
         .collect::<Vec<_>>();
     let ambient = world.resource::<GlobalAmbientLight>();
     let expected_sun_color = lighting_color(crate::map::atmosphere::sun_color(&profile));
     let expected_ambient_color = lighting_color(crate::map::atmosphere::ambient_color(&profile));
     if (ambient.brightness - profile.ambient).abs() > 1.0
+        || sky.len() != 1
+        || sky
+            .iter()
+            .any(|lux| (lux - profile.sky_rgb.max_element()).abs() > 24.0)
         || sun.len() != 1
         || sun.iter().any(|(illuminance, color)| {
             (illuminance - profile.sun).abs() > 24.0

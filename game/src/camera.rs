@@ -64,7 +64,8 @@ fn spawn_camera(mut commands: Commands) {
         }),
         Transform::from_translation(target + CAM_OFFSET).looking_at(target, Vec3::Y),
         // the Web renderer: ACES filmic tone mapping, antialiasing, and a linear
-        // fog 60–160 m whose colour follows the time of day (atmosphere.rs).
+        // fog whose colour and distances follow the time of day
+        // (`atmosphere::street_fog`).
         // MSAA can panic on some Android GPUs (bevyengine/bevy#8229), so phones
         // smooth edges with FXAA, a post pass with no multisampled targets.
         bevy::core_pipeline::tonemapping::Tonemapping::AcesFitted,

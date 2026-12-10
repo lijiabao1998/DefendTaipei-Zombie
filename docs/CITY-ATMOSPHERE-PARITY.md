@@ -107,9 +107,45 @@ Measured on the lighting fixture at 22:00 (mean luma, Web / native before / afte
 powered night 0.057 / 0.109 / 0.079, blackout 0.035 / — / 0.030. The difference
 between power and blackout is now larger than the Web's.
 
+## Day and dusk after the Web (2026-12-10)
+
+The first port lit the day with a 12 000 lux sun, five times the Web's in Bevy's
+units. Sunlit ground was about four times as bright before the tone map, and the
+grey fog on top washed the street out: on the shophouse capture (04d14) the noon
+mean luma was 0.58, against about 0.30 now and the Web's 0.32 on the lighting
+fixture. Changes, all in `map/atmosphere.rs`:
+
+- **One unit of a three.js light is `WEB_LUX`, 996 lux.** Bevy shades
+  `albedo × E / π × exposure`, three.js `albedo × I / π / 0.6`; at the day
+  exposure (EV100 8.96) the two meet at `E = I × 2 × 2^8.96`.
+- **The sun is the Web's** `0.15 + 2.2 day` in those units, 2 341 lux at noon,
+  handing over to the native moonlight (220 lux) at night.
+- **The sky is the Web's hemisphere light** (sky `HSL(0.6, 0.5, 0.35 + 0.45 day)`,
+  ground 0x4a4030, intensity `0.25 + 0.75 day`), split in two. The ambient gives
+  every face the mean of sky and ground, what a wall gets, divided by Bevy's
+  ambient factor 0.4524 (EnvBRDFApprox at roughness 1; the DFG table is off).
+  A shadowless `SkyFill` straight down adds the other half of the sky to roofs
+  and the street. The night sky stays as the night pass set it; dusk blends the
+  two. The old ground fill from below is gone: the ambient carries the ground.
+- **The fog is mixed like the Web's.** three.js mixes its fog into the finished,
+  tone-mapped pixel with `smoothstep(60, 160, depth)`; Bevy mixes it in before
+  the tone map. By day the native fog colour is the one Bevy's ACES turns into
+  the Web's on-screen fog (`atmosphere::untonemap`), and the linear ramp runs
+  70–260 m, the best fit of the Web's pixels over the 52–102 m the camera sees at
+  any zoom. The night keeps the Web's colour and 60–160 m as the night pass
+  matched them; dusk is in between (`atmosphere::street_fog`).
+
+Measured on the lighting fixture, dry (mean luma, Web / native): noon 0.320 /
+0.285, 18:33 0.127 / 0.106, 22:00 unchanged at 0.059 / 0.079. The two scenes are
+not the same buildings (generation and the cutaway differ), so the means only
+say the same range. With one renderer's own scene at two hours, the light before
+the tone map at 18:33 is 0.28 of noon's in the Web and 0.35 natively (the native
+exposure already opens 0.67 EV towards the night), with the same shift to blue.
+
 ## Verification
 
-Unit checks cover smooth day/dusk/night transitions, immediate power-off behavior,
+Unit checks cover smooth day/dusk/night transitions, the Web's daylight sun, sky
+and on-screen fog, immediate power-off behavior,
 rain/wet daylight reduction, deterministic and range-limited light selection, bounded
 rain geometry, roof exclusion and occupied panes remaining visible through their
 window frames. The frontage check builds real nearby world geometry
