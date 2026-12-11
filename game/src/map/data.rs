@@ -458,6 +458,16 @@ impl WorldData {
         ids.into_iter().map(move |i| &self.segs[i as usize])
     }
 
+    /// Segments in the cells the square p ± r touches: every segment that
+    /// comes within r of p, since a segment is filed in every cell its bounding
+    /// box touches. A segment may come up more than once.
+    pub fn segs_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &Seg> {
+        cells(p - Vec2::splat(r), p + Vec2::splat(r), CELL)
+            .filter_map(|k| self.seg_grid.get(&k))
+            .flatten()
+            .map(|&i| &self.segs[i as usize])
+    }
+
     pub fn segs_in_cell(&self, k: (i32, i32)) -> &[u32] {
         self.seg_grid.get(&k).map_or(&[], |v| v.as_slice())
     }

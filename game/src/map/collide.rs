@@ -342,7 +342,14 @@ impl Obstacles {
             || p.x > max.x - r
             || p.y > max.y - r
             || self.0.districts.is_some_and(|d| d.inside_building(p))
-            || self.nearby_walls(p).any(|s| seg_dist(p, s.a, s.b) < r)
+            || self
+                .0
+                .segs_near(p, r)
+                .any(|s| seg_dist(p, s.a, s.b) < r && self.live_seg(s))
+            || self
+                .0
+                .districts
+                .is_some_and(|d| d.near(p, r).any(|s| seg_dist(p, s.a, s.b) < r))
         {
             return false;
         }
@@ -564,5 +571,53 @@ impl CombatWorld for Obstacles {
     }
     fn cover_near(&self, p: Vec2, r: f32) -> bool {
         self.find_cover(p, r).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The free test reads only the walls near the body, where collision
+    /// reads the 24 m square round it; for any body under a grid cell wide
+    /// both find the same walls.
+    #[test]
+    fn the_free_test_finds_the_walls_collision_finds() {
+        let world = super::super::world();
+        let obstacles = Obstacles::new(world.clone());
+        let reference =
+            |p: Vec2, r: f32| !obstacles.nearby_walls(p).any(|s| seg_dist(p, s.a, s.b) < r);
+        let (mut checked, mut walled) = (0, 0);
+        let sites = [
+            world.spawn,
+            super::super::temple::ORIGIN,
+            super::super::landmarks::SITES[0].origin,
+            super::super::landmarks::SITES[1].origin,
+            Vec2::new(-700.0, 300.0),
+        ];
+        for (n, at) in sites.into_iter().enumerate() {
+            for k in 0..400 {
+                // A spiral of points out to 30 m, a different radius each.
+                let t = k as f32 * 0.61 + n as f32;
+                let p = at + Vec2::from_angle(t * 2.4) * (k as f32 * 0.075);
+                let r = [0.34, 1.0, 2.9, 4.95, 7.5][k % 5];
+                let walls = !reference(p, r);
+                let near = obstacles
+                    .0
+                    .segs_near(p, r)
+                    .any(|s| seg_dist(p, s.a, s.b) < r && obstacles.live_seg(s))
+                    || obstacles
+                        .0
+                        .districts
+                        .is_some_and(|d| d.near(p, r).any(|s| seg_dist(p, s.a, s.b) < r));
+                assert_eq!(near, walls, "{p:?} r {r}");
+                checked += 1;
+                walled += usize::from(walls);
+            }
+        }
+        assert!(
+            walled > checked / 10 && walled < checked,
+            "{walled} of {checked}"
+        );
     }
 }

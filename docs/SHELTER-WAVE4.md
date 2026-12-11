@@ -79,35 +79,52 @@ door. The field uses walls, cover and doors only; vehicles and other moving
 hulls are left to collision and steering at movement time. Wall-turning
 steering from Wave 3 remains the fallback outside the field.
 
-Since 2026-12-10 the cells are 0.45 m (they were 1.5 m). A 1.6 m city door
+Since 2026-12-10 the cells are the Web's 0.25 m (`NAV_CELL` in
+`src/systems/nav.ts`); they were 1.5 m, then briefly 0.45 m. A 1.6 m city door
 leaves 0.92 m of clear band for a body, and a 1.5 m grid finds it only when a
 cell centre happens to fall in that band; 剝皮寮's 1.4 m back door and the night
-market's side lanes were the same. At 0.45 m a doorway always holds a row of
-free centres once it is 1.32 m wide (at any angle; 1.13 m square to the grid),
-and two neighbouring free centres can never have a wall between them (a wall
-across the step would pass within 0.32 m of one of them), so cells link
-without a line test. A walker looks up to four cells down the field and aims
+market's side lanes were the same. At 0.25 m a gap always holds a row of free
+centres once it is 1.03 m wide (at any angle; 0.93 m square to the grid), and
+two neighbouring free centres can never have a wall between them (a wall
+across the step would pass within 0.18 m of one of them), so cells link
+without a line test. A walker looks eight cells (2 m) down the field and aims
 at the farthest one in a straight line, so a horde rounds a corner instead of
-turning 45° a cell. The Web's grid is finer still (0.25 m,
-`src/systems/nav.ts`), but it runs A* for one soldier at a time; a flow field
+turning 45° a cell. The Web runs A* for one soldier at a time; a flow field
 serves the whole horde with one search.
 
-The finer grid has eleven times the cells (178 × 178 round the survivor, 245 ×
-245 round the doorstep). Free cells are asked a 9 × 9 block at a time: one
-wider question answers a block that is all open ground, and only blocks with a
-wall in them are split down to single cells, which mark exactly what asking
-each cell would. A new field is then built 24 blocks a frame behind the one in
-use and replaces it when done, so no frame stalls. In the unit-test build on
-this laptop (the game crate at opt-level 1):
+The finer grid has 36 times the old cells (320 × 320 round the survivor,
+440 × 440 round the doorstep). Two things keep it cheap:
 
-| | old 1.5 m field, at once | 0.45 m field, all | 0.45 m field, worst frame |
-|---|---|---|---|
-| survivor, 40 m | 22 ms | 44 ms over 18 frames | 6 ms |
-| doorstep, 55 m | 40 ms | 70 ms over 34 frames | 7 ms |
+- The free test reads only the walls within a body of the point. It used to
+  gather and sort the walls of a 24 m square for every question, which was
+  most of the cost.
+- Free cells are asked a 27 × 27 block at a time. One wider question answers
+  a block that is all open ground; only blocks with a wall in them are split
+  down to single cells, which mark exactly what asking each cell would.
 
-A walker's question costs about 2 µs. Walking a body in through a sample of
-359 city doorways it can walk straight through, from four grid alignments
-each, the old field missed 91 of 1,436 walks; the new one misses none.
+A new field is built behind the one in use a share a frame (12 blocks, 160
+rows of links, 20,000 cells of the search) and replaces it when done, so no
+frame stalls. In the unit-test build on this laptop (the game crate at
+opt-level 1):
+
+| | 1.5 m field, at once | 0.45 m field (PR #24), worst frame | 0.25 m field, all | 0.25 m field, worst frame |
+|---|---|---|---|---|
+| survivor, 40 m | 22 ms | 6 ms | 22 ms over 19 frames | 3 ms |
+| doorstep, 55 m | 40 ms | 7 ms | 41 ms over 37 frames | 3 ms |
+
+The 0.25 m figures are medians of three runs.
+
+A walker's question costs about 3 µs.
+
+- **Doorways.** Walking a body in through a sample of 359 city doorways it can
+  walk straight through, from four grid alignments each, the 1.5 m field
+  missed 91 of 1,436 walks. The 0.45 m and 0.25 m fields miss none.
+- **Anywhere.** From 1,500 random standing spots round six places (the home
+  street, the temple, both walk-in landmarks, the night market and an outer
+  district), a body following the field reached the survivor 1,246 times on
+  0.45 m cells and 1,251 times on 0.25 m. The five more all stand round
+  西門紅樓. On both grids every miss started somewhere the field cannot reach
+  at all, mostly the closed rooms behind the night market's shopfronts.
 
 ## Difficulty
 
@@ -137,8 +154,9 @@ schema are unchanged.
   starts around buildings to the doorstep, a closed door sealing the shelter,
   a body walking in through every sampled open city doorway, block-marked cells
   matching cells asked one by one (street, temple, both walk-in landmarks, the
-  night market, an outer district), a field built a few blocks a frame matching
-  one built at once, and difficulty persistence.
+  night market, an outer district), a field built a share a frame matching one
+  built at once, the free test finding the walls collision finds, and
+  difficulty persistence.
 - Outbreak GPU evidence adds three real captures: infected battering the
   barricaded door after the production schedule's 22:30 wave; the breach with a
   companion bitten; and the shelter panel showing the broken door and the
