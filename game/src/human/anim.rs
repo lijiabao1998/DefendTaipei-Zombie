@@ -94,6 +94,8 @@ pub struct Joints {
     pub ua_r: Vec3,
     pub la_l: Vec3,
     pub la_r: Vec3,
+    pub hand_l: Quat,
+    pub hand_r: Quat,
     pub weapon: Vec3,
     pub gun_back: f32,
     /// Extra yaw spin of the whole rig (death variant 2).
@@ -123,6 +125,7 @@ pub struct Anim {
     pub death_v: u8,
     pub lt: f32,
     pub ls: f32,
+    pub(super) motion: super::motion::Motion,
     pub gun: Option<GunFam>,
     /// Web `wRx0`: the held model's authored pitch, preserved by every pose.
     pub weapon_pitch: f32,
@@ -155,6 +158,7 @@ impl Anim {
             death_v: 0,
             lt,
             ls,
+            motion: Default::default(),
             gun,
             weapon_pitch: FRAC_PI_2,
             out: Joints::default(),
@@ -238,6 +242,8 @@ impl Anim {
             la_l: Vec3::new(v(LaL), v(LaLy), 0.0),
             la_r: Vec3::new(v(LaR), v(LaRy), 0.0),
             weapon: Vec3::new(self.weapon_pitch, 0.0, 0.0),
+            hand_l: Quat::from_rotation_x(0.12 * v(LaL)),
+            hand_r: Quat::from_rotation_x(0.12 * v(LaR)),
             gun_back: 0.0,
             spin: self.out.spin,
         };
@@ -253,13 +259,22 @@ impl Anim {
         self.shoot_t = (self.shoot_t - dt).max(0.0);
         self.heat = (self.heat - dt * if self.shoot_t > 0.0 { 0.9 } else { 1.8 }).max(0.0);
         self.hurt_t = (self.hurt_t - dt).max(0.0);
+        if !self.init {
+            self.last_yaw = yaw;
+            self.last_speed = speed;
+        }
         self.track(yaw, speed, dt);
+        self.motion.steer(yaw, dt);
         let ease = |w: &mut f32, v: f32, rate: f32| *w += (v - *w) * (dt * rate).min(1.0);
         let aiming = matches!(state, AnimState::Aim | AnimState::Shoot) || self.shoot_t > 0.0;
         ease(&mut self.w_aim, if aiming { 1.0 } else { 0.0 }, 10.0);
         ease(
             &mut self.w_sneak,
-            if state == AnimState::Sneak { 1.0 } else { 0.0 },
+            if state == AnimState::Sneak || self.motion.low {
+                1.0
+            } else {
+                0.0
+            },
             5.0,
         );
         let long_gun = self.gun.is_some_and(|g| g != GunFam::Pistol);
@@ -302,13 +317,22 @@ impl Anim {
             amp = amp.max(0.16 * turn_step);
         }
         let p = self.phase;
+        let travel = if self.motion.travel == Vec2::ZERO {
+            Vec2::Y
+        } else {
+            self.motion.travel
+        };
+        let side = travel.x * walk_w;
+        let forward = 1.0 + (travel.y - 1.0) * walk_w;
         let (sl, cl) = (p.sin(), p.cos());
         let leg = |sinv: f32, cosv: f32| {
-            let th = -sinv * amp;
             let swing = cosv.max(0.0);
+            let flex = swing * amp * (1.25 + run_w * 1.35) * (1.0 - 0.48 * sn);
+            // The swing knee always folds forward, even on reverse steps.
+            let th = -sinv * amp * forward - 0.4 * flex;
             (
                 th,
-                swing * amp * (1.3 + run_w * 1.6) + 0.05 + sinv.max(0.0) * amp * 0.25 * run_w,
+                flex + 0.05 + (sinv * forward).max(0.0) * amp * 0.25 * run_w,
             )
         };
         let (tl, kl) = leg(sl, cl);
@@ -325,11 +349,21 @@ impl Anim {
         t[BodyZoff] = idle_w * (self.t * 0.37).sin() * 0.02;
         t[ThLz] = idle_w * 0.05 + 0.05 * walk_w + 0.04 * run_w;
         t[ThRz] = -idle_w * 0.03 - 0.05 * walk_w - 0.04 * run_w;
+        // Separate the feet on side steps. Limit the inward half so the shins
+        // don't cross through each other on a diagonal.
+        let step = (side * sl * amp).clamp(-0.135, 0.135);
+        t[ThLz] += (side * sl * amp * 0.68).max(step.min(0.0));
+        t[ThRz] -= (side * sl * amp * 0.68).max(step.min(0.0));
+        t[HipYaw] += side * 0.19;
+        t[SpY] -= side * 0.15;
+        t[BodyZoff] += 0.023 * cl * walk_w;
         t[ChX] = breath * 0.018 * idle_w - run_w * 0.05;
         t[HdX] = -breath * 0.012;
         t[HdY] = idle_w * (self.t * 0.29).sin() * 0.35 * (1.0 - self.w_aim);
         t[SpX] = 0.04 + run_w * 0.24 + walk_w * 0.04 + (self.accel * 0.035).clamp(-0.12, 0.18);
         t[BodyZ] = (-self.yaw_rate * s * 0.035).clamp(-0.32, 0.32);
+        t[BodyZ] -= 0.068 * side;
+        t[HdY] += (self.yaw_rate * 0.047).clamp(-0.22, 0.22);
         t[UaL] = tr * 0.85 * (1.0 - self.w_carry);
         t[UaR] = tl * 0.85;
         t[UaLz] = 0.1 + run_w * 0.08 + breath * 0.01;
@@ -381,6 +415,8 @@ impl Anim {
             t[HdX] += kick * -0.3;
             t[HdY] *= 1.0 - a;
         }
+        t[SpX] += 0.19 * self.motion.reach - 0.075 * self.motion.coil;
+        t[ChY] += 0.18 * (self.motion.reach - self.motion.coil);
         // ---- hurt flinch ----
         if self.hurt_t > 0.0 {
             let h = sm(self.hurt_t / 0.35);
@@ -397,7 +433,7 @@ impl Anim {
         // ---- hip IK ----
         let eff = |th: f32, sh: f32| lt * th.cos() + ls * (th + sh).cos();
         t[HipY] = eff(t[ThL], t[ShL]).max(eff(t[ThR], t[ShR])) + 0.105 + breath * 0.003;
-        self.springs(&t, dt, 16.0);
+        self.springs(&t, dt, 16.0 + walk_w * 9.0 + run_w * 5.0);
         // foot plant from the rendered leg
         let g = |k: K| self.sp[k as usize][0];
         let reach = (eff(g(ThL), g(ShL)) * g(ThLz).cos()).max(eff(g(ThR), g(ShR)) * g(ThRz).cos());

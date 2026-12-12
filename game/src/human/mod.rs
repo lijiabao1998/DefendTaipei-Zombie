@@ -3,6 +3,7 @@
 //! stand-in capsules) and the civilians wandering the streets of 萬華.
 
 pub mod anim;
+mod motion;
 pub mod rig;
 
 #[cfg(test)]
@@ -729,9 +730,9 @@ fn build_rigs(
     mut commands: Commands,
     mut assets: ResMut<RigAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    q: Query<(Entity, &Humanoid, Option<&RigParts>), Changed<Humanoid>>,
+    mut q: Query<(Entity, &Humanoid, Option<&RigParts>, Option<&mut RigAnim>), Changed<Humanoid>>,
 ) {
-    for (e, h, parts) in &q {
+    for (e, h, parts, previous) in &mut q {
         if parts.is_some_and(|p| p.built == h.opts) {
             continue;
         }
@@ -819,6 +820,26 @@ fn build_rigs(
             f
         });
         commands.entity(e).add_child(root);
+        // Equipment rebuilds only replace geometry. Keep the live stride,
+        // low stance, springs, hit reaction and vehicle transition intact.
+        if let Some(mut r) = previous {
+            r.offset = built.offset;
+            r.anim.lt = built.lt;
+            r.anim.ls = built.ls;
+            if r.anim.gun != gun {
+                r.anim.shoot_t = 0.0;
+                r.anim.heat = 0.0;
+            }
+            r.anim.gun = gun;
+            r.anim.weapon_pitch = rig::weapon_rest_pitch(h.opts.gun);
+            commands.entity(e).insert(RigParts {
+                root,
+                joints,
+                flash,
+                built: h.opts.clone(),
+            });
+            continue;
+        }
         let seed = e.index_u32().wrapping_mul(7919);
         let mut anim = Anim::new(built.lt, built.ls, gun, seed);
         anim.weapon_pitch = rig::weapon_rest_pitch(h.opts.gun);
@@ -846,14 +867,15 @@ fn build_rigs(
 
 /// Measured ground speed of an entity this frame (m/s), smoothed.
 fn measure(r: &mut RigAnim, p: Vec2, dt: f32) -> f32 {
-    let v = if r.last_pos.is_nan() || dt <= 0.0 {
-        0.0
-    } else {
-        r.last_pos.distance(p) / dt
-    };
+    let delta = p - r.last_pos;
     r.last_pos = p;
-    // teleports (respawn) read as standing still
-    let v = if v > 12.0 { 0.0 } else { v };
+    // Ignore spawn and teleport discontinuities for direction as well as speed.
+    r.anim.motion.velocity = if dt > 0.0 && delta.length_squared() <= (12.0 * dt).powi(2) {
+        delta / dt
+    } else {
+        Vec2::ZERO
+    };
+    let v = r.anim.motion.velocity.length();
     r.speed += (v - r.speed) * (dt * 10.0).min(1.0);
     r.speed
 }
@@ -876,6 +898,16 @@ fn drive_player(
         // the player's root looks down local −Z; the model faces +Z
         let f = t.forward();
         r.yaw = f.x.atan2(f.z);
+        r.anim.motion.low = !mounted && (stance.sneak || stance.low_cover);
+        if r.anim
+            .motion
+            .health
+            .replace(state.hp)
+            .is_some_and(|hp| hp > state.hp)
+            && !mounted
+        {
+            r.anim.hurt();
+        }
         if fired {
             r.anim.fire();
         }
@@ -914,6 +946,10 @@ fn drive_soldiers(
         r.speed = s.moved;
         // original: mesh.rotation.y = π/2 − dir (model faces +Z)
         r.yaw = FRAC_PI_2 - s.dir;
+        r.anim.motion.low = s.crouch;
+        r.anim
+            .motion
+            .gesture(s.m_hit, crate::combat::tuning::MELEE_WINDUP, false, dt);
         if fire.iter().any(|p| p.distance(s.pos) < 0.6) {
             r.anim.fire();
         }
@@ -947,6 +983,9 @@ fn drive_infected(
         let _ = measure(&mut r, t.translation.xz(), dt);
         r.speed = s.moved;
         r.yaw = FRAC_PI_2 - s.dir;
+        if let Some(spec) = crate::outbreak::ai::spec(s.kind) {
+            r.anim.motion.gesture(s.m_hit, spec.windup, s.aiming, dt);
+        }
         if s.hurt_t > r.hurt_was + 0.01 {
             r.anim.hurt();
         }
@@ -966,7 +1005,12 @@ fn drive_infected(
 /// The infected pose, layered over the ordinary gait: a forward hunch, a
 /// lolling head, reaching or dangling arms, a lunge on the attack and the
 /// screamer's thrown-back head.
-fn infected_pose(o: &mut anim::Joints, s: &crate::combat::soldier::Soldier, phase: f32) {
+fn infected_pose(
+    o: &mut anim::Joints,
+    s: &crate::combat::soldier::Soldier,
+    phase: f32,
+    motion: &motion::Motion,
+) {
     use crate::combat::EnemyKind;
     let seed = (s.id % 97) as f32;
     let reach = !s.id.is_multiple_of(3);
@@ -1009,22 +1053,23 @@ fn infected_pose(o: &mut anim::Joints, s: &crate::combat::soldier::Soldier, phas
             o.ua_r.z -= 0.1;
         }
     }
-    if s.m_hit.is_some() {
-        // the lunge: both arms thrown at the victim
-        o.ua_l.x = -1.55;
-        o.ua_r.x = -1.45;
-        o.la_l.x = -0.15;
-        o.la_r.x = -0.2;
-        o.chest.x += 0.25;
-    }
-    if s.kind == EnemyKind::Screamer && s.aiming {
-        o.head.x -= 0.75;
-        o.chest.x -= 0.35;
-        o.spine.x -= lean;
-        o.ua_l.x = -0.6;
-        o.ua_r.x = -0.6;
-        o.ua_l.z += 1.0;
-        o.ua_r.z -= 1.0;
+    let (coil, extend) = (motion.coil, motion.reach);
+    o.ua_l.x += 0.38 * coil + (-1.55 - o.ua_l.x) * extend;
+    o.ua_r.x += 0.25 * coil + (-1.45 - o.ua_r.x) * extend;
+    o.la_l.x += (-0.15 - o.la_l.x) * extend;
+    o.la_r.x += (-0.20 - o.la_r.x) * extend;
+    o.chest.x += 0.13 * extend - 0.12 * coil;
+    o.hand_l = Quat::from_rotation_x(0.36 + 0.12 * sway - 0.56 * extend);
+    o.hand_r = Quat::from_rotation_x(0.28 - 0.13 * sway - 0.42 * extend);
+    if s.kind == EnemyKind::Screamer {
+        let call = motion.call;
+        o.head.x -= 0.75 * call;
+        o.chest.x -= 0.35 * call;
+        o.spine.x -= lean * call;
+        o.ua_l.x += (-0.6 - o.ua_l.x) * call;
+        o.ua_r.x += (-0.6 - o.ua_r.x) * call;
+        o.ua_l.z += call;
+        o.ua_r.z -= call;
     }
 }
 
@@ -1049,11 +1094,35 @@ fn animate_rigs(
         let (state, yaw, speed) = (r.state, r.yaw, r.speed);
         r.anim.animate(state, yaw, speed, dt);
         let mut o = r.anim.out;
+        let melee_progress = player
+            .filter(|_| state != AnimState::Death && r.ride_blend <= f32::EPSILON)
+            .and_then(|_| player_gun.as_deref().and_then(|gun| gun.melee_progress()));
+        if state != AnimState::Death {
+            if let Some(fam) = r.anim.gun {
+                motion::carry(
+                    &mut o,
+                    &r.offset,
+                    fam,
+                    r.anim.w_aim,
+                    r.anim.phase,
+                    speed,
+                    &r.anim.motion,
+                );
+            } else if !p.built.gun.is_empty() {
+                // Maintain a loose elbow while the one-handed prop follows the wrist.
+                o.la_r.x = o.la_r.x.min(-0.42);
+                o.hand_r = Quat::from_rotation_x(-0.16 + 0.08 * r.anim.phase.sin());
+            }
+            if let Some(t) = melee_progress {
+                motion::swing(&mut o, t, p.built.gun);
+            }
+            r.anim.out = o;
+        }
         if infected
             && let Some(enemy) = enemy
             && enemy.0.alive()
         {
-            infected_pose(&mut o, &enemy.0, r.anim.phase);
+            infected_pose(&mut o, &enemy.0, r.anim.phase, &r.anim.motion);
         }
         let mounted = player.and_then(|_| vehicles.as_deref().and_then(|fleet| fleet.current()));
         if player.is_some() {
@@ -1085,15 +1154,6 @@ fn animate_rigs(
                     Visibility::Inherited
                 });
             }
-        }
-        let melee_progress =
-            player.and_then(|_| player_gun.as_deref().and_then(|gun| gun.melee_progress()));
-        if let Some(progress) = melee_progress {
-            let swing = (progress * PI).sin();
-            o.ua_r.x -= swing * 1.5;
-            o.ua_r.z -= swing * 0.4;
-            o.la_r.x -= swing * 0.8;
-            o.chest.y += (progress - 0.44) * swing * 0.8;
         }
         // The authored female office bag intersects its skirt in rest/idle.
         // Preserve the grip by moving the whole carrying arm, using the same
@@ -1157,17 +1217,24 @@ fn animate_rigs(
         );
         set(&mut tf, J::Spine, None, e(o.spine));
         set(&mut tf, J::Chest, None, e(o.chest));
-        set(&mut tf, J::Head, None, e(o.head));
+        let neck = Quat::IDENTITY.slerp(e(o.head), 0.36);
+        set(&mut tf, J::Neck, None, neck);
+        set(&mut tf, J::Head, None, neck.inverse() * e(o.head));
         set(&mut tf, J::ThL, None, e(o.th_l));
         set(&mut tf, J::ThR, None, e(o.th_r));
         set(&mut tf, J::ShL, None, Quat::from_rotation_x(o.sh_l));
         set(&mut tf, J::ShR, None, Quat::from_rotation_x(o.sh_r));
-        set(&mut tf, J::FtL, None, Quat::from_rotation_x(o.ft_l));
-        set(&mut tf, J::FtR, None, Quat::from_rotation_x(o.ft_r));
+        // Counter-roll the sole rather than tipping the foot with the hip.
+        let foot =
+            |pitch: f32, roll: f32| Quat::from_rotation_x(pitch) * Quat::from_rotation_z(-roll);
+        set(&mut tf, J::FtL, None, foot(o.ft_l, o.th_l.z));
+        set(&mut tf, J::FtR, None, foot(o.ft_r, o.th_r.z));
         set(&mut tf, J::UaL, None, e(o.ua_l));
         set(&mut tf, J::UaR, None, e(o.ua_r));
         set(&mut tf, J::LaL, None, e(o.la_l));
         set(&mut tf, J::LaR, None, e(o.la_r));
+        set(&mut tf, J::HandL, None, o.hand_l);
+        set(&mut tf, J::HandR, None, o.hand_r);
         set(&mut tf, J::Weapon, None, e(o.weapon));
         set(
             &mut tf,
