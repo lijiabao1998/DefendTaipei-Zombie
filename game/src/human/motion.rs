@@ -4,10 +4,26 @@ use super::anim::{Joints, sm};
 use super::rig::{J, JOINTS};
 use crate::combat::tuning::GunFam;
 use bevy::prelude::*;
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Motion {
+    // Actual root samples are separate from smoothed speed/remote reports.
+    pub sampled: bool,
+    pub limp: f32,
+    pub load: f32,
+    pub bend: f32,
+    pub flinch: f32,
+    pub alarm: f32,
+    pub look: f32,
+    pub use_time: f32,
+    pub high: bool,
+    pub change: f32,
+    pub landing: f32,
+    pub floor: Option<f32>,
+    pub pivot: f32,
+    pub brake: Vec2,
+    last_velocity: Vec2,
     pub velocity: Vec2,
     pub travel: Vec2,
     pub low: bool,
@@ -18,6 +34,89 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub fn sample(&mut self, delta: Vec2, dt: f32) {
+        self.sampled = true;
+        self.velocity = if dt > 0.0 && delta.length_squared() <= (12.0 * dt).powi(2) {
+            delta / dt
+        } else {
+            Vec2::ZERO
+        };
+    }
+
+    // One-shot impulses decay in seconds. Don't smear a teleport across a street.
+    pub fn balance(&mut self, yaw: f32, yaw_rate: f32, dt: f32) {
+        self.brake = (self.brake + (self.last_velocity - self.velocity) * 0.022)
+            .clamp_length_max(0.092)
+            * (-10.0 * dt).exp();
+        self.last_velocity = self.velocity;
+        self.pivot +=
+            ((-0.049 * yaw_rate).clamp(-0.60, 0.60) - self.pivot) * (1.0 - (-18.0 * dt).exp());
+        self.flinch += (sm(self.alarm * 2.4) - self.flinch) * (1.0 - (-16.0 * dt).exp());
+        self.alarm = (self.alarm - dt).max(0.0);
+        self.use_time = (self.use_time - dt).max(0.0);
+        self.change = (self.change - dt * 3.3).max(0.0);
+        self.landing = (self.landing - dt * 2.8).max(0.0);
+        let (s, c) = yaw.sin_cos();
+        let local = Vec2::new(c, s).rotate(self.brake);
+        let use_weight = self.use_weight();
+        self.bend = use_weight * if self.high { 0.18 } else { 1.0 }
+            + (PI * self.landing).sin() * 0.86
+            + 0.25 * self.load;
+        self.bend = self.bend.max(local.y.abs() * 2.0);
+    }
+
+    pub fn use_weight(&self) -> f32 {
+        sm(self.use_time / 0.28) * sm((0.62 - self.use_time) / 0.18)
+    }
+
+    pub fn startle(&mut self, delta: Vec2, yaw: f32, time: f32) {
+        let angle = delta.x.atan2(delta.y) - yaw;
+        self.look = angle.sin().atan2(angle.cos()).clamp(-1.0, 1.0);
+        self.alarm = self.alarm.max(time);
+    }
+
+    pub fn interact(&self, o: &mut Joints, off: &[Vec3; JOINTS]) {
+        let w = self.use_weight();
+        if w > 0.0 {
+            let lift = if self.high { 0.09 } else { -0.24 };
+            let hand = Vec3::new(0.12, lift + 0.035 * (self.use_time * 21.0).sin(), 0.48);
+            let (u, l, palm) = arm(
+                hand - off[J::UaL as usize],
+                off[J::LaL as usize].length(),
+                off[J::HandL as usize].length(),
+                1.0,
+                Quat::from_rotation_x(-1.3),
+            );
+            let blend = |a, b| angles(rotation(a).slerp(rotation(b), w));
+            o.ua_l = blend(o.ua_l, u);
+            o.la_l = blend(o.la_l, l);
+            o.hand_l = o.hand_l.slerp(palm, w);
+        }
+    }
+
+    pub fn ride(&self, o: &mut Joints, w: f32) {
+        // Keep the authored carrying arm and its attached bag on its
+        // original arc. The other joints ease into the seat.
+        o.ua_l.x = o.ua_l.x * (1.0 - w) - 0.9 * w;
+        let w = sm(w);
+        // One leg clears the seat first, then the rider settles on both hips.
+        let arc = 4.0 * w * (1.0 - w);
+        o.body_pos.x += 0.077 * arc;
+        o.body_rot.z += -0.15 * arc + 0.45 * self.pivot * w;
+        o.hips_y += (0.83 - o.hips_y) * w + 0.045 * arc;
+        o.spine.x += (0.23 - o.spine.x) * w;
+        let blend = |a, b| angles(rotation(a).slerp(rotation(b), w));
+        o.th_l = blend(o.th_l, Vec3::new(-1.35, 0.0, 0.24));
+        o.th_r = blend(o.th_r, Vec3::new(-1.35, 0.0, -0.24));
+        o.th_l.z += arc * 0.42;
+        o.sh_l += (1.54 - o.sh_l) * w;
+        o.sh_r += (1.54 - o.sh_r) * w;
+        o.sole_l = o.sole_l.slerp(Quat::from_rotation_x(-0.17), w);
+        o.sole_r = o.sole_r.slerp(Quat::from_rotation_x(-0.17), w);
+        o.ua_r = blend(o.ua_r, Vec3::new(-0.96, 0.0, -0.09));
+        o.la_l = blend(o.la_l, Vec3::new(-0.48, 0.0, 0.0));
+        o.la_r = blend(o.la_r, Vec3::new(-0.48, 0.0, 0.0));
+    }
     /// +Z is model forward. Do not choose a new facing at a stop or on warp.
     pub fn steer(&mut self, yaw: f32, dt: f32) {
         if let Some(v) = self.velocity.try_normalize() {
@@ -100,13 +199,15 @@ pub(super) fn carry(
     anchor.x += 0.021 * phase.sin() * sway;
     anchor.y += 0.018 * (phase * 2.0).cos() * sway;
     anchor.z += 0.036 * motion.reach - 0.055 * motion.coil + 0.45 * o.gun_back;
-    anchor.y += 0.045 * motion.coil;
+    anchor.y += 0.045 * motion.coil - 0.082 * motion.change - 0.05 * motion.use_weight();
+    anchor.z -= 0.05 * motion.change;
+    anchor.x -= 0.07 * motion.use_weight() + 0.032 * motion.pivot;
     let pitch = if single { 0.87 } else { 0.29 };
     let yaw = if single { 0.08 } else { 0.53 };
     let palm = Quat::from_euler(
         EulerRot::YXZ,
         (1.0 - a) * yaw - (o.spine.y + o.chest.y + o.hips_yaw) * a + motion.reach * 0.2,
-        (1.0 - a) * pitch - (o.spine.x + o.chest.x) * a - FRAC_PI_2,
+        (1.0 - a) * pitch + 0.38 * motion.change - (o.spine.x + o.chest.x) * a - FRAC_PI_2,
         0.05 * sway * phase.sin(),
     );
     let solve = |target: Vec3, ua: J, la: J, hand: J, side: f32, orientation: Quat| {

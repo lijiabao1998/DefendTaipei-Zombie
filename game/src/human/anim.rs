@@ -88,8 +88,8 @@ pub struct Joints {
     pub th_r: Vec3,
     pub sh_l: f32,
     pub sh_r: f32,
-    pub ft_l: f32,
-    pub ft_r: f32,
+    pub sole_l: Quat,
+    pub sole_r: Quat,
     pub ua_l: Vec3,
     pub ua_r: Vec3,
     pub la_l: Vec3,
@@ -129,6 +129,8 @@ pub struct Anim {
     pub gun: Option<GunFam>,
     /// Web `wRx0`: the held model's authored pitch, preserved by every pose.
     pub weapon_pitch: f32,
+    pub(crate) feet: super::ground::Feet,
+    falling: Option<Box<Joints>>,
     pub out: Joints,
     seed: u32,
 }
@@ -161,6 +163,8 @@ impl Anim {
             motion: Default::default(),
             gun,
             weapon_pitch: FRAC_PI_2,
+            feet: Default::default(),
+            falling: None,
             out: Joints::default(),
             seed,
         }
@@ -192,8 +196,8 @@ impl Anim {
         let mut dy = yaw - self.last_yaw;
         dy = dy.sin().atan2(dy.cos());
         self.last_yaw = yaw;
-        self.yaw_rate += (dy / dt - self.yaw_rate) * (dt * 8.0).min(1.0);
-        self.accel += ((speed - self.last_speed) / dt - self.accel) * (dt * 6.0).min(1.0);
+        self.yaw_rate += (dy / dt - self.yaw_rate) * (1.0 - (-dt * 8.0).exp());
+        self.accel += ((speed - self.last_speed) / dt - self.accel) * (1.0 - (-dt * 6.0).exp());
         self.last_speed = speed;
     }
 
@@ -235,8 +239,8 @@ impl Anim {
             th_r: Vec3::new(v(ThR), 0.0, v(ThRz)),
             sh_l: v(ShL),
             sh_r: v(ShR),
-            ft_l: v(FtL),
-            ft_r: v(FtR),
+            sole_l: Quat::from_rotation_x(v(FtL)),
+            sole_r: Quat::from_rotation_x(v(FtR)),
             ua_l: Vec3::new(v(UaL), v(UaLy), v(UaLz)),
             ua_r: Vec3::new(v(UaR), v(UaRy), v(UaRz)),
             la_l: Vec3::new(v(LaL), v(LaLy), 0.0),
@@ -253,6 +257,7 @@ impl Anim {
     pub fn animate(&mut self, state: AnimState, yaw: f32, speed: f32, dt: f32) {
         use K::*;
         if dt <= 0.0 {
+            self.feet.landed = false;
             return;
         }
         self.t += dt;
@@ -265,7 +270,8 @@ impl Anim {
         }
         self.track(yaw, speed, dt);
         self.motion.steer(yaw, dt);
-        let ease = |w: &mut f32, v: f32, rate: f32| *w += (v - *w) * (dt * rate).min(1.0);
+        self.motion.balance(yaw, self.yaw_rate, dt);
+        let ease = |w: &mut f32, v: f32, rate: f32| *w += (v - *w) * (1.0 - (-dt * rate).exp());
         let aiming = matches!(state, AnimState::Aim | AnimState::Shoot) || self.shoot_t > 0.0;
         ease(&mut self.w_aim, if aiming { 1.0 } else { 0.0 }, 10.0);
         ease(
@@ -288,10 +294,12 @@ impl Anim {
             6.0,
         );
         if state == AnimState::Death {
+            self.feet = Default::default();
             self.death(dt);
             return;
         }
         self.dead_t = 0.0;
+        self.falling = None;
         self.out.spin = 0.0;
         let (lt, ls) = (self.lt, self.ls);
         let mut t = Pose::default();
@@ -312,7 +320,7 @@ impl Anim {
         } else {
             0.0
         };
-        self.phase += (2.0 * PI * s) / stride * dt + turn_step * dt * 9.0;
+        self.advance_feet(dt, stride, run_w, turn_step);
         if turn_step > 0.0 {
             amp = amp.max(0.16 * turn_step);
         }
@@ -418,6 +426,29 @@ impl Anim {
         t[SpX] += 0.19 * self.motion.reach - 0.075 * self.motion.coil;
         t[ChY] += 0.18 * (self.motion.reach - self.motion.coil);
         // ---- hurt flinch ----
+        let m = &self.motion;
+        let turn = m.pivot;
+        let (sy, cy) = yaw.sin_cos();
+        let brake = Vec2::new(cy, sy).rotate(m.brake);
+        let limp = (sl * m.limp).max(0.0) * walk_w;
+        let guard = m.flinch;
+        // Hips follow through a corner while the shoulders recover sooner.
+        t[HipYaw] += turn;
+        t[SpY] -= 0.62 * turn;
+        t[ChY] -= 0.28 * turn;
+        t[HdY] -= 0.10 * turn;
+        t[SpZ] += brake.x * 1.4 + 0.14 * limp * m.limp.signum();
+        t[SpX] += 0.10 * m.load + 0.36 * m.bend + 0.14 * limp + 0.25 * guard;
+        t[HdX] += 0.28 * m.use_weight() + 0.14 * guard;
+        t[ChY] += 0.18 * m.look * guard - 0.14 * m.use_weight();
+        t[HdY] = t[HdY] * (1.0 - guard) + 0.91 * m.look * guard;
+        t[UaL] -= 0.94 * guard;
+        t[UaR] -= 0.64 * guard;
+        t[UaLz] += 0.39 * guard;
+        t[UaRz] -= 0.21 * guard;
+        t[LaL] -= 1.27 * guard;
+        t[LaR] -= 1.01 * guard;
+        t[BodyZoff] += 0.04 * m.limp * limp;
         if self.hurt_t > 0.0 {
             let h = sm(self.hurt_t / 0.35);
             t[SpX] -= 0.45 * h;
@@ -475,12 +506,19 @@ impl Anim {
         } else {
             0.0
         };
-        self.out.body_pos = Vec3::new(self.sp[BodyZoff as usize][0], 0.0, -hz + rec_z);
+        self.out.body_pos = Vec3::new(
+            self.sp[BodyZoff as usize][0] - brake.x * 0.62,
+            0.0,
+            -hz + rec_z + brake.y,
+        );
     }
 
     fn death(&mut self, dt: f32) {
         use K::*;
         if self.dead_t == 0.0 {
+            if self.init {
+                self.falling = Some(Box::new(self.out));
+            }
             self.death_v = (self.rnd() * 3.0) as u8 % 3;
             self.out.spin = 0.0;
         }
@@ -515,7 +553,7 @@ impl Anim {
                 t[LaR] = -1.4 * fall;
                 t[UaLz] = 0.5;
                 t[UaRz] = -0.6;
-                t[SpX] = 0.6 * buck - 0.4 * fall;
+                t[SpX] = 0.6 * buck - 0.6 * fall;
                 t[HdY] = 0.9 * fall;
                 bx = FRAC_PI_2 * fall;
             }
@@ -524,7 +562,7 @@ impl Anim {
                 t[ThR] = -0.4 * buck;
                 t[ShL] = 1.8 * buck;
                 t[ShR] = 1.0 * buck;
-                t[SpZ] = 0.4 * buck;
+                t[SpZ] = 0.4 * buck * (1.0 - fall);
                 t[UaL] = -0.4 - 1.6 * fall;
                 t[UaR] = -0.3;
                 t[UaLz] = 1.0 * fall;
@@ -540,6 +578,46 @@ impl Anim {
         self.springs(&t, dt, 18.0);
         self.out.body_rot = Vec3::new(bx, 0.0, bz);
         self.out.body_pos = Vec3::new(0.0, 0.13 * fall, 0.0);
+        // Keep the contact pose on interruption. Do not replay a standing
+        // frame between an action and a fall. Only a falling rig stores it.
+        let settle = sm((d - 0.70) / 0.30);
+        let bounce = (PI * settle).sin() * (1.0 - settle);
+        self.out.head.z += 0.13 * bounce * self.hurt_side;
+        self.out.sole_l = Quat::from_rotation_x(-0.25 * self.out.sh_l);
+        self.out.sole_r = Quat::from_rotation_x(-0.25 * self.out.sh_r);
+        if let Some(start) = self.falling.as_deref() {
+            let w = sm(d / 0.31);
+            let o = &mut self.out;
+            let blend = |a: Vec3, b: Vec3| {
+                let (x, y, z) = super::ground::rotation(a)
+                    .slerp(super::ground::rotation(b), w)
+                    .to_euler(EulerRot::XYZ);
+                Vec3::new(x, y, z)
+            };
+            o.body_rot = blend(start.body_rot, o.body_rot);
+            o.body_pos = start.body_pos.lerp(o.body_pos, w);
+            o.hips_y = start.hips_y + (o.hips_y - start.hips_y) * w;
+            o.hips_yaw = start.hips_yaw * (1.0 - w);
+            o.th_l = blend(start.th_l, o.th_l);
+            o.th_r = blend(start.th_r, o.th_r);
+            o.sh_l = start.sh_l + (o.sh_l - start.sh_l) * w;
+            o.sh_r = start.sh_r + (o.sh_r - start.sh_r) * w;
+            o.sole_l = start.sole_l.slerp(o.sole_l, w);
+            o.sole_r = start.sole_r.slerp(o.sole_r, w);
+            o.ua_l = blend(start.ua_l, o.ua_l);
+            o.ua_r = blend(start.ua_r, o.ua_r);
+            o.la_l = blend(start.la_l, o.la_l);
+            o.la_r = blend(start.la_r, o.la_r);
+            o.hand_l = start.hand_l.slerp(o.hand_l, w);
+            o.hand_r = start.hand_r.slerp(o.hand_r, w);
+            o.spine = blend(start.spine, o.spine);
+            o.chest = blend(start.chest, o.chest);
+            o.head = blend(start.head, o.head);
+            if w >= 1.0 {
+                self.falling = None;
+            }
+        }
+        super::ground::settle(&mut self.out, self.lt, self.ls, fall, bounce);
     }
 }
 
