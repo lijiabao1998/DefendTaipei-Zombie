@@ -139,7 +139,6 @@ pub(super) enum Tone {
     Heading,
     Muted,
     Selected,
-    Context,
     Badge(ItemKind),
     ArmorBadge,
 }
@@ -598,9 +597,8 @@ fn apply_binding_labels(
     }
 }
 
-fn apply_interaction_label(frame: &mut Frame, hint: Option<&InteractionHint>, lang: Language) {
+fn apply_interaction_label(frame: &mut Frame, hint: Option<&InteractionHint>) {
     if let Some(hint) = hint.filter(|hint| !hint.label.is_empty()) {
-        let active = crate::input::context_button_label(&hint.label, lang).is_some();
         for widget in &mut frame.widgets {
             if widget.action == Some(Action::Interact) {
                 widget.text = if cfg!(target_os = "android") {
@@ -610,9 +608,6 @@ fn apply_interaction_label(frame: &mut Frame, hint: Option<&InteractionHint>, la
                 };
                 // apply_binding_labels shrinks a long one to fit.
                 widget.font_size = 15.0;
-                if active {
-                    widget.tone = Tone::Context;
-                }
             }
         }
     }
@@ -641,13 +636,6 @@ fn widget_colors(widget: &Widget, panel: bool) -> (Color, Color, Color) {
                 Color::srgb(0.24, 0.22, 0.15),
                 Color::srgb(0.68, 0.56, 0.31),
                 gold,
-            );
-        }
-        if widget.tone == Tone::Context {
-            return (
-                Color::srgba(0.66, 0.36, 0.06, 0.90),
-                Color::srgb(0.98, 0.68, 0.22),
-                ink,
             );
         }
         if !widget.enabled {
@@ -1879,7 +1867,7 @@ pub(super) fn drive_panels(
             selected: selected.as_deref().copied(),
         },
     );
-    apply_interaction_label(&mut frame, hint.as_deref(), *lang);
+    apply_interaction_label(&mut frame, hint.as_deref());
     apply_binding_labels(&mut frame, controls.as_deref(), *lang);
     // A press in the list waits: dragged, it scrolls; released in place, it
     // presses what is under it. Everything else acts on the press.
@@ -2281,7 +2269,7 @@ pub(super) fn render_panels(
         } else {
             Frame::default()
         };
-    apply_interaction_label(&mut frame, hint.as_deref(), *lang);
+    apply_interaction_label(&mut frame, hint.as_deref());
     apply_binding_labels(&mut frame, controls.as_deref(), *lang);
     let built = !roots.is_empty() || frame.widgets.is_empty();
     if built && cache.frame == frame {
@@ -2765,8 +2753,8 @@ mod tests {
                 label: "Open door".to_owned(),
                 detail: String::new(),
             }),
-            Language::En,
         );
+        assert_eq!(frame.widgets[0].tone, Tone::Normal);
         assert_eq!(frame.widgets[0].text, "Open door E");
         assert_eq!(frame.action_at(rect.center()), Some(Action::Interact));
     }

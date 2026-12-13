@@ -340,10 +340,13 @@ mod tests {
             let controls: Vec<_> = query
                 .iter(world)
                 .filter(|(layer, _)| matches!(layer.0, 12 | 16))
-                .map(|(_, visibility)| *visibility)
                 .collect();
-            assert_eq!(controls.len(), 4);
-            controls.iter().all(|v| *v == Visibility::Hidden)
+            // The stick and two buttons hide together. The interaction hint
+            // belongs to the HUD, with no fourth overlay over the buttons.
+            let mut layers: Vec<_> = controls.iter().map(|(layer, _)| layer.0).collect();
+            layers.sort_unstable();
+            assert_eq!(layers, [12, 16, 16]);
+            controls.iter().all(|(_, v)| **v == Visibility::Hidden)
         };
         assert!(controls_hidden(&mut app));
         app.world_mut()

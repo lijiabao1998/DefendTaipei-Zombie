@@ -144,7 +144,7 @@ pub(super) struct SettingsCache(Option<RenderKey>);
 pub(crate) struct SettingsLayout {
     pub frame: ScreenRect,
     pub tabs: [ScreenRect; 3],
-    pub game_sections: [ScreenRect; 2],
+    game_switch: ScreenRect,
     pub performance_sections: [ScreenRect; 2],
     pub profiles: [ScreenRect; 4],
     pub frame_caps: [ScreenRect; 4],
@@ -234,38 +234,25 @@ pub(crate) fn settings_layout(viewport: Vec2) -> SettingsLayout {
         )
     });
     let section_h = if short { 28.0 } else { 36.0 };
-    let game_sections = std::array::from_fn(|i| {
-        ScreenRect::new(
-            x + i as f32 * (w + 8.0) * 0.5,
-            top,
-            (w - 8.0) * 0.5,
-            section_h,
-        )
-    });
-    let game_top = top + section_h + if short { 4.0 } else { 12.0 };
-    let game_content_h = (status.min.y - game_top - 4.0).max(90.0);
-    let game_row_h = game_content_h / 3.0;
-    let g_label_off = if short { 13.0 } else { 22.0 };
-    let g_btn_h = if short {
-        (game_row_h - g_label_off - 3.0).clamp(20.0, 32.0)
-    } else {
-        40.0
-    };
-    let (lang_y, dy, assist_y, controls_open_y, controls_open_h) = if short {
-        (
-            game_top + g_label_off,
-            game_top + game_row_h + g_label_off,
-            game_top + game_row_h * 2.0 + g_label_off,
-            game_top + game_row_h * 2.0 + 4.0,
-            g_btn_h,
-        )
-    } else {
-        let g_row_gap = 10.0;
-        let ly = game_top + g_label_off;
-        let d = ly + g_btn_h + g_row_gap + g_label_off;
-        let ay = d + g_btn_h + g_row_gap + g_label_off;
-        (ly, d, ay, d + g_btn_h + 14.0, 38.0)
-    };
+    // Keep the original language, day length and controls rows directly
+    // under the game tab. More camera options live in the header.
+    let switch_w = (w * 0.5).min(144.0);
+    let game_switch = ScreenRect::new(
+        x + w - switch_w,
+        frame.min.y + 2.0,
+        switch_w,
+        if short { 24.0 } else { 36.0 },
+    );
+    // Compact only when the three rows would run into the footer.
+    let space = status.min.y - top;
+    let row_step: f32 = if short { 66.0 } else { 88.0 };
+    let label = if space < 168.0 { 13.0 } else { 22.0 };
+    let g_btn_h = ((space - label * 2.0 - 16.0) / 3.0).clamp(24.0, 40.0);
+    let lang_y = top + label;
+    let dy = lang_y + row_step.min((space - label - g_btn_h - 6.0) * 0.5);
+    let controls_open_y = dy + g_btn_h + 6.0;
+    let controls_open_h = if short { 28.0 } else { 38.0 };
+    let assist_y = dy + g_btn_h + label;
     let languages = [
         ScreenRect::new(x, lang_y, (w - 10.0) * 0.5, g_btn_h),
         ScreenRect::new(x + (w + 10.0) * 0.5, lang_y, (w - 10.0) * 0.5, g_btn_h),
@@ -423,7 +410,7 @@ pub(crate) fn settings_layout(viewport: Vec2) -> SettingsLayout {
     SettingsLayout {
         frame,
         tabs,
-        game_sections,
+        game_switch,
         performance_sections,
         profiles,
         frame_caps,
@@ -886,14 +873,11 @@ fn hit(
             }
         }
     } else if page == SettingsPage::Game {
-        for (i, rect) in layout.game_sections.iter().enumerate() {
-            if rect.contains(point) {
-                return Some(SettingsAction::GameSection(if i == 0 {
-                    GameSection::General
-                } else {
-                    GameSection::DisplayAssist
-                }));
-            }
+        if layout.game_switch.contains(point) {
+            return Some(SettingsAction::GameSection(match game_section {
+                GameSection::General => GameSection::DisplayAssist,
+                GameSection::DisplayAssist => GameSection::General,
+            }));
         }
         if game_section == GameSection::General {
             if layout.controls_open.contains(point) {
@@ -1201,6 +1185,7 @@ pub(super) fn apply_actions(
             }
             SettingsAction::Page(page) => {
                 state.page = page;
+                state.game_section = GameSection::General;
                 state.drag = None;
                 state.binding_capture = None;
                 println!("DTSETTINGS action=page value={page:?}");
@@ -1629,7 +1614,11 @@ pub(super) fn render(
                 ScreenRect::new(
                     l.frame.min.x + 12.0,
                     l.frame.min.y + if short { 3.0 } else { 4.0 },
-                    l.frame.width() - 24.0,
+                    if state.page == SettingsPage::Game {
+                        l.game_switch.min.x - l.frame.min.x - 20.0
+                    } else {
+                        l.frame.width() - 24.0
+                    },
                     if short { 22.0 } else { 28.0 },
                 ),
                 tr(lang, "設定", "Settings"),
@@ -1820,27 +1809,17 @@ fn render_game(
     short: bool,
     font: &UiFont,
 ) {
-    let tab_size = if short { 11.0 } else { 13.0 };
-    for (i, title) in [
-        tr(lang, "一般設定", "General"),
-        tr(lang, "視角與輔助", "Camera & Assist"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        button_sized(
-            root,
-            layout.game_sections[i],
-            title,
-            if (i == 0) == (section == GameSection::General) {
-                GOLD
-            } else {
-                MUTED
-            },
-            tab_size,
-            font,
-        );
-    }
+    button_sized(
+        root,
+        layout.game_switch,
+        match section {
+            GameSection::General => tr(lang, "視角與輔助", "Camera & Assist"),
+            GameSection::DisplayAssist => tr(lang, "一般設定", "General"),
+        },
+        MUTED,
+        if short { 11.0 } else { 13.0 },
+        font,
+    );
     let label_off = if short { 13.0 } else { 22.0 };
     let label_h = if short { 11.0 } else { 18.0 };
     let label_size = if short { 10.5 } else { 13.0 };
@@ -2960,6 +2939,15 @@ mod tests {
         }
     }
     #[test]
+    fn game_tab_keeps_the_original_phone_rows() {
+        let l = settings_layout(Vec2::new(390.0, 844.0));
+        assert_eq!(l.languages[0].min.y, 160.0);
+        assert_eq!(l.durations[0].min.y, 248.0);
+        assert_eq!(l.controls_open.min.y, 294.0);
+        assert!(l.game_switch.max.y < l.tabs[0].min.y);
+    }
+
+    #[test]
     fn controls_fit_both_orientations() {
         for viewport in [
             Vec2::new(320.0, 568.0),
@@ -2973,7 +2961,7 @@ mod tests {
             for r in l
                 .tabs
                 .iter()
-                .chain(l.game_sections.iter())
+                .chain([&l.game_switch])
                 .chain(l.sliders.iter())
                 .chain(l.audio_actions.iter())
                 .chain(l.languages.iter())
@@ -3013,15 +3001,17 @@ mod tests {
                 "audio/status overlap {viewport:?}"
             );
             let game_general_controls: Vec<_> = l
-                .game_sections
+                .tabs
                 .iter()
+                .chain([&l.game_switch])
                 .chain(l.languages.iter())
                 .chain(l.durations.iter())
                 .chain([&l.controls_open, &l.outbreak_open, &l.close, &l.reset])
                 .collect();
             let game_assist_controls: Vec<_> = l
-                .game_sections
+                .tabs
                 .iter()
+                .chain([&l.game_switch])
                 .chain(l.camera_presets.iter())
                 .chain(l.cutaway_modes.iter())
                 .chain([&l.auto_open, &l.exit_guide, &l.close, &l.reset])
@@ -3137,13 +3127,25 @@ mod tests {
             hit(
                 &l,
                 SettingsPage::Game,
-                l.game_sections[1].center(),
+                l.game_switch.center(),
                 &a,
                 GameSection::General,
                 PerformanceSection::Display,
                 false
             ),
             Some(SettingsAction::GameSection(GameSection::DisplayAssist))
+        ));
+        assert!(matches!(
+            hit(
+                &l,
+                SettingsPage::Game,
+                l.game_switch.center(),
+                &a,
+                GameSection::DisplayAssist,
+                PerformanceSection::Display,
+                false
+            ),
+            Some(SettingsAction::GameSection(GameSection::General))
         ));
         assert!(matches!(
             hit(
