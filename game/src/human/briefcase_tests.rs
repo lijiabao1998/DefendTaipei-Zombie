@@ -33,7 +33,7 @@ fn triangles(model: &rig::RigModel, joint: J, matrix: Mat4) -> Vec<[Vec3; 3]> {
         .iter()
         .filter(|(j, _)| *j == joint)
         .flat_map(|(_, mesh)| {
-            mesh.idx.chunks_exact(3).map(move |indices| {
+            mesh.idx.as_chunks::<3>().0.iter().map(move |indices| {
                 [0, 1, 2]
                     .map(|i| matrix.transform_point3(Vec3::from(mesh.pos[indices[i] as usize])))
             })

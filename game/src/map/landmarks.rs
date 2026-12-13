@@ -1633,7 +1633,7 @@ mod tests {
                 if matches!(name, "brick" | "plain") {
                     assert!(!out.is_empty(), "{:?} {name}", site.kind);
                 }
-                for t in out.idx.chunks_exact(3) {
+                for t in out.idx.as_chunks::<3>().0 {
                     let c = t
                         .iter()
                         .map(|&i| Vec3::from(out.pos[i as usize]))

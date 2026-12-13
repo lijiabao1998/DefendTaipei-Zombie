@@ -168,7 +168,7 @@ impl Cut {
         }
         let mut out = MeshBuf::default();
         let mut kept = vec![u32::MAX; m.pos.len()];
-        for t in m.idx.chunks_exact(3) {
+        for t in m.idx.as_chunks::<3>().0 {
             let vs = [get(t[0]), get(t[1]), get(t[2])];
             let min = vs[0].p.min(vs[1].p).min(vs[2].p);
             let max = vs[0].p.max(vs[1].p).max(vs[2].p);
@@ -355,7 +355,7 @@ mod tests {
             ..cut
         };
         let mut low = 0;
-        for t in out.idx.chunks_exact(3) {
+        for t in out.idx.as_chunks::<3>().0 {
             let c = t
                 .iter()
                 .map(|&i| Vec3::from(out.pos[i as usize]))
@@ -368,7 +368,7 @@ mod tests {
         // a post well clear of the box and its column keeps its full height
         assert!(out.pos.iter().any(|p| p[1] == 8.0));
         // the winding survives the turn there and back: normals still face out
-        for t in out.idx.chunks_exact(3) {
+        for t in out.idx.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(out.pos[t[k] as usize]));
             let n = (b - a).cross(c - a);
             if n.length() > 1e-6 {
