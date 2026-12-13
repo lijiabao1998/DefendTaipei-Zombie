@@ -720,20 +720,10 @@ fn render_survivors(
 ) {
     let l = title_layout(key.viewport);
     let lang = key.language;
-    let male_label = if lang == Language::En && l.male.width() < 76.0 {
-        format!("M ({})", ROLES.len())
-    } else {
-        format!("{} ({})", Gender::Male.label(lang), ROLES.len())
-    };
-    let female_label = if lang == Language::En && l.female.width() < 76.0 {
-        format!("F ({})", ROLES.len())
-    } else {
-        format!("{} ({})", Gender::Female.label(lang), ROLES.len())
-    };
     button(
         root,
         l.male,
-        &male_label,
+        Gender::Male.label(lang),
         if key.selected.gender == Gender::Male {
             ButtonStyle::Selected
         } else {
@@ -744,7 +734,7 @@ fn render_survivors(
     button(
         root,
         l.female,
-        &female_label,
+        Gender::Female.label(lang),
         if key.selected.gender == Gender::Female {
             ButtonStyle::Selected
         } else {
