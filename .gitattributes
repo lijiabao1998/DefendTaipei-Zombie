@@ -1,0 +1,3 @@
+# Bash and the byte-verified Android replay must also work on Windows checkouts.
+*.sh text eol=lf
+game/tests/fixtures/outbreak-qa-save-v2.json text eol=lf

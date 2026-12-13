@@ -104,7 +104,7 @@ fn all_ground_specs_and_motion_match_executed_pinned_typescript() {
 fn vehicle_body_triangle_normals_are_valid_and_outward() {
     for kind in VehicleKind::ALL {
         let model = visual::model(kind);
-        for triangle in model.body.idx.chunks_exact(3) {
+        for triangle in model.body.idx.as_chunks::<3>().0 {
             let a = Vec3::from(model.body.pos[triangle[0] as usize]);
             let b = Vec3::from(model.body.pos[triangle[1] as usize]);
             let c = Vec3::from(model.body.pos[triangle[2] as usize]);

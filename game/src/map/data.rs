@@ -245,8 +245,41 @@ pub fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     (a + d * t - p).length()
 }
 
-fn hash2(a: f32, b: f32) -> f32 {
-    let v = (a * 12.9898 + b * 78.233).sin() * 43_758.547;
+// One bit of native sinf rounding gets amplified by the hash, changing which
+// lots fit, the shared shop RNG sequence and ultimately persisted container IDs.
+// Preserve the shipped Wanhua layout on every platform. This is only for the
+// bounded map inputs, not a general-purpose trigonometric function.
+//
+// Polynomial coefficients from Arm optimized-routines, math/sincosf_data.c
+// (MIT, see assets/LICENSES.md). Reduce to the nearest quadrant in f64, then
+// round once to f32 before the original scaling and fractional part.
+fn layout_sin(x: f32) -> f32 {
+    use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
+    let x = f64::from(x);
+    let q = (x * FRAC_2_PI).round();
+    // The second term is the low part of π/2 lost to f64 rounding.
+    let r = (-q).mul_add(FRAC_PI_2, x) - q * 6.123_233_995_736_766e-17;
+    let t = r * r;
+    let quadrant = q as i64;
+    let y = if quadrant & 1 == 0 {
+        let p = -0.166_666_549_437_010_84
+            + t * (0.008_332_178_146_138_854 - t * 0.000_195_172_989_813_857_25);
+        r + r * t * p
+    } else {
+        let p = -0.499_999_997_251_082_24
+            + t * (0.041_666_623_324_344_516
+                + t * (-0.001_388_676_379_437_604 + t * 2.439_045_070_356_454_2e-5));
+        1.0 + t * p
+    };
+    if quadrant & 2 == 0 {
+        y as f32
+    } else {
+        -(y as f32)
+    }
+}
+
+pub(super) fn hash2(a: f32, b: f32) -> f32 {
+    let v = layout_sin(a * 12.9898 + b * 78.233) * 43_758.547;
     v - v.floor()
 }
 
@@ -1152,10 +1185,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn layout_sine_preserves_frontage_and_block_rounding() {
+        // Actual map samples where Windows sinf rounded one ULP differently.
+        for (angle, expected) in [
+            (0x47ba_d6a6, 0xbe4a_dcb4),
+            (0x47d7_27ad, 0x3f0f_7494),
+            (0xc67b_7840, 0xbe9f_6fa0),
+            (0xc70b_d2b6, 0x3f0f_a69a),
+        ] {
+            assert_eq!(layout_sin(f32::from_bits(angle)).to_bits(), expected);
+        }
+    }
+
+    #[test]
     fn wanhua_plans() {
         let w = WorldData::load();
-        assert!(w.blds.len() > 400, "{} buildings", w.blds.len());
-        assert!(w.blds.iter().filter(|b| b.fill).count() > 50);
+        // Both infill passes must retain the audited city and its building IDs.
+        assert_eq!(w.blds.len(), 2677);
+        assert_eq!(w.blds.iter().filter(|b| b.fill).count(), 2180);
         assert!(w.blds.iter().filter(|b| b.arcade.is_some()).count() > 20);
         assert!(w.segs.len() > 2000);
         // spawn is on open ground

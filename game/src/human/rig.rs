@@ -1172,7 +1172,7 @@ pub const JOINT_LIST: [J; JOINTS] = [
 /// one-sided garment materials. Other source lathes are unchanged.
 fn skirt_shell(len: f32) -> MeshBuf {
     let mut mesh = lathe(&[[0.15, 0.08], [0.17, 0.0], [0.2, -0.12], [0.23, -len]], 18);
-    for triangle in mesh.idx.chunks_exact_mut(3) {
+    for triangle in mesh.idx.as_chunks_mut::<3>().0 {
         triangle.swap(1, 2);
     }
     for normal in &mut mesh.nrm {
@@ -2758,7 +2758,7 @@ mod tests {
             assert_eq!(mesh.pos.len(), 19 * 4);
             assert_eq!(mesh.idx.len(), 18 * 3 * 6);
             let source_profile = [(0.15, 0.08), (0.17, 0.0), (0.2, -0.12), (0.23, -length)];
-            for meridian in mesh.pos.chunks_exact(4) {
+            for meridian in mesh.pos.as_chunks::<4>().0 {
                 for (point, (radius, height)) in meridian.iter().zip(source_profile) {
                     assert!((point[0].hypot(point[2]) - radius).abs() < 0.00001);
                     assert!((point[1] - height).abs() < 0.00001);
@@ -2767,7 +2767,7 @@ mod tests {
             // Check both the triangles that determine back-face culling and
             // the independently interpolated lighting normals. The original
             // descending-profile winding fails both exterior-facing checks.
-            for triangle in mesh.idx.chunks_exact(3) {
+            for triangle in mesh.idx.as_chunks::<3>().0 {
                 let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(mesh.pos[triangle[i] as usize]));
                 let radial = Vec3::new(a.x + b.x + c.x, 0.0, a.z + b.z + c.z);
                 assert!((b - a).cross(c - a).dot(radial) > 0.0);

@@ -871,7 +871,7 @@ pub struct HuaxiPiece {
 /// `m`'s triangles sorted into `pieces` by `key` of their centre.
 fn split_into(pieces: &mut [MeshBuf], m: &MeshBuf, key: impl Fn(Vec3) -> usize) {
     let mut seen = vec![vec![u32::MAX; m.pos.len()]; pieces.len()];
-    for t in m.idx.chunks_exact(3) {
+    for t in m.idx.as_chunks::<3>().0 {
         let c = t
             .iter()
             .map(|&i| Vec3::from(m.pos[i as usize]))
@@ -1260,7 +1260,7 @@ mod tests {
             },
             ..h.cut
         };
-        for t in twin.idx.chunks_exact(3) {
+        for t in twin.idx.as_chunks::<3>().0 {
             let c = t
                 .iter()
                 .map(|&i| Vec3::from(twin.pos[i as usize]))

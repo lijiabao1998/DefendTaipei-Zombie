@@ -1152,7 +1152,7 @@ pub fn banyan_hides(k: usize, p: Vec2) -> bool {
     if (o + d * along).distance(*centre) > *r {
         return false;
     }
-    crown.idx.chunks_exact(3).any(|t| {
+    crown.idx.as_chunks::<3>().0.iter().any(|t| {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(crown.pos[i as usize]));
         // Möller–Trumbore, in front of the player only
         let (e1, e2) = (b - a, c - a);
@@ -1646,7 +1646,7 @@ mod tests {
                 "{name} keeps what the Web cuts"
             );
             // what is left above the cut lies beside it, not across it
-            for t in cut.idx.chunks_exact(3) {
+            for t in cut.idx.as_chunks::<3>().0 {
                 let c = t
                     .iter()
                     .map(|&i| Vec3::from(cut.pos[i as usize]))
