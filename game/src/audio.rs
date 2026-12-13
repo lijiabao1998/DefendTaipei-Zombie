@@ -474,7 +474,7 @@ impl Plugin for AudioPlugin {
                 Update,
                 (
                     audio_lifecycle,
-                    footsteps,
+                    footsteps.after(crate::human::Contacts),
                     story_cues,
                     environment,
                     dispatch,
@@ -582,15 +582,17 @@ fn footsteps(
     time: Res<Time>,
     flow: Res<State<GameFlow>>,
     amb: Res<Ambience>,
-    player: Query<&Transform, With<Player>>,
-    enemies: Query<&Enemy>,
+    player: Query<(&Transform, Option<&crate::human::RigAnim>), With<Player>>,
+    enemies: Query<(&Enemy, Option<&crate::human::RigAnim>)>,
     stance: Option<Res<crate::input::PlayerInput>>,
     inventory: Option<Res<crate::inventory::Inventory>>,
     mut rt: ResMut<Runtime>,
     mut events: MessageWriter<SfxEvent>,
     vehicles: Option<Res<crate::vehicles::VehicleFleet>>,
 ) {
-    let Ok(player) = player.single() else { return };
+    let Ok((player, rig)) = player.single() else {
+        return;
+    };
     let pos = player.translation.xz();
     let dt = time.delta_secs();
     let active = rt.world_active && flow.get() == &GameFlow::Playing;
@@ -599,12 +601,11 @@ fn footsteps(
         .position
         .map_or(0.0, |p| p.distance(pos) / dt.max(0.001));
     let run = velocity > 4.2;
-    if rt.player_step.advance(
-        pos,
-        dt,
-        run,
-        active && vehicles.is_none_or(|v| v.current.is_none()),
-    ) {
+    let walking = active && vehicles.is_none_or(|v| v.current.is_none());
+    // Keep tracking position for unrigged actors and speed selection. A rig
+    // owns its actual contact time, including short crouched steps.
+    let fallback = rt.player_step.advance(pos, dt, run, walking);
+    if walking && rig.map_or(fallback, |r| r.anim.feet.landed) {
         let crouched = stance.as_ref().is_some_and(|s| s.crouch);
         // Crouching still makes quiet footsteps; reduce this event's gain in dispatch.
         let heavy = inventory.as_ref().is_some_and(|i| i.weight() > 12.0);
@@ -616,7 +617,7 @@ fn footsteps(
         });
     }
     let mut nearby = HashSet::new();
-    for enemy in &enemies {
+    for (enemy, rig) in &enemies {
         let s = &enemy.0;
         let dist = pos.distance(s.pos);
         if !active || !s.alive() || !s.active(amb.night) || dist > 22.0 {
@@ -624,7 +625,8 @@ fn footsteps(
         }
         nearby.insert(s.id);
         let track = rt.enemy_steps.entry(s.id).or_default();
-        if track.advance(s.pos, dt, s.moved > 4.0, active) {
+        let fallback = track.advance(s.pos, dt, s.moved > 4.0, active);
+        if rig.map_or(fallback, |r| r.anim.feet.landed) {
             events.write(SfxEvent::Footstep {
                 surface: surface_at(s.pos, amb.metro),
                 dist,

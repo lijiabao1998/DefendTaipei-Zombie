@@ -3,6 +3,7 @@
 //! stand-in capsules) and the civilians wandering the streets of 萬華.
 
 pub mod anim;
+mod ground;
 mod motion;
 pub mod rig;
 
@@ -224,6 +225,9 @@ fn infected_look(mats: &mut Assets<StandardMaterial>, meshes: &mut Assets<Mesh>)
     }
 }
 
+#[derive(SystemSet, Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub(crate) struct Contacts;
+
 pub struct HumanPlugin;
 
 impl Plugin for HumanPlugin {
@@ -244,7 +248,8 @@ impl Plugin for HumanPlugin {
                         drive_civilians,
                         drive_infected,
                     ),
-                    animate_rigs,
+                    sample_bystanders,
+                    animate_rigs.in_set(Contacts),
                 )
                     .chain()
                     .after(crate::combat::CombatSet),
@@ -829,6 +834,7 @@ fn build_rigs(
             if r.anim.gun != gun {
                 r.anim.shoot_t = 0.0;
                 r.anim.heat = 0.0;
+                r.anim.motion.change = 1.0;
             }
             r.anim.gun = gun;
             r.anim.weapon_pitch = rig::weapon_rest_pitch(h.opts.gun);
@@ -870,31 +876,89 @@ fn measure(r: &mut RigAnim, p: Vec2, dt: f32) -> f32 {
     let delta = p - r.last_pos;
     r.last_pos = p;
     // Ignore spawn and teleport discontinuities for direction as well as speed.
-    r.anim.motion.velocity = if dt > 0.0 && delta.length_squared() <= (12.0 * dt).powi(2) {
-        delta / dt
-    } else {
-        Vec2::ZERO
-    };
+    r.anim.motion.sample(delta, dt);
     let v = r.anim.motion.velocity.length();
     r.speed += (v - r.speed) * (dt * 10.0).min(1.0);
     r.speed
+}
+
+// Includes interpolated remote allies. Network speed and action flags
+// are left intact even if an avatar is blocked or relocated.
+fn sample_bystanders(
+    time: Res<Time>,
+    mut q: Query<(&Transform, &mut RigAnim), (Without<Player>, Without<Enemy>)>,
+) {
+    for (t, mut r) in &mut q {
+        let p = t.translation.xz();
+        let delta = p - r.last_pos;
+        r.last_pos = p;
+        r.anim.motion.sample(delta, time.delta_secs());
+    }
 }
 
 fn drive_player(
     time: Res<Time>,
     state: Res<GameState>,
     stance: Res<PlayerStance>,
+    mut actions: MessageReader<crate::worldplay::WorldAction>,
+    hint: Option<Res<crate::worldplay::InteractionHint>>,
+    door: Option<Res<crate::doors::DoorPrompt>>,
+    inventory: Option<Res<crate::inventory::Inventory>>,
     mut shots: MessageReader<Gunshot>,
     mut q: Query<(&Transform, &mut RigAnim), With<Player>>,
     vehicles: Option<Res<crate::vehicles::VehicleFleet>>,
 ) {
     let dt = time.delta_secs();
-    let fired = shots.read().any(|s| s.by_player);
+    let mut fired = false;
+    for shot in shots.read() {
+        fired |= shot.by_player;
+    }
+    // Read the same action stream as keyboard and touch. A missing prompt
+    // isn't an interaction, and shooting or mounting interrupts the reach.
+    use crate::worldplay::WorldAction;
+    let mut use_hand = false;
+    let mut high = false;
+    for action in actions.read() {
+        match action {
+            WorldAction::Interact if hint.as_ref().is_some_and(|h| !h.label.is_empty()) => {
+                use_hand = true;
+                high = door.as_ref().is_some_and(|p| p.0.is_some());
+            }
+            WorldAction::TakeLoot { .. } | WorldAction::FillWater | WorldAction::Barricade => {
+                use_hand = true;
+                high = matches!(action, WorldAction::Barricade);
+            }
+            _ => {}
+        }
+    }
+
     for (t, mut r) in &mut q {
         let mounted = vehicles
             .as_ref()
             .is_some_and(|fleet| fleet.current.is_some());
         let sp = measure(&mut r, t.translation.xz(), dt);
+        let m = &mut r.anim.motion;
+        m.load = inventory
+            .as_deref()
+            .map_or(0.0, |i| anim::sm((i.weight() - 5.0) / 10.0));
+        m.limp = anim::sm((48.0 - state.hp) / 38.0);
+        if m.floor
+            .replace(t.translation.y)
+            .is_some_and(|y| (y - t.translation.y).abs() > 0.55)
+        {
+            m.landing = 1.0;
+            m.velocity = Vec2::ZERO;
+        }
+        if mounted || fired || state.hp <= 0.0 {
+            m.use_time = 0.0;
+        } else if use_hand {
+            m.use_time = 0.62;
+            m.high = high;
+        }
+        if mounted {
+            m.velocity = Vec2::ZERO;
+        }
+
         // the player's root looks down local −Z; the model faces +Z
         let f = t.forward();
         r.yaw = f.x.atan2(f.z);
@@ -983,6 +1047,15 @@ fn drive_infected(
         let _ = measure(&mut r, t.translation.xz(), dt);
         r.speed = s.moved;
         r.yaw = FRAC_PI_2 - s.dir;
+        use crate::combat::EnemyKind;
+        let bad_leg = if s.id & 1 == 0 { 1.0 } else { -1.0 };
+        r.anim.motion.limp = bad_leg
+            * match s.kind {
+                EnemyKind::Walker => 0.70 + (s.id % 5) as f32 * 0.07,
+                EnemyKind::Brute => 0.40,
+                EnemyKind::Runner => 0.08,
+                _ => 0.56,
+            };
         if let Some(spec) = crate::outbreak::ai::spec(s.kind) {
             r.anim.motion.gesture(s.m_hit, spec.windup, s.aiming, dt);
         }
@@ -1053,6 +1126,35 @@ fn infected_pose(
             o.ua_r.z -= 0.1;
         }
     }
+    // The impaired side trails the pelvis. A runner snaps forward,
+    // a brute sinks into its weight, a caller braces before the cry.
+    let delay = (phase - 0.85 + seed * 0.08).sin();
+    let drag = motion.limp;
+    let pulse = (phase * 2.0 - 0.35).cos();
+    o.head.z += 0.16 * drag * delay;
+    o.spine.z += 0.11 * drag * phase.sin();
+    o.chest.y += 0.17 * drag * delay;
+    match s.kind {
+        EnemyKind::Runner => {
+            o.spine.x += 0.10 * pulse;
+            o.head.x -= 0.08 * pulse;
+            o.la_l.x -= 0.43 * (0.5 + 0.5 * delay);
+            o.la_r.x -= 0.43 * (0.5 - 0.5 * delay);
+        }
+        EnemyKind::Brute => {
+            o.spine.x += 0.08 + 0.065 * pulse;
+            o.body_pos.x += 0.043 * delay;
+            o.chest.z -= 0.11 * delay;
+        }
+        EnemyKind::Screamer => {
+            o.head.y += 0.23 * delay * (1.0 - motion.call);
+            o.spine.z += 0.12 * motion.call * sway;
+        }
+        _ => {
+            o.ua_l.x += 0.42 * drag.max(0.0) * delay;
+            o.ua_r.x -= 0.42 * drag.min(0.0) * delay;
+        }
+    }
     let (coil, extend) = (motion.coil, motion.reach);
     o.ua_l.x += 0.38 * coil + (-1.55 - o.ua_l.x) * extend;
     o.ua_r.x += 0.25 * coil + (-1.45 - o.ua_r.x) * extend;
@@ -1116,13 +1218,20 @@ fn animate_rigs(
             if let Some(t) = melee_progress {
                 motion::swing(&mut o, t, p.built.gun);
             }
-            r.anim.out = o;
+            if melee_progress.is_none() {
+                r.anim.motion.interact(&mut o, &r.offset);
+            }
         }
         if infected
             && let Some(enemy) = enemy
             && enemy.0.alive()
         {
             infected_pose(&mut o, &enemy.0, r.anim.phase, &r.anim.motion);
+        }
+        if state != AnimState::Death {
+            let off = r.offset;
+            r.anim.plant(&mut o, &off, dt);
+            r.anim.out = o;
         }
         let mounted = player.and_then(|_| vehicles.as_deref().and_then(|fleet| fleet.current()));
         if player.is_some() {
@@ -1132,14 +1241,10 @@ fn animate_rigs(
                 r.ride_height = vehicle.spec().seat_y - 0.45;
             }
             let blend = r.ride_blend;
-            o.th_l.x = o.th_l.x * (1.0 - blend) - 1.2 * blend;
-            o.th_r.x = o.th_r.x * (1.0 - blend) - 1.2 * blend;
-            o.sh_l = o.sh_l * (1.0 - blend) + 1.5 * blend;
-            o.sh_r = o.sh_r * (1.0 - blend) + 1.5 * blend;
-            o.ua_l.x = o.ua_l.x * (1.0 - blend) - 0.9 * blend;
-            o.ua_r.x = o.ua_r.x * (1.0 - blend) - 0.9 * blend;
-            o.la_l.x = o.la_l.x * (1.0 - blend) - 0.4 * blend;
-            o.la_r.x = o.la_r.x * (1.0 - blend) - 0.4 * blend;
+            if blend > 0.0 {
+                r.anim.motion.ride(&mut o, blend);
+                r.anim.feet.landed = false;
+            }
             if let Ok(mut visibility) = vis.get_mut(p.root) {
                 visibility.set_if_neq(if mounted.is_some_and(|v| !v.spec().two) && blend > 0.5 {
                     Visibility::Hidden
@@ -1224,11 +1329,8 @@ fn animate_rigs(
         set(&mut tf, J::ThR, None, e(o.th_r));
         set(&mut tf, J::ShL, None, Quat::from_rotation_x(o.sh_l));
         set(&mut tf, J::ShR, None, Quat::from_rotation_x(o.sh_r));
-        // Counter-roll the sole rather than tipping the foot with the hip.
-        let foot =
-            |pitch: f32, roll: f32| Quat::from_rotation_x(pitch) * Quat::from_rotation_z(-roll);
-        set(&mut tf, J::FtL, None, foot(o.ft_l, o.th_l.z));
-        set(&mut tf, J::FtR, None, foot(o.ft_r, o.th_r.z));
+        set(&mut tf, J::FtL, None, o.sole_l);
+        set(&mut tf, J::FtR, None, o.sole_r);
         set(&mut tf, J::UaL, None, e(o.ua_l));
         set(&mut tf, J::UaR, None, e(o.ua_r));
         set(&mut tf, J::LaL, None, e(o.la_l));
@@ -1308,6 +1410,7 @@ fn spawn_civilians(mut commands: Commands) {
 }
 
 fn drive_civilians(
+    mut shots: MessageReader<Gunshot>,
     time: Res<Time>,
     obstacles: Res<crate::map::Obstacles>,
     mut q: Query<(&mut Civilian, &mut Transform, Option<&mut RigAnim>)>,
@@ -1319,8 +1422,20 @@ fn drive_civilians(
         .filter(|e| e.0.alive())
         .map(|e| e.0.pos)
         .collect();
-    for (mut c, mut t, r) in &mut q {
+    let reports: Vec<_> = shots.read().map(|s| s.pos.xz()).collect();
+    for (mut c, mut t, mut r) in &mut q {
         let p = t.translation.xz();
+        if let Some(rig) = r.as_deref_mut()
+            && let Some(delta) = reports
+                .iter()
+                .map(|q| *q - p)
+                .filter(|v| v.length_squared() < 18.0 * 18.0)
+                .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+        {
+            rig.anim
+                .motion
+                .startle(delta, rig.yaw, 0.62 + (c.seed % 11) as f32 * 0.04);
+        }
         // Residents run from the infected they can see coming.
         if let Some(threat) = threats
             .iter()
@@ -1345,6 +1460,8 @@ fn drive_civilians(
             if let Some(mut r) = r {
                 let d = np - p;
                 r.speed = 3.6;
+                let yaw = r.yaw;
+                r.anim.motion.startle(threat - p, yaw, 0.78);
                 if d.length_squared() > 1e-6 {
                     r.yaw = d.x.atan2(d.y);
                 }
