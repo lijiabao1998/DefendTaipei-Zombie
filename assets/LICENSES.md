@@ -152,3 +152,30 @@ Media total: 247,513 bytes (about 242 KiB), mono OGG Vorbis.
 ## Outer Wanhua district tiles
 
 Roads, parks and building footprints in `data/wanhua-districts.json` derive from © OpenStreetMap contributors under ODbL 1.0 via the [pinned Web data](https://github.com/lijiabao1998/defendtaipei/tree/b9b0a2736642b37dd45925a4719dfef08b8f36b4/public/data/district). Rebuild from a Web checkout with `python tools/bake_wanhua_districts.py WEB_CHECKOUT assets/data/wanhua-districts.json`.
+
+## Wanhua layout math
+
+The sine and cosine polynomial coefficients used in `game/src/map/data.rs`
+come from Arm’s [optimized-routines](https://github.com/ARM-software/optimized-routines/blob/c32e9a8fdd63008d2fe1fd9ccc2b41787d21977b/math/sincosf_data.c).
+
+Copyright (c) 2018-2026, Arm Limited.
+
+Copyright (c) 1999-2022, Arm Limited.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

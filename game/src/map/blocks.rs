@@ -4,12 +4,7 @@
 
 use bevy::prelude::*;
 
-use super::data::{Road, pip, road_w, seg_dist};
-
-fn hash(a: f32, b: f32) -> f32 {
-    let v = (a * 12.9898 + b * 78.233).sin() * 43_758.547;
-    v - v.floor()
-}
+use super::data::{Road, hash2 as hash, pip, road_w, seg_dist};
 
 struct Raster {
     x0: f32,
