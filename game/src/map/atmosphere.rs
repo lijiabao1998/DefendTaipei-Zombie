@@ -304,7 +304,7 @@ pub fn night_ev100(night: f32) -> f32 {
 }
 
 /// Game minutes between steps of the sun: about 15 real seconds at the
-/// default day length, a 1.3° turn the shadows take in one go.
+/// default day length, a turn of about 1° that [`SunGlide`] eases into.
 pub const SUN_STEP_MINUTES: f32 = 6.0;
 
 /// The sun's rotation at `hour`, stepped every [`SUN_STEP_MINUTES`]. A sun that
@@ -317,6 +317,58 @@ pub fn sun_rotation(hour: f32, day: f32) -> Quat {
     Transform::IDENTITY
         .looking_to(toward_ground, Vec3::Y)
         .rotation
+}
+
+/// Real seconds the sun takes to turn to its next step. The step used to land in
+/// one frame and every shadow jumped (the tip of a 15 m building's by up to a
+/// metre); now it glides there and then holds still, so the cascades are only
+/// unsnapped for this long out of each step.
+pub const SUN_GLIDE_SECS: f32 = 1.5;
+
+/// A turn larger than this is not the clock ticking (one step is at most about
+/// 1.05°) but a jump in time or the switch to the night direction: take it at once.
+const SUN_GLIDE_MAX_TURN: f32 = 3.0_f32.to_radians();
+
+/// The sun's actual rotation, easing from its previous step to the current one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SunGlide {
+    from: Quat,
+    to: Quat,
+    progress: f32,
+    started: bool,
+}
+
+impl SunGlide {
+    /// Rotation after `dt` real seconds when the stepped sun points at `target`.
+    /// Between glides it returns `target` exactly, so the cascades stay snapped.
+    pub fn advance(&mut self, target: Quat, dt: f32) -> Quat {
+        if !self.started || self.to.angle_between(target) > SUN_GLIDE_MAX_TURN {
+            *self = Self {
+                from: target,
+                to: target,
+                progress: 1.0,
+                started: true,
+            };
+            return target;
+        }
+        if self.to != target {
+            self.from = self.current();
+            self.to = target;
+            self.progress = 0.0;
+        }
+        if self.progress < 1.0 {
+            self.progress = (self.progress + dt.max(0.0) / SUN_GLIDE_SECS).min(1.0);
+        }
+        self.current()
+    }
+
+    fn current(&self) -> Quat {
+        if self.progress >= 1.0 {
+            return self.to;
+        }
+        let t = self.progress;
+        self.from.slerp(self.to, t * t * (3.0 - 2.0 * t))
+    }
 }
 
 /// Where the sun shines from at `hour` (`sun.position` relative to the player).
@@ -791,8 +843,10 @@ fn source_stands(w: &super::WorldData, source: LightSource) -> bool {
 
 /// Fog and clear colour follow the time of day and rain; the sun moves across
 /// the sky with the hour and its shadows follow the player (`dayLight` in main.ts).
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_sky(
+    time: Res<Time>,
+    mut glide: Local<SunGlide>,
     flow: Res<State<GameFlow>>,
     campaign: Res<Campaign>,
     env: Res<ShelterEnvironment>,
@@ -818,8 +872,9 @@ fn update_sky(
     }
     // Only the rotation matters to a directional light. Bevy keeps its shadow
     // cascades texel-stable only while that rotation is constant, so it comes
-    // from the stepped sun direction alone, never from positions near the player.
-    let rotation = sun_rotation(hour, p.daylight);
+    // from the stepped sun direction alone, never from positions near the player,
+    // and only moves during the short glide to each new step.
+    let rotation = glide.advance(sun_rotation(hour, p.daylight), time.delta_secs());
     let target = player.single().map_or(Vec3::ZERO, |t| t.translation);
     for mut t in &mut sun {
         if t.rotation != rotation {
@@ -1208,6 +1263,72 @@ mod tests {
         assert!(forward.dot(-sun_offset(9.0, 1.0).normalize()) > 0.9999);
         // night keeps one fixed moon direction
         assert_eq!(sun_rotation(1.0, 0.0), sun_rotation(3.5, 0.0));
+    }
+
+    #[test]
+    fn each_sun_step_glides_then_holds_exactly() {
+        let mut glide = SunGlide::default();
+        let a = sun_rotation(9.0, 1.0);
+        let b = sun_rotation(9.1, 1.0);
+        // the first frame starts where the sun is, with no glide
+        assert_eq!(glide.advance(a, 0.016), a);
+        assert_eq!(glide.advance(a, 0.016), a);
+        // a new step starts at the old rotation and eases toward the new one
+        let first = glide.advance(b, 0.0);
+        assert!(first.angle_between(a) < 1e-5);
+        let mid = glide.advance(b, SUN_GLIDE_SECS * 0.5);
+        let half = a.angle_between(b) * 0.5;
+        assert!((a.angle_between(mid) - half).abs() < 1e-4);
+        // and then lands on the step bit-identically and stays there
+        assert_eq!(glide.advance(b, SUN_GLIDE_SECS), b);
+        assert_eq!(glide.advance(b, 0.016), b);
+        // no frame moves the sun further than a whole step
+        let mut glide = SunGlide::default();
+        glide.advance(a, 0.0);
+        let mut last = a;
+        for _ in 0..200 {
+            let now = glide.advance(b, 1.0 / 60.0);
+            assert!(last.angle_between(now) <= a.angle_between(b) * 0.1);
+            last = now;
+        }
+        assert_eq!(last, b);
+    }
+
+    #[test]
+    fn jumps_in_time_and_nightfall_turn_the_sun_at_once() {
+        let mut glide = SunGlide::default();
+        glide.advance(sun_rotation(9.0, 1.0), 0.016);
+        // a load or a skip across the day lands on the new direction this frame
+        let evening = sun_rotation(17.0, 1.0);
+        assert_eq!(glide.advance(evening, 0.016), evening);
+        let night = sun_rotation(23.0, 0.0);
+        assert_eq!(glide.advance(night, 0.016), night);
+        // every real step of the day is small enough to glide
+        for tenth in 56..196 {
+            let (h0, h1) = (tenth as f32 / 10.0, (tenth + 1) as f32 / 10.0);
+            assert!(
+                sun_rotation(h0, 1.0).angle_between(sun_rotation(h1, 1.0)) < SUN_GLIDE_MAX_TURN
+            );
+        }
+    }
+
+    #[test]
+    fn the_sun_keeps_up_with_a_clock_twenty_times_as_fast() {
+        // asleep or at the top speed (`advance_story`) a step comes every 0.75 s,
+        // so each glide is cut short by the next one
+        let minutes_per_frame = crate::story::GAME_MINUTES_PER_REAL_SECOND * 20.0 / 60.0;
+        let mut glide = SunGlide::default();
+        let mut worst = 0.0_f32;
+        let mut hour = 5.6;
+        while hour < 19.6 {
+            let target = sun_rotation(hour, 1.0);
+            let shown = glide.advance(target, 1.0 / 60.0);
+            let behind = (shown * Vec3::NEG_Z).angle_between(target * Vec3::NEG_Z);
+            worst = worst.max(behind.to_degrees());
+            hour += minutes_per_frame / 60.0;
+        }
+        // two steps at most, twelve minutes on the clock
+        assert!(worst < 2.2, "the sun fell {worst} degrees behind the clock");
     }
 
     #[test]
