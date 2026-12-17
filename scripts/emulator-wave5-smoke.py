@@ -229,6 +229,7 @@ def launch_continue(out: Path, tag: str, verify_portrait: bool = False) -> None:
     # The actual shipped title has this stable portrait Continue center.
     audio.tap([194, 598, 196, 600], r'DTUI action=Continue$')
     audio.wait_log(r'DTUI flow=Playing ', 1, 90)
+    audio.wait_lifted()
     panel('None')
     (out / (tag + '-continue-logcat.txt')).write_text(audio.logs())
 

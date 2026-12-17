@@ -62,6 +62,12 @@ def wait_log(pattern: str, wanted: int = 1, timeout: int = 90) -> None:
     raise TimeoutError(f'Missing actual Android action: {pattern}, wanted {wanted}')
 
 
+def wait_lifted(timeout: int = 180) -> None:
+    # A run stands still, and takes no taps, until its loading screen has faded.
+    # `held` is logged before the run's own `DTUI flow=` line, `lifted` when it moves.
+    wait_log(r'DTLOADING lifted ', count(r'DTLOADING held '), timeout)
+
+
 def current_layout(viewport: tuple[int, int] | None = None) -> dict:
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:

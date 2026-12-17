@@ -184,6 +184,7 @@ PY_IDENTITY
   # Required before the first tap following any rotation or cold launch.
   capture "$tag-title" 390 844
   tap_wait 195 599 'DTUI action=Continue$' 'DTUI flow=Playing '
+  wait_lifted
   capture "$tag-world" 390 844
 }
 
