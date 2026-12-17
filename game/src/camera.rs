@@ -6,6 +6,7 @@ use bevy::{
     camera::ScalingMode,
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
+    render::{renderer::RenderAdapterInfo, view::NoIndirectDrawing},
     window::PrimaryWindow,
 };
 
@@ -49,9 +50,9 @@ impl Plugin for CameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera(mut commands: Commands, adapter: Option<Res<RenderAdapterInfo>>) {
     let target = crate::player::spawn_point();
-    commands.spawn((
+    let mut camera = commands.spawn((
         GameCamera,
         Camera3d::default(),
         Projection::from(OrthographicProjection {
@@ -89,6 +90,23 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         },
     ));
+    let adapter_name = adapter.as_deref().map(|info| info.name.as_str());
+    if indirect_draws_unreliable(cfg!(target_os = "android"), adapter_name) {
+        // only takes effect when added with the camera; its sun shadow cascades inherit it
+        camera.insert(NoIndirectDrawing);
+    }
+}
+
+/// Whether this camera must draw with plain instanced draws instead of
+/// GPU-culled indirect draws. Those read each batch's draw count from a buffer
+/// that a compute pass fills earlier in the same frame, and Adreno drivers can
+/// start the draw before that write lands (bevyengine/bevy#26928,
+/// gfx-rs/wgpu#11387). Whole batches, such as one building's walls, then drop
+/// out of the sun's shadow map for a frame, so building shadows flicker while
+/// the player walks. An Android adapter not known yet is treated as Adreno,
+/// since the camera only takes this setting when it is spawned.
+fn indirect_draws_unreliable(android: bool, adapter_name: Option<&str>) -> bool {
+    android && adapter_name.is_none_or(|name| name.contains("Adreno"))
 }
 
 fn sync_camera_preset(
@@ -170,4 +188,49 @@ fn follow_player(
     let target = player.translation;
     cam.translation = target + CAM_OFFSET;
     cam.look_at(target, Vec3::Y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adreno_phones_draw_without_indirect_counts() {
+        // Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite report these names through Vulkan
+        for name in ["Adreno (TM) 740", "Adreno (TM) 750", "Adreno (TM) 830"] {
+            assert!(indirect_draws_unreliable(true, Some(name)), "{name}");
+        }
+        // the adapter can be unknown when the camera spawns; the setting cannot be added later
+        assert!(indirect_draws_unreliable(true, None));
+    }
+
+    #[test]
+    fn other_gpus_keep_gpu_culling() {
+        assert!(!indirect_draws_unreliable(true, Some("Mali-G715")));
+        assert!(!indirect_draws_unreliable(
+            true,
+            Some("PowerVR D-Series DXT-48-1536")
+        ));
+        // desktop and the desktop QA runs never take the workaround, whatever the adapter
+        assert!(!indirect_draws_unreliable(false, Some("Adreno (TM) 740")));
+        assert!(!indirect_draws_unreliable(
+            false,
+            Some("llvmpipe (LLVM 19.1.7, 256 bits)")
+        ));
+        assert!(!indirect_draws_unreliable(false, None));
+    }
+
+    #[test]
+    fn spawned_camera_matches_the_platform_rule() {
+        let mut app = App::new();
+        app.add_systems(Startup, spawn_camera);
+        app.update();
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<Has<NoIndirectDrawing>, With<GameCamera>>();
+        let flags: Vec<bool> = cameras.iter(world).collect();
+        assert_eq!(
+            flags,
+            vec![indirect_draws_unreliable(cfg!(target_os = "android"), None)]
+        );
+    }
 }

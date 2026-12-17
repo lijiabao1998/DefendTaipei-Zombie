@@ -66,12 +66,13 @@ The menus follow the [Web game](https://github.com/lijiabao1998/defendtaipei)'s:
 
 ## Light, fog and shadows
 
-The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30) and [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31)):
+The city is lit like [DefendTaipei-Android](https://github.com/lijiabao1998/DefendTaipei-Android) after its lighting pass ([#29](https://github.com/lijiabao1998/DefendTaipei-Android/pull/29), with the shadow fixes from [#30](https://github.com/lijiabao1998/DefendTaipei-Android/pull/30), [#31](https://github.com/lijiabao1998/DefendTaipei-Android/pull/31), [#51](https://github.com/lijiabao1998/DefendTaipei-Android/pull/51) and [#52](https://github.com/lijiabao1998/DefendTaipei-Android/pull/52)):
 - **Tone and daylight:** ACES tone mapping and the Web's Taipei daylight curve, with a quick dawn, a flat humid day, a golden hour and a blue hour.
 - **Sun and sky:** the sun's colour and direction move with the hour. Distance fog and the sky colour follow the time of day and rain.
 - **Night:** a warm fill rises from the street, and the exposure opens by up to 1.3 EV, so lamp pools and lit windows still read on a phone screen.
 - **On phones:** two-cascade 2048 px sun shadows and FXAA. MSAA stays off on phones because it can panic on some GPUs (bevy#8229); desktop uses 4× MSAA. Auto now starts the scene at 100%.
-- **Keeping phone shadows steady:** shadows drop with the constrained 70%/60% performance tier. If sustained slow frames caused that drop, they stay off until the performance settings change. The sun turns in six-game-minute steps, so shadow edges do not crawl.
+- **Keeping phone shadows steady:** shadows drop with the constrained 70%/60% performance tier. If sustained slow frames caused that drop, they stay off until the performance settings change. The sun turns in six-game-minute steps, so shadow edges do not crawl, and glides to each step over 1.5 seconds, so they do not jump either. GPU-counted draws made building shadows flicker on Adreno (Snapdragon) phones, so those phones draw without them.
+- **The cutaway keeps its shadows:** a building that opens for the camera, or because you are inside it, is hidden from the camera only. Its roof and its walls keep their full shadow, on the street and in the rooms.
 
 Only the picture changes. Gameplay night, curfew, the infected's night behaviour and the siege times are unchanged. See [Android performance](docs/ANDROID-PERFORMANCE.md).
 
@@ -189,7 +190,7 @@ Use the exact [Actions result](https://github.com/lijiabao1998/DefendTaipei-Zomb
 | Source | Pinned revision |
 | --- | --- |
 | Native foundation | `lijiabao1998/DefendTaipei-Android@6dbfd691cd5c82ffd375da20711533596cd52102` |
-| Lighting import | `lijiabao1998/DefendTaipei-Android@3e36ffbf18cc052bb0a70d8091d0f3be57c64d8c` (#29), plus the shadow parts of `322c190` (#30) and `f4bf145` (#31) |
+| Lighting import | `lijiabao1998/DefendTaipei-Android@3e36ffbf18cc052bb0a70d8091d0f3be57c64d8c` (#29), plus the shadow parts of `322c190` (#30) and `f4bf145` (#31), and the shadow fixes `2a623cc`, `bdb4a3a`, `252cf5b` (#51) and `074b453` (#52) |
 | Temple import | `lijiabao1998/DefendTaipei-Android@322c1903f46eeaa114c5840398442b876f8d2bb4` (#30), a port of Web `src/map/temple.ts` (v24.15) |
 | Red House and 剝皮寮 import | `lijiabao1998/DefendTaipei-Android@f4bf1452b94076b8bb527f1682cb3f3bedaf028b` (#31), a port of Web `src/map/landmarks.ts` (v24.17) |
 | 華西街 import | `lijiabao1998/DefendTaipei-Android@8c51b3113a38f24072dd30fe428238bac68a1e9a` (#32), a port of Web `src/map/huaxi.ts` (v24.16) |
