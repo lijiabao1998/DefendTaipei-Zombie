@@ -37,7 +37,8 @@ pub mod upstairs;
 pub mod walkin;
 pub mod wreckage;
 
-use bevy::camera::visibility::RenderLayers;
+use bevy::camera::visibility::{RenderLayers, VisibilitySystems};
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use serde::Serialize;
@@ -220,6 +221,15 @@ pub struct BldBase(pub u32);
 #[derive(Component, Clone)]
 #[require(RenderLayers)]
 pub struct BldDetail(pub u32);
+
+/// Casts the shadow of a wall or ground-floor mesh while the cutaway lowers that
+/// part (the player is inside the building, or upstairs): the same mesh at full
+/// height on [`SHADOW_ONLY_LAYER`], made when the part goes down and gone when it
+/// stands again. The lowered part casts nothing meanwhile, because a wall that
+/// starts above an arcade or a door would hang low in the opening and take the
+/// light away there. So a building's shadow stays the same when the player walks in.
+#[derive(Component)]
+pub struct BldWallShadow(pub u32);
 
 /// Render layer that the game camera never draws but the sun renders into its
 /// shadow map. The cutaway moves roofs and facade detail here instead of hiding
@@ -509,8 +519,11 @@ impl Plugin for MapPlugin {
             )
             .add_systems(
                 PostUpdate,
+                // ahead of both, so that a lowered wall and the shadow standing in
+                // for it change places within one frame
                 cutaway
-                    .after(TransformSystems::Propagate)
+                    .before(TransformSystems::Propagate)
+                    .before(VisibilitySystems::VisibilityPropagate)
                     .run_if(crate::boot::done),
             );
     }
@@ -788,12 +801,14 @@ pub(crate) fn exterior_blocks_camera(b: &data::Bld, p: Vec2) -> bool {
 /// in does too, and its walls shrink to a low ring.
 #[allow(clippy::too_many_arguments)]
 fn cutaway(
+    mut commands: Commands,
     player: Option<Single<&Transform, With<Player>>>,
     prefs: Option<Res<crate::settings::GamePreferences>>,
     mats: Option<Res<MapMaterials>>,
     cutaway_mats: Option<Res<occlusion::CutawayMaterials>>,
     mut walls: Query<
         (
+            Entity,
             &mut BldWalls,
             Option<&mut MeshMaterial3d<StandardMaterial>>,
             Option<&mut MeshMaterial3d<occlusion::CutawayMaterial>>,
@@ -802,9 +817,11 @@ fn cutaway(
         (Without<Player>, Without<BldBase>),
     >,
     mut bases: Query<
-        (&BldBase, &MapMeshMaterial, &mut Transform),
+        (Entity, &BldBase, &MapMeshMaterial, &mut Transform),
         (Without<Player>, Without<BldWalls>),
     >,
+    parts: Query<(&Mesh3d, &MapMeshMaterial, &ChildOf)>,
+    wall_shadows: Query<(Entity, &BldWallShadow)>,
     mut roofs: Query<(&BldRoof, &mut RenderLayers), Without<BldDetail>>,
     mut details: Query<(&BldDetail, &mut RenderLayers), Without<BldRoof>>,
     upstairs: Option<Res<crate::upstairs::Upstairs>>,
@@ -848,7 +865,33 @@ fn cutaway(
             _ => 1.0,
         }
     };
-    for (mut bw, std_mat, cut_mat, mut tf) in &mut walls {
+    // Lowers or raises one part, and swaps its shadow with the full-height one.
+    let mut set_height = |part: Entity, id: u32, mut tf: Mut<Transform>| {
+        let (was, now) = (tf.scale.y, height_scale(id));
+        if was == now {
+            return;
+        }
+        tf.scale.y = now;
+        if now >= 1.0 {
+            commands.entity(part).try_remove::<NotShadowCaster>();
+        } else if was >= 1.0
+            && let Ok((mesh, mat, building)) = parts.get(part)
+        {
+            commands.entity(part).try_insert(NotShadowCaster);
+            let mut shadow = commands.spawn((
+                BldWallShadow(id),
+                mesh.clone(),
+                RenderLayers::layer(SHADOW_ONLY_LAYER),
+                ChildOf(building.parent()),
+            ));
+            // the part's own material, whose shadow pipeline is already in use
+            match cutaway_mats.as_deref().and_then(|cm| cm.material(mat.0)) {
+                Some(cut) => shadow.insert(MeshMaterial3d(cut)),
+                None => shadow.insert(MeshMaterial3d(material(&mats, mat.0))),
+            };
+        }
+    };
+    for (part, mut bw, std_mat, cut_mat, tf) in &mut walls {
         let f = front.contains(&bw.id) || inside == Some(bw.id) || under_arcade == Some(bw.id);
         if f != bw.faded {
             bw.faded = f;
@@ -868,18 +911,17 @@ fn cutaway(
             }
         }
         // v23.4 upstairs: the walls rise to the floor and stop in a low ring
-        let sy = height_scale(bw.id);
-        if tf.scale.y != sy {
-            tf.scale.y = sy;
-        }
+        set_height(part, bw.id, tf);
     }
-    for (base, mat, mut tf) in &mut bases {
+    for (part, base, mat, tf) in &mut bases {
         if matches!(mat.0, Mat::Floor | Mat::ArcadeFloor(_)) {
             continue;
         }
-        let sy = height_scale(base.0);
-        if tf.scale.y != sy {
-            tf.scale.y = sy;
+        set_height(part, base.0, tf);
+    }
+    for (shadow, of) in &wall_shadows {
+        if height_scale(of.0) >= 1.0 {
+            commands.entity(shadow).try_despawn();
         }
     }
     // Cut roofs and detail move to the shadow-only layer rather than being hidden,
@@ -1268,6 +1310,125 @@ mod streaming_work_tests {
                 0.12
             };
             assert_eq!(tf.scale.y, expected);
+        }
+    }
+
+    #[test]
+    fn a_lowered_part_leaves_its_shadow_to_a_full_height_copy() {
+        use crate::upstairs::Upstairs;
+
+        let data = world();
+        let (b, stair) = data
+            .blds
+            .iter()
+            .filter(|b| !data.is_replaced(b.id) && b.arcade.is_some() && b.is_indoors(b.c))
+            .filter(|b| data.live_bld_at(b.c).is_some_and(|at| at.id == b.id))
+            .find_map(|b| {
+                let stair = *upstairs::stair_of(data, b.id)?;
+                (stair.floors >= 3).then_some((b, stair))
+            })
+            .expect("an arcade house of three storeys with a stairwell");
+        let door = b.door.unwrap();
+
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mats = textures::build_materials(&mut images, &mut materials);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut app = App::new();
+        app.insert_resource(mats.clone())
+            .init_resource::<Upstairs>()
+            .add_systems(Update, cutaway);
+        spawn_chunk(
+            &mut app.world_mut().commands(),
+            &mut meshes,
+            &mats,
+            ChunkMeshes {
+                key: ChunkKey::of(b.c),
+                lod: Lod::Near,
+                merged: Parts::default(),
+                buildings: vec![(b.id, build::building(b, Lod::Near))],
+            },
+        );
+        app.world_mut().flush();
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+
+        // where the survivor stands, the floor, and whether that lowers the house
+        let far = data.max + Vec2::splat(100.0);
+        let steps = [
+            (far, 1, false),
+            (door.p + door.n * 0.6, 1, false),
+            (b.c, 1, true),
+            (b.c, 2, true),
+            (b.c, 3, true),
+            (b.c, 1, true),
+            (far, 1, false),
+            (b.c, 1, true),
+            (far, 1, false),
+        ];
+        let mut kept: Option<HashSet<Entity>> = None;
+        for (i, (at, floor, lowered)) in steps.into_iter().enumerate() {
+            app.world_mut()
+                .get_mut::<Transform>(player)
+                .unwrap()
+                .translation = Vec3::new(at.x, 0.0, at.y);
+            let mut up = Upstairs::default();
+            if floor > 1 {
+                up.enter(stair, floor);
+            }
+            app.insert_resource(up);
+            app.update();
+
+            let mut down = HashSet::new();
+            let mut building = None;
+            for (mesh, mat, tf, silent, parent) in app
+                .world_mut()
+                .query_filtered::<(
+                    &Mesh3d,
+                    &MapMeshMaterial,
+                    &Transform,
+                    Has<NotShadowCaster>,
+                    &ChildOf,
+                ), Or<(With<BldWalls>, With<BldBase>)>>()
+                .iter(app.world())
+            {
+                let floor = matches!(mat.0, Mat::Floor | Mat::ArcadeFloor(_));
+                assert_eq!(tf.scale.y < 1.0, lowered && !floor, "step {i}, {:?}", mat.0);
+                assert_eq!(silent, tf.scale.y < 1.0, "step {i}, {:?}", mat.0);
+                if silent {
+                    assert!(down.insert(mesh.0.id()));
+                    building = Some(parent.parent());
+                }
+            }
+            let mut copies = HashSet::new();
+            let mut entities = HashSet::new();
+            for (entity, shadow, mesh, layers, tf, parent) in app
+                .world_mut()
+                .query::<(
+                    Entity,
+                    &BldWallShadow,
+                    &Mesh3d,
+                    &RenderLayers,
+                    &Transform,
+                    &ChildOf,
+                )>()
+                .iter(app.world())
+            {
+                assert_eq!(shadow.0, b.id);
+                assert!(is_cut_away(layers), "the camera never draws the copy");
+                assert!(layers.intersects(&RenderLayers::layer(SHADOW_ONLY_LAYER)));
+                assert_eq!(*tf, Transform::default(), "the copy keeps the full height");
+                assert_eq!(Some(parent.parent()), building, "it leaves with its house");
+                assert!(copies.insert(mesh.0.id()), "one copy for each part");
+                entities.insert(entity);
+            }
+            assert_eq!(copies, down, "step {i}");
+            assert_eq!(copies.len() > 1, lowered, "walls and ground floor alike");
+            // going from floor to floor keeps the copies that are there
+            if lowered {
+                assert_eq!(*kept.get_or_insert(entities.clone()), entities);
+            } else {
+                kept = None;
+            }
         }
     }
 }

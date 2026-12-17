@@ -60,7 +60,7 @@ impl Upstairs {
         &self.fixtures
     }
 
-    fn enter(&mut self, stair: Stair, f: u8) {
+    pub(crate) fn enter(&mut self, stair: Stair, f: u8) {
         let w = crate::map::world();
         let b = &w.blds[stair.building as usize];
         self.fixtures = plan_floor(w, b, &stair, f);
