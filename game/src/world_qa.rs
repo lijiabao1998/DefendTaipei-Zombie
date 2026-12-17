@@ -444,10 +444,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             KINDS[kind]
         );
     }
-    if world
-        .get_resource::<crate::ui::loading::LoadingScreen>()
-        .is_some_and(crate::ui::loading::LoadingScreen::visible)
-    {
+    if crate::ui::loading::covers(world) {
         return Ok(());
     }
     run.frames += 1;

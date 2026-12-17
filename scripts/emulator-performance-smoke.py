@@ -251,6 +251,7 @@ def main() -> None:
         audio.wait_log(r'DTPERF fps=', audio.count(r'DTPERF fps=') + 1, 90)
         tap_point(195, 599, r'DTUI action=Continue')
         audio.wait_log(r'DTUI flow=Playing ')
+        audio.wait_lifted()
         layout = open_performance(pause_settings())
         viewport = rotate(True)
         layout = audio.current_layout(viewport)

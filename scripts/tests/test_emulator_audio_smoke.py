@@ -23,6 +23,20 @@ class EmulatorAudioSmokeTests(unittest.TestCase):
         self.assertTrue(smoke.volume_matches(0.65, 0.65))
         self.assertFalse(smoke.volume_matches(0.8, 0.65))
 
+    def test_taps_wait_until_the_run_behind_the_loading_screen_moves(self):
+        held = 'DTLOADING held flow=Playing\nDTUI flow=Playing viewport=390x844\n'
+        lifted = held + 'DTLOADING lifted flow=Playing pause=false\n'
+        for logs in ([held, held, lifted],
+                     # an earlier run's pair does not stand in for this one's
+                     [lifted + held, lifted + held, lifted + lifted],
+                     # no loading screen was needed
+                     ['DTUI flow=Prologue viewport=390x844\n'] * 2):
+            with mock.patch.object(smoke, 'logs', side_effect=logs) as read, \
+                    mock.patch.object(smoke, 'adb', return_value='4321'), \
+                    mock.patch.object(smoke.time, 'sleep'):
+                smoke.wait_lifted()
+            self.assertEqual(read.call_count, len(logs))
+
     def test_volume_readback_preserves_actual_guest_range(self):
         for maximum in (15, 25):
             result = smoke.parse_media_volume(f'[v] volume is 7 in range [0..{maximum}]\n')

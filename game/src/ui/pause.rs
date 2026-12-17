@@ -104,7 +104,16 @@ pub(super) fn drive_pause(
         MessageWriter<ToggleMap>,
         MessageWriter<OpenPanel>,
     ),
+    mut hold: ResMut<super::loading::LoadingHold>,
 ) {
+    if hold.on {
+        // Still behind the loading screen, where no menu could be seen. Esc or
+        // Back meanwhile is kept for when the screen is gone.
+        for _ in toggles.read() {
+            hold.menu = !hold.menu;
+        }
+        return;
+    }
     if !matches!(flow.get(), GameFlow::Playing) {
         toggles.clear();
         view.help = None;

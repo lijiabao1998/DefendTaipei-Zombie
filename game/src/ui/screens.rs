@@ -219,10 +219,12 @@ pub(super) fn prologue_clicks(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     consumed: Res<ConsumedPresses>,
+    pause: Res<super::PauseOpen>,
     mut skip: MessageWriter<SkipPrologue>,
     mut sfx: MessageWriter<SfxEvent>,
 ) {
-    if !matches!(flow.get(), GameFlow::Prologue) {
+    // held still: the loading screen is over it, and it has not been seen yet
+    if pause.0 || !matches!(flow.get(), GameFlow::Prologue) {
         return;
     }
     let skip_rect = prologue_layout(viewport_of(&windows)).screen.restart;

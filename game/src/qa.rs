@@ -5795,9 +5795,7 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
     if run.waiting_capture
         || run.frame < SETTLE_FRAMES
         || !flow_matches(world, stage.flow)
-        || world
-            .get_resource::<crate::ui::loading::LoadingScreen>()
-            .is_some_and(crate::ui::loading::LoadingScreen::visible)
+        || crate::ui::loading::covers(world)
     {
         return Ok(());
     }

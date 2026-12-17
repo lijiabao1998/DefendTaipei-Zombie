@@ -2624,6 +2624,7 @@ mod tests {
                     .init_resource::<crate::roles::SelectedRole>()
                     .init_resource::<crate::save::SaveStatus>()
                     .init_resource::<super::super::ConsumedPresses>()
+                    .init_resource::<super::super::loading::LoadingHold>()
                     .init_resource::<UiFont>()
                     .init_resource::<OpenCount>()
                     .add_message::<super::super::TitleAction>()

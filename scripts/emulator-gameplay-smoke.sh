@@ -104,6 +104,14 @@ wait_log() {
   return 1
 }
 
+wait_lifted() {
+  # A run stands still, and takes no taps, until its loading screen has faded.
+  # `held` is logged before the run's own `DTUI flow=` line, `lifted` when it moves.
+  alive || return 1
+  refresh_log || return 1
+  wait_log 'DTLOADING lifted ' "$(log_count 'DTLOADING held ')" 180
+}
+
 tap_wait() {
   local x="$1" y="$2" pattern="$3" flow="${4:-}" mode="${5:-held}" wanted flow_wanted=0
   alive || return 1
@@ -183,6 +191,7 @@ capture 01a-survivor-portrait 390 844
 tap_wait 262 784 'DTUI action=ReviewDeparture$'
 capture 01b-departure-portrait 390 844
 tap_wait 262 784 'DTUI action=NewGame$' 'DTUI flow=Prologue '
+wait_lifted
 capture 02-prologue-portrait 390 844
 # prologue_layout's 390x844 skip button spans (16,740)..(374,812).
 tap_wait 195 776 'DTUI action=Skip$' 'DTUI flow=Playing '
@@ -251,6 +260,7 @@ tap_wait 195 464 'DTUI action=SaveMenu$' 'DTUI flow=Title '
 read_save menu-save
 capture 08-title-with-save 390 844
 tap_wait 195 599 'DTUI action=Continue$' 'DTUI flow=Playing '
+wait_lifted
 tap_wait 122 787 'DTUI panel=Some\(Shelter\)$'
 capture 09-continued-shelter 390 844
 # A second prayer is disabled. Saving again captures the restored state.

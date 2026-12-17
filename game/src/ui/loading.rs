@@ -7,13 +7,17 @@
 //! survivor's streets are on screen, and on departure if the streets round the
 //! starting point are still being built behind the title. Nothing on it is
 //! timed for show: when the work is done it fades out.
+//!
+//! The run underneath stands still until it has faded ([`hold_world`]): nobody
+//! is shot at, and no clock moves, before the street can be seen.
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use bevy::window::PrimaryWindow;
+use bevy::window::{AppLifecycle, PrimaryWindow, WindowFocused};
 
 use super::backdrop::{BACKDROPS, BackdropImages};
 use super::style::{DIM, INK, SIGNAL, TEXT};
+use super::{ConsumedPresses, PauseOpen};
 use crate::boot::{Boot, STREETS_EN, STREETS_ZH};
 use crate::game_flow::{GameFlow, StartGame};
 use crate::i18n::{Language, UiFont, tr};
@@ -81,6 +85,68 @@ impl LoadingScreen {
         if !BACKDROPS.is_empty() {
             self.backdrop = (self.backdrop + 1) % BACKDROPS.len();
         }
+    }
+}
+
+/// The run behind the loading screen, standing still until the screen is gone.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct LoadingHold {
+    pub on: bool,
+    /// Esc, Back or leaving the app meanwhile: the run opens on the pause menu.
+    pub menu: bool,
+}
+
+/// Nothing to look at yet: the screen is up or fading, or the run under it has
+/// still to move. The picture-taking test runs wait for this.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn covers(world: &World) -> bool {
+    world
+        .get_resource::<LoadingScreen>()
+        .is_some_and(LoadingScreen::visible)
+        || world
+            .get_resource::<LoadingHold>()
+            .is_some_and(|hold| hold.on)
+}
+
+/// Holds the run under the screen still, and lets it go once the screen has
+/// faded away. [`PauseOpen`] is what everything in the run already stops for;
+/// there is no pause menu ([`super::pause::drive_pause`]).
+///
+/// Runs right after the flow has changed, so not even the first frame of a
+/// run passes unseen.
+pub(super) fn hold_world(
+    flow: Res<State<GameFlow>>,
+    screen: Res<LoadingScreen>,
+    mut hold: ResMut<LoadingHold>,
+    mut pause: ResMut<PauseOpen>,
+    mut consumed: ResMut<ConsumedPresses>,
+    mut focus: MessageReader<WindowFocused>,
+    mut lifecycle: MessageReader<AppLifecycle>,
+) {
+    let left = focus.read().filter(|event| !event.focused).count()
+        + lifecycle
+            .read()
+            .filter(|event| matches!(event, AppLifecycle::WillSuspend | AppLifecycle::Suspended))
+            .count();
+    let playing = flow.get() == &GameFlow::Playing;
+    let covered = screen.visible() && (playing || flow.get() == &GameFlow::Prologue);
+    if !covered && !hold.on {
+        return;
+    }
+    hold.menu |= left > 0;
+    // the buttons under the screen cannot be seen, so they cannot be pressed
+    consumed.points.clear();
+    if covered {
+        if !hold.on {
+            println!("DTLOADING held flow={:?}", flow.get());
+        }
+        hold.on = true;
+        pause.0 = true;
+    } else {
+        // the opening has no pause menu
+        pause.0 = playing && hold.menu;
+        *hold = LoadingHold::default();
+        println!("DTLOADING lifted flow={:?} pause={}", flow.get(), pause.0);
     }
 }
 
@@ -694,5 +760,259 @@ pub(super) fn update(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game_flow::{Campaign, FlowSet, GameFlowPlugin};
+    use crate::input::{InputPlugin, InputSet, PlayerInput};
+    use crate::ui::{FlowUiPlugin, TogglePause, UiModal, pause::PauseRoot, shelter};
+    use crate::worldplay::WorldInputSet;
+    use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+    use std::time::Duration;
+
+    const VIEW: Vec2 = Vec2::new(390.0, 844.0);
+
+    /// The flow, the touch controls and the game's own UI, ten frames a second.
+    fn app(flow: GameFlow) -> App {
+        let mut app = App::new();
+        app.insert_resource(crate::boot::BootEnabled)
+            .add_plugins((MinimalPlugins, StatesPlugin))
+            .init_resource::<Language>()
+            .init_resource::<UiFont>()
+            .init_resource::<crate::combat::GameState>()
+            .init_resource::<crate::inventory::Inventory>()
+            .init_resource::<crate::survival::Shelter>()
+            .init_resource::<crate::worldplay::PlayerNeeds>()
+            .init_resource::<crate::worldplay::MoralPrompt>()
+            .init_resource::<crate::worldplay::WorldNotice>()
+            .init_resource::<SaveStatus>()
+            .init_resource::<MapReady>()
+            .init_resource::<crate::player::MoveInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Touches>()
+            .add_message::<WindowFocused>()
+            .add_message::<AppLifecycle>()
+            .add_message::<crate::combat::ResetCombat>()
+            .add_message::<crate::combat::PlayerDied>()
+            .add_message::<crate::audio::SfxEvent>()
+            .add_message::<crate::worldplay::WorldAction>()
+            .add_message::<crate::save::SaveGame>()
+            .add_message::<ContinueGame>()
+            .add_message::<LoadCompleted>()
+            .add_message::<crate::save::SaveAndMenu>()
+            .add_plugins((GameFlowPlugin, InputPlugin, FlowUiPlugin))
+            .insert_state(flow)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                100,
+            )))
+            .configure_sets(Update, WorldInputSet.after(InputSet).before(FlowSet));
+        app.world_mut().spawn((
+            Window {
+                resolution: (VIEW.x as u32, VIEW.y as u32).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut()
+            .spawn((crate::player::Player, Transform::default()));
+        app
+    }
+
+    /// The loading screen over a run whose streets are not on screen yet.
+    fn cover(app: &mut App, job: LoadingJob) {
+        app.world_mut().resource_mut::<MapReady>().near = (3, 9);
+        let mut screen = app.world_mut().resource_mut::<LoadingScreen>();
+        screen.start(job);
+        // the save has been read; what is left is the streets
+        screen.loaded = true;
+    }
+
+    /// The streets arrive: plays until the screen is gone, and the frame after it.
+    fn uncover(app: &mut App, mut each: impl FnMut(&App)) {
+        app.world_mut().resource_mut::<MapReady>().near = (9, 9);
+        for _ in 0..60 {
+            if !app.world().resource::<LoadingScreen>().visible() {
+                app.update();
+                return;
+            }
+            each(app);
+            app.update();
+        }
+        panic!("the loading screen never faded");
+    }
+
+    fn clock(app: &App) -> f32 {
+        app.world().resource::<Campaign>().game_min
+    }
+
+    fn paused(app: &App) -> bool {
+        app.world().resource::<PauseOpen>().0
+    }
+
+    fn menus(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world
+            .query_filtered::<(), With<PauseRoot>>()
+            .iter(world)
+            .count()
+    }
+
+    #[test]
+    fn a_continued_run_stands_still_until_its_loading_screen_is_gone() {
+        let mut app = app(GameFlow::Title);
+        app.update();
+        app.world_mut().resource_mut::<Campaign>().game_min = 440.0;
+        // what a load does: the run begins behind the screen
+        cover(&mut app, LoadingJob::Continue);
+        app.world_mut()
+            .resource_mut::<NextState<GameFlow>>()
+            .set(GameFlow::Playing);
+        for _ in 0..50 {
+            app.update();
+            assert_eq!(
+                app.world().resource::<State<GameFlow>>().get(),
+                &GameFlow::Playing
+            );
+            // from its first frame on
+            assert_eq!(clock(&app), 440.0);
+            assert!(paused(&app));
+        }
+        assert_eq!(menus(&mut app), 0, "a pause menu behind the loading screen");
+        uncover(&mut app, |app| {
+            assert!(paused(app), "the run moved while the screen was fading");
+            assert_eq!(clock(app), 440.0);
+        });
+        assert!(!paused(&app));
+        assert!(clock(&app) > 440.0);
+        assert_eq!(menus(&mut app), 0);
+    }
+
+    #[test]
+    fn a_press_on_the_loading_screen_reaches_nothing_under_it() {
+        let mut app = app(GameFlow::Playing);
+        app.update();
+        cover(&mut app, LoadingJob::Continue);
+        app.update();
+        // where the pause button, the shelter button and the ground will be
+        for point in [
+            shelter::toolbar_rects(VIEW)[4].center(),
+            shelter::toolbar_rects(VIEW)[1].center(),
+            VIEW * 0.5,
+        ] {
+            app.world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>()
+                .single_mut(app.world_mut())
+                .unwrap()
+                .set_cursor_position(Some(point));
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+            assert!(!app.world().resource::<PlayerInput>().fire);
+            assert!(!app.world().resource::<UiModal>().open);
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+            app.update();
+        }
+        uncover(&mut app, |_| {});
+        assert!(!paused(&app), "a press meanwhile opened the pause menu");
+        assert!(!app.world().resource::<UiModal>().open);
+    }
+
+    #[test]
+    fn leaving_while_it_loads_opens_the_run_on_the_pause_menu() {
+        let away = |app: &mut App| {
+            app.world_mut().write_message(WindowFocused {
+                window: Entity::PLACEHOLDER,
+                focused: false,
+            });
+        };
+        let suspend = |app: &mut App| {
+            app.world_mut().write_message(AppLifecycle::WillSuspend);
+        };
+        let escape = |app: &mut App| {
+            app.world_mut().write_message(TogglePause);
+        };
+        let twice = |app: &mut App| {
+            app.world_mut().write_message(TogglePause);
+            app.update();
+            app.world_mut().write_message(TogglePause);
+        };
+        let cases: [(&str, &dyn Fn(&mut App), bool); 4] = [
+            ("another window", &away, true),
+            ("the app put away", &suspend, true),
+            ("Esc or Back", &escape, true),
+            ("Esc and Esc again", &twice, false),
+        ];
+        for (name, act, menu) in cases {
+            let mut app = app(GameFlow::Playing);
+            app.update();
+            cover(&mut app, LoadingJob::Continue);
+            app.update();
+            act(&mut app);
+            app.update();
+            app.update();
+            assert_eq!(menus(&mut app), 0, "{name}: no menu under the screen");
+            let before = clock(&app);
+            uncover(&mut app, |_| {});
+            assert_eq!(paused(&app), menu, "{name}");
+            assert_eq!(menus(&mut app), usize::from(menu), "{name}");
+            assert_eq!(clock(&app) == before, menu, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_opening_waits_for_the_loading_screen_too() {
+        let mut app = app(GameFlow::Prologue);
+        cover(&mut app, LoadingJob::Streets);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        for _ in 0..20 {
+            app.update();
+            assert_eq!(app.world().resource::<Campaign>().prologue_t, 0.0);
+        }
+        // a key down behind the screen has not skipped what nobody has seen
+        assert_eq!(
+            app.world().resource::<State<GameFlow>>().get(),
+            &GameFlow::Prologue
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        uncover(&mut app, |app| {
+            assert_eq!(app.world().resource::<Campaign>().prologue_t, 0.0);
+        });
+        assert!(app.world().resource::<Campaign>().prologue_t > 0.0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<State<GameFlow>>().get(),
+            &GameFlow::Playing
+        );
+    }
+
+    #[test]
+    fn a_run_with_no_loading_screen_is_never_held() {
+        let mut app = app(GameFlow::Playing);
+        app.update();
+        let before = clock(&app);
+        app.update();
+        assert!(!paused(&app) && clock(&app) > before);
+        // and the pause menu is still the player's own
+        app.world_mut().write_message(TogglePause);
+        app.update();
+        app.update();
+        assert!(paused(&app));
+        assert_eq!(menus(&mut app), 1);
     }
 }

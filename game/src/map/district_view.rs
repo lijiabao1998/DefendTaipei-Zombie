@@ -49,6 +49,21 @@ fn wanted(p: Vec2) -> Vec<Key> {
     });
     wanted
 }
+/// The outer tiles within `radius` of `p` that are on screen, and how many
+/// there are. Past the hand-built map there are no chunks: these are the
+/// streets a loading screen waits for there.
+pub(super) fn near_counts(resident: &Resident, p: Vec2, radius: f32) -> (usize, usize) {
+    let mut counts = (0, 0);
+    for k in wanted(p) {
+        let lo = origin(k);
+        let gap = (lo - p).max(p - (lo + TILE)).max(Vec2::ZERO);
+        if gap.length() < radius {
+            counts.1 += 1;
+            counts.0 += usize::from(resident.live.contains_key(&k));
+        }
+    }
+    counts
+}
 pub(super) fn stream(
     mut commands: Commands,
     cfg: Res<MapStreaming>,

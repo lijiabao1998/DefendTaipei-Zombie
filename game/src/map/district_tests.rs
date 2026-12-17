@@ -135,3 +135,40 @@ fn walk_and_cycle_from_the_core_to_dongyuan_market_and_back() {
         }
     }
 }
+
+#[test]
+fn every_street_has_something_for_the_loading_screen_to_wait_for() {
+    // Continue and a departure keep the loading screen up until the streets
+    // near the survivor are on screen. With nothing wanted there it stays up
+    // for ever, and past the hand-built map there are no chunks: the outer
+    // tiles are what it waits for.
+    let (chunks, tiles) = (
+        super::Streamer::default(),
+        super::district_view::Resident::default(),
+    );
+    let wanted = |p: Vec2| {
+        (
+            super::near_counts(&chunks, p).1,
+            super::district_view::near_counts(&tiles, p, super::NEAR_R).1,
+        )
+    };
+    for (name, at) in [
+        ("南機場", Vec2::new(144.6, 1335.75)),
+        ("青年公園", Vec2::new(300.0, 1990.0)),
+        ("馬場町", Vec2::new(420.0, 2350.0)),
+    ] {
+        let (near_chunks, near_tiles) = wanted(at);
+        assert_eq!(near_chunks, 0, "{name} is past the hand-built map");
+        assert!(near_tiles > 0, "{name}: nothing to wait for");
+    }
+    // anywhere a save can be made
+    let mut p = MIN;
+    while p.y <= MAX.y {
+        while p.x <= MAX.x {
+            let (near_chunks, near_tiles) = wanted(p);
+            assert!(near_chunks + near_tiles > 0, "nothing to wait for at {p}");
+            p.x += 50.0;
+        }
+        p = Vec2::new(MIN.x, p.y + 50.0);
+    }
+}
