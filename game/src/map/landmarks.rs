@@ -1262,7 +1262,7 @@ pub fn slate_image() -> Image {
 // ------------------------------------------------------------------------- runtime
 
 /// A whole landmark mesh. `casts`: it shades the city, so while the landmark
-/// is cut it moves to [`super::temple::SHADOW_ONLY_LAYER`] instead of being
+/// is cut it moves to [`super::SHADOW_ONLY_LAYER`] instead of being
 /// hidden (the Web cuts only the colour pass).
 #[derive(Component)]
 struct LandmarkWhole {
@@ -1463,7 +1463,7 @@ fn cut_landmarks(
             if on {
                 commands
                     .entity(e)
-                    .insert(RenderLayers::layer(super::temple::SHADOW_ONLY_LAYER));
+                    .insert(RenderLayers::layer(super::SHADOW_ONLY_LAYER));
             } else {
                 commands.entity(e).remove::<RenderLayers>();
             }

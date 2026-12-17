@@ -37,6 +37,7 @@ pub mod upstairs;
 pub mod walkin;
 pub mod wreckage;
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use serde::Serialize;
@@ -198,8 +199,10 @@ pub struct BldWalls {
     pub faded: bool,
 }
 
-/// Roof / rooftop parts of a near building: hidden when it hides the player or holds them.
+/// Roof / rooftop parts of a near building: cut away when it hides the player or holds them.
+/// The cutaway moves it to [`SHADOW_ONLY_LAYER`], so it keeps its sun shadow.
 #[derive(Component, Clone)]
+#[require(RenderLayers)]
 pub struct BldRoof(pub u32);
 
 /// Persistent roof and facade shell, batched per material and hidden together.
@@ -213,8 +216,33 @@ pub struct BldStructure(pub u32);
 pub struct BldBase(pub u32);
 
 /// Window units and wall clutter in the close-detail layer of a near building.
+/// Cut away with the roof, onto [`SHADOW_ONLY_LAYER`].
 #[derive(Component, Clone)]
+#[require(RenderLayers)]
 pub struct BldDetail(pub u32);
+
+/// Render layer that the game camera never draws but the sun renders into its
+/// shadow map. The cutaway moves roofs and facade detail here instead of hiding
+/// them: hidden meshes cast no shadow, so the shade around a walking player
+/// would appear and vanish with every building the cutaway opens. The walk-in
+/// temple and landmarks put their whole meshes here while they are cut. Layer
+/// 31 is the presentation camera's.
+pub const SHADOW_ONLY_LAYER: usize = 30;
+
+/// Render layers of a roof or detail mesh that the cutaway does or does not cut away.
+pub fn cutaway_layers(cut: bool) -> RenderLayers {
+    if cut {
+        RenderLayers::layer(SHADOW_ONLY_LAYER)
+    } else {
+        RenderLayers::default()
+    }
+}
+
+/// True when the cutaway has taken this mesh out of the game camera's view.
+/// It still casts the sun's shadow.
+pub fn is_cut_away(layers: &RenderLayers) -> bool {
+    !layers.intersects(&RenderLayers::default())
+}
 
 /// Root of a building's near-detail entities.
 #[derive(Component)]
@@ -532,9 +560,9 @@ fn setup_map(
             overlap_proportion: 0.15,
         }
         .build(),
+        // The sun also draws the cutaway's shadow-only layer into its shadow map.
+        RenderLayers::from_layers(&[0, SHADOW_ONLY_LAYER]),
         Transform::from_xyz(-40.0, 80.0, 25.0).looking_at(Vec3::ZERO, Vec3::Y),
-        // the walk-in temple's whole meshes keep casting while it is cut
-        bevy::camera::visibility::RenderLayers::from_layers(&[0, temple::SHADOW_ONLY_LAYER]),
     ));
 }
 
@@ -777,8 +805,8 @@ fn cutaway(
         (&BldBase, &MapMeshMaterial, &mut Transform),
         (Without<Player>, Without<BldWalls>),
     >,
-    mut roofs: Query<(&BldRoof, &mut Visibility), Without<BldDetail>>,
-    mut details: Query<(&BldDetail, &mut Visibility), Without<BldRoof>>,
+    mut roofs: Query<(&BldRoof, &mut RenderLayers), Without<BldDetail>>,
+    mut details: Query<(&BldDetail, &mut RenderLayers), Without<BldRoof>>,
     upstairs: Option<Res<crate::upstairs::Upstairs>>,
 ) {
     let (Some(player), Some(mats)) = (player, mats) else {
@@ -854,21 +882,15 @@ fn cutaway(
             tf.scale.y = sy;
         }
     }
-    for (r, mut v) in &mut roofs {
-        let hide = front.contains(&r.0) || inside == Some(r.0) || under_arcade == Some(r.0);
-        v.set_if_neq(if hide {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+    // Cut roofs and detail move to the shadow-only layer rather than being hidden,
+    // so the camera sees through them while the sun's shadow stays where it was.
+    for (r, mut layers) in &mut roofs {
+        let cut = front.contains(&r.0) || inside == Some(r.0) || under_arcade == Some(r.0);
+        layers.set_if_neq(cutaway_layers(cut));
     }
-    for (d, mut v) in &mut details {
-        let hide = front.contains(&d.0) || inside == Some(d.0) || under_arcade == Some(d.0);
-        v.set_if_neq(if hide {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+    for (d, mut layers) in &mut details {
+        let cut = front.contains(&d.0) || inside == Some(d.0) || under_arcade == Some(d.0);
+        layers.set_if_neq(cutaway_layers(cut));
     }
 }
 
@@ -1048,9 +1070,14 @@ mod streaming_work_tests {
                     "ceramic and metal must not become the faded wall texture"
                 );
                 assert_eq!(
-                    *world.get::<Visibility>(entity).unwrap() == Visibility::Hidden,
+                    is_cut_away(world.get::<RenderLayers>(entity).unwrap()),
                     hidden,
                     "balconies and stairs must disappear and return with the cutaway"
+                );
+                assert_ne!(
+                    *world.get::<Visibility>(entity).unwrap(),
+                    Visibility::Hidden,
+                    "a cut-away shell stays visible to the sun's shadow"
                 );
             }
             for &entity in &base_entities {
@@ -1060,13 +1087,18 @@ mod streaming_work_tests {
                     "low shop trim and floors retain their base visibility"
                 );
             }
-            for (roof, visibility) in app
+            for (roof, layers, visibility) in app
                 .world_mut()
-                .query::<(&BldRoof, &Visibility)>()
+                .query::<(&BldRoof, &RenderLayers, &Visibility)>()
                 .iter(app.world())
             {
                 assert_eq!(roof.0, b.id);
-                assert_eq!(*visibility == Visibility::Hidden, hidden);
+                assert_eq!(is_cut_away(layers), hidden);
+                assert!(
+                    layers.intersects(&RenderLayers::layer(SHADOW_ONLY_LAYER)) || !hidden,
+                    "a cut-away roof still reaches the sun's shadow map"
+                );
+                assert_ne!(*visibility, Visibility::Hidden);
             }
             for (wall, transform) in app
                 .world_mut()

@@ -690,15 +690,19 @@ fn market_evidence(
         return Err("Market stock lost its actual room ownership or world-space transform".into());
     }
     let roofs: Vec<_> = world
-        .query::<(Entity, &map::BldRoof, &InheritedVisibility)>()
+        .query::<(
+            Entity,
+            &map::BldRoof,
+            &bevy::camera::visibility::RenderLayers,
+        )>()
         .iter(world)
         .filter(|(_, roof, _)| roof.0 == building.id)
-        .map(|(entity, _, visibility)| (entity, visibility.get()))
+        .map(|(entity, _, layers)| (entity, map::is_cut_away(layers)))
         .collect();
     if roofs.is_empty()
         || roofs
             .iter()
-            .any(|(entity, visible)| *visible && main_view.contains(entity))
+            .any(|(entity, cut)| !cut || main_view.contains(entity))
     {
         return Err("Market production roof cutaway is not complete".into());
     }

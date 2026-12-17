@@ -2913,13 +2913,13 @@ fn exterior_visibility(world: &mut World, fixture: ExteriorFixture) -> Option<[u
     let main_view = main_camera_meshes(world)?;
     let hidden = fixture.scene == ExteriorScene::Cutaway;
     let (mut total, mut visible) = ([0_usize; 3], [0_usize; 3]);
-    for (entity, shell, detail, roof, local, inherited, view) in world
+    for (entity, shell, detail, roof, layers, inherited, view) in world
         .query_filtered::<(
             Entity,
             Option<&crate::map::BldStructure>,
             Option<&crate::map::BldDetail>,
             Option<&crate::map::BldRoof>,
-            &Visibility,
+            &bevy::camera::visibility::RenderLayers,
             &InheritedVisibility,
             &ViewVisibility,
         ), Or<(With<crate::map::BldDetail>, With<crate::map::BldRoof>)>>()
@@ -2929,11 +2929,14 @@ fn exterior_visibility(world: &mut World, fixture: ExteriorFixture) -> Option<[u
             continue;
         };
         let in_main_view = main_view.contains(&entity);
+        let cut = crate::map::is_cut_away(layers);
+        // A cut-away mesh leaves the camera's view but stays visible, so the sun
+        // still renders its shadow; its view visibility then comes from the light.
         if hidden {
-            if *local != Visibility::Hidden || inherited.get() || view.get() || in_main_view {
+            if !cut || !inherited.get() || in_main_view {
                 return None;
             }
-        } else if *local == Visibility::Hidden || !inherited.get() || !view.get() {
+        } else if cut || !inherited.get() || !view.get() {
             return None;
         }
         total[group] += 1;
@@ -2957,7 +2960,7 @@ fn exterior_wait_status(world: &mut World, fixture: ExteriorFixture) -> String {
         shell,
         detail,
         roof,
-        local,
+        layers,
         inherited_visibility,
         view_visibility,
         geometry,
@@ -2968,7 +2971,7 @@ fn exterior_wait_status(world: &mut World, fixture: ExteriorFixture) -> String {
             Option<&crate::map::BldStructure>,
             Option<&crate::map::BldDetail>,
             Option<&crate::map::BldRoof>,
-            &Visibility,
+            &bevy::camera::visibility::RenderLayers,
             &InheritedVisibility,
             &ViewVisibility,
             &crate::map::MapMeshGeometry,
@@ -2985,7 +2988,7 @@ fn exterior_wait_status(world: &mut World, fixture: ExteriorFixture) -> String {
             }
         };
         total[group] += 1;
-        local_hidden[group] += usize::from(*local == Visibility::Hidden);
+        local_hidden[group] += usize::from(crate::map::is_cut_away(layers));
         inherited[group] += usize::from(inherited_visibility.get());
         view[group] += usize::from(view_visibility.get());
         main[group] += usize::from(main_view.contains(&entity));
@@ -3322,13 +3325,14 @@ fn commercial_ready(world: &mut World, fixture: CommercialFixture) -> bool {
     };
     let mut visible = [0_usize; 2];
     let mut sign_visible = false;
-    for (entity, base, shell, material, local, inherited, view) in world
+    for (entity, base, shell, material, local, layers, inherited, view) in world
         .query_filtered::<(
             Entity,
             Option<&crate::map::BldBase>,
             Option<&crate::map::BldStructure>,
             &crate::map::MapMeshMaterial,
             &Visibility,
+            Option<&bevy::camera::visibility::RenderLayers>,
             &InheritedVisibility,
             &ViewVisibility,
         ), Or<(With<crate::map::BldBase>, With<crate::map::BldStructure>)>>()
@@ -3337,7 +3341,10 @@ fn commercial_ready(world: &mut World, fixture: CommercialFixture) -> bool {
         let Some(group) = commercial_group(id, base, shell) else {
             continue;
         };
-        if *local == Visibility::Hidden || !inherited.get() {
+        if *local == Visibility::Hidden
+            || layers.is_some_and(crate::map::is_cut_away)
+            || !inherited.get()
+        {
             return false;
         }
         if view.get() && main_view.contains(&entity) {
@@ -3361,23 +3368,27 @@ fn commercial_wait_status(world: &mut World, fixture: CommercialFixture) -> Stri
         [0_usize; 2],
     );
     let mut signs = Vec::new();
-    for (entity, base, shell, material, local, inherited_visibility, view_visibility) in world
-        .query_filtered::<(
-            Entity,
-            Option<&crate::map::BldBase>,
-            Option<&crate::map::BldStructure>,
-            &crate::map::MapMeshMaterial,
-            &Visibility,
-            &InheritedVisibility,
-            &ViewVisibility,
-        ), Or<(With<crate::map::BldBase>, With<crate::map::BldStructure>)>>()
-        .iter(world)
+    for (entity, base, shell, material, local, layers, inherited_visibility, view_visibility) in
+        world
+            .query_filtered::<(
+                Entity,
+                Option<&crate::map::BldBase>,
+                Option<&crate::map::BldStructure>,
+                &crate::map::MapMeshMaterial,
+                &Visibility,
+                Option<&bevy::camera::visibility::RenderLayers>,
+                &InheritedVisibility,
+                &ViewVisibility,
+            ), Or<(With<crate::map::BldBase>, With<crate::map::BldStructure>)>>()
+            .iter(world)
     {
         let Some(group) = commercial_group(id, base, shell) else {
             continue;
         };
         total[group] += 1;
-        hidden[group] += usize::from(*local == Visibility::Hidden);
+        hidden[group] += usize::from(
+            *local == Visibility::Hidden || layers.is_some_and(crate::map::is_cut_away),
+        );
         inherited[group] += usize::from(inherited_visibility.get());
         view[group] += usize::from(view_visibility.get());
         main[group] += usize::from(main_view.contains(&entity));
@@ -3434,7 +3445,19 @@ fn commercial_evidence(
     let mut groups = [ExteriorMeshGroup::default(); 2];
     let mut found = [HashSet::new(), HashSet::new()];
     let mut handles = Vec::new();
-    for (entity, base, shell, material, mesh, uploaded, transform, local, inherited, view) in world
+    for (
+        entity,
+        base,
+        shell,
+        material,
+        mesh,
+        uploaded,
+        transform,
+        local,
+        layers,
+        inherited,
+        view,
+    ) in world
         .query_filtered::<(
             Entity,
             Option<&crate::map::BldBase>,
@@ -3444,6 +3467,7 @@ fn commercial_evidence(
             &crate::map::MapMeshGeometry,
             &GlobalTransform,
             &Visibility,
+            Option<&bevy::camera::visibility::RenderLayers>,
             &InheritedVisibility,
             &ViewVisibility,
         ), Or<(With<crate::map::BldBase>, With<crate::map::BldStructure>)>>()
@@ -3464,6 +3488,7 @@ fn commercial_evidence(
             || uploaded.max.distance(max) > 0.001
             || transform.translation().length() > 0.001
             || *local == Visibility::Hidden
+            || layers.is_some_and(crate::map::is_cut_away)
             || !inherited.get()
         {
             return Err(format!(
@@ -5854,9 +5879,12 @@ fn step(world: &mut World, run: &mut QaRun) -> Result<(), String> {
                     .iter(world)
                     .any(|root| root.0 == id)
                 && world
-                    .query::<(&crate::map::BldDetail, &Visibility)>()
+                    .query::<(
+                        &crate::map::BldDetail,
+                        &bevy::camera::visibility::RenderLayers,
+                    )>()
                     .iter(world)
-                    .any(|(detail, visibility)| detail.0 == id && *visibility != Visibility::Hidden)
+                    .any(|(detail, layers)| detail.0 == id && !crate::map::is_cut_away(layers))
         });
         let interior_ready = run.interior_building.is_none_or(|id| {
             world

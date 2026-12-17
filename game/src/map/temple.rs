@@ -20,6 +20,7 @@
 
 use bevy::math::{Mat4, Vec2, Vec3};
 
+use super::SHADOW_ONLY_LAYER;
 use super::collide::DynamicCollider;
 use super::data::WorldData;
 use crate::geom::{MeshBuf, capsule, cuboid, cylinder, cylinder_ex, hex, sphere, torus};
@@ -1175,7 +1176,9 @@ pub fn banyan_hides(k: usize, p: Vec2) -> bool {
 pub struct TemplePlugin;
 
 /// A whole temple mesh. `casts`: it shades the city, so while the temple is
-/// cut it moves to [`SHADOW_ONLY_LAYER`] instead of being hidden.
+/// cut it moves to [`SHADOW_ONLY_LAYER`] instead of being hidden. The Web cuts
+/// only the colour pass, so its roofs keep shading the halls and the courtyard
+/// you are standing in; this does the same.
 #[derive(bevy::prelude::Component)]
 struct TempleWhole {
     casts: bool,
@@ -1192,11 +1195,6 @@ struct BanyanCrown {
     tree: usize,
     faded: bool,
 }
-
-/// Render layer of the whole temple while it is cut: no camera draws it, the
-/// sun still does. The Web cuts only the colour pass, so its roofs keep
-/// shading the halls and the courtyard you are standing in; this does the same.
-pub const SHADOW_ONLY_LAYER: usize = 1;
 
 impl bevy::prelude::Plugin for TemplePlugin {
     fn build(&self, app: &mut bevy::prelude::App) {
