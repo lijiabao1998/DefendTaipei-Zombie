@@ -23,6 +23,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::break_in;
 use crate::city::Lcg;
 use crate::combat::EnemyKind;
 use crate::i18n::{Language, tr};
@@ -659,7 +660,7 @@ const NAIL_SECS: f32 = 6.0;
 /// A bitten companion keeps out of reach this long (s).
 const HIDE_SECS: f32 = 60.0;
 /// Blows after a lull this long are news again (s).
-const LULL_SECS: f32 = 20.0;
+pub(super) const LULL_SECS: f32 = 20.0;
 
 /// Siege runtime (not saved).
 #[derive(Resource, Default)]
@@ -670,6 +671,8 @@ pub struct SiegeRuntime {
     bang_sound: f32,
     /// Seconds since the last blow on the shelter door, once there was one.
     lull: Option<f32>,
+    /// It has been said that the door is about to go.
+    going: bool,
     bite_t: f32,
     /// Bitten companions out of reach, and for how long yet.
     hidden: Vec<(String, f32)>,
@@ -680,8 +683,8 @@ pub struct SiegeRuntime {
     nail_t: f32,
 }
 
-/// Breaks the shelter door open (barricade and all) and records it.
-fn break_door(
+/// Breaks a door open (barricade and all) and records it.
+pub(super) fn break_door(
     obstacles: &crate::map::Obstacles,
     progress: &mut crate::worldplay::ScavengeState,
     id: u32,
@@ -749,6 +752,7 @@ pub(super) fn siege_schedule(
             let id = w.director.take_id();
             let mut s = super::new_infected(id, kind, p, (outside - p).to_angle());
             s.post = Some(outside);
+            s.route = vec![door.p];
             s.state = crate::combat::soldier::SolState::Investigate;
             s.target = Some(outside);
             s.timer = 600.0;
@@ -822,6 +826,7 @@ pub(super) fn siege_doors(
     player: Query<&Transform, With<crate::player::Player>>,
     mut infected: Query<&mut crate::combat::Enemy, With<super::Infected>>,
     mut sound: MessageWriter<crate::audio::SfxEvent>,
+    mut strain: ResMut<crate::doors::DoorStrain>,
 ) {
     let Some(obstacles) = w.obstacles.as_deref() else {
         return;
@@ -922,13 +927,16 @@ pub(super) fn siege_doors(
     w.outbreak.door_damage = (w.outbreak.door_damage + dps * build.soak() * dt).min(max);
     w.runtime.bang_sound -= dt;
     if w.runtime.bang_sound <= 0.0 {
-        w.runtime.bang_sound = 0.45;
+        w.runtime.bang_sound = break_in::BLOW_SECS;
+        strain.struck = Some((door_id, time.elapsed_secs()));
         sound.write(crate::audio::SfxEvent::MeleeHit {
             dist: here.distance(door.p),
             blunt: true,
         });
     }
+    let left = max - w.outbreak.door_damage;
     if w.runtime.lull.replace(0.0).is_none_or(|t| t > LULL_SECS) {
+        w.runtime.going = false;
         w.notice.text = format!(
             "{} {:.0}/{:.0}",
             tr(
@@ -936,7 +944,7 @@ pub(super) fn siege_doors(
                 "牠們在撞避難所的門！門的耐久",
                 "They are battering the shelter door! Door",
             ),
-            (max - w.outbreak.door_damage).max(0.0),
+            left.max(0.0),
             max
         );
         // Nobody sleeps through this.
@@ -944,13 +952,26 @@ pub(super) fn siege_doors(
             campaign.sleeping = false;
             campaign.speed = 1;
         }
+    } else if left > 0.0 && left < max * break_in::GOING && !w.runtime.going {
+        w.runtime.going = true;
+        w.notice.text = tr(
+            lang,
+            "避難所的門快撐不住了！",
+            "The shelter door is about to give!",
+        )
+        .into();
+    } else if left > max * 0.5 {
+        // Mended since: it is news again when it gets that far.
+        w.runtime.going = false;
     }
-    if w.outbreak.door_damage >= max {
+    if left <= 0.0 {
         // The barricade is gone with it; the door itself is what is left to mend.
         w.outbreak.door_damage = build.stripped().max();
         w.outbreak.breaches += 1;
+        w.runtime.going = false;
         break_door(obstacles, &mut w.progress, door_id);
         release(&mut infected, Some(inside));
+        break_in::surge(&mut infected, door);
         w.notice.text = tr(
             lang,
             "門被撞開了！牠們要進來了！",
@@ -1675,6 +1696,7 @@ mod tests {
             .init_resource::<crate::worldplay::WorldNotice>()
             .init_resource::<Language>()
             .init_resource::<SiegeRuntime>()
+            .init_resource::<crate::doors::DoorStrain>()
             .add_message::<crate::audio::SfxEvent>()
             .add_systems(Update, (siege_schedule, siege_doors, siege_bites).chain());
         app.world_mut()

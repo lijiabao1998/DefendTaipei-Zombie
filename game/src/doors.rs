@@ -5,6 +5,9 @@
 //! closed building IDs update the same collision snapshot used by movement and
 //! combat; unloading a mesh never opens its door. Barricades follow the Web's
 //! hammer + one plank rule, including removal refunds and patrol-attracting noise.
+//! The infected batter doors down (`outbreak::break_in`, `outbreak::siege`): a
+//! leaf shudders under the blows and lies on the floor once it has given way
+//! ([`DoorStrain`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
@@ -354,8 +357,8 @@ impl BarricadeOutcome {
         if self.added {
             tr(
                 lang,
-                "門封好了；敲打聲可能引來巡邏。",
-                "Door barricaded; hammering may attract patrols.",
+                "門封好了；敲打聲可能引來巡邏和感染者。",
+                "Door barricaded; hammering may attract patrols and the infected.",
             )
         } else {
             tr(
@@ -510,6 +513,29 @@ struct DoorArt {
 #[derive(Resource, Default)]
 struct DoorViews(HashMap<u32, Entity>);
 
+/// What the infected have done to the doors, for the leaves drawn here.
+#[derive(Resource, Debug, Default)]
+pub struct DoorStrain {
+    /// Buildings whose door has given way.
+    pub broken: BTreeSet<u32>,
+    /// The door last struck, and when (`Time::elapsed_secs`).
+    pub struck: Option<(u32, f32)>,
+}
+
+impl DoorStrain {
+    /// How far door `id` gives under the last blow now: 1 to 0, back and forth.
+    fn shudder(&self, id: u32, now: f32) -> f32 {
+        const SECS: f32 = 0.32;
+        match self.struck {
+            Some((struck, at)) if struck == id && (0.0..SECS).contains(&(now - at)) => {
+                let t = (now - at) / SECS;
+                (t * 21.0).cos() * (1.0 - t) * (1.0 - t)
+            }
+            _ => 0.0,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct BarricadeViews(HashMap<u32, Entity>);
 
@@ -521,6 +547,7 @@ impl Plugin for DoorPlugin {
         app.init_resource::<DoorPrompt>()
             .init_resource::<DoorViews>()
             .init_resource::<BarricadeViews>()
+            .init_resource::<DoorStrain>()
             .add_systems(stage, setup)
             .add_systems(
                 Update,
@@ -850,6 +877,7 @@ fn show_doors(
     guide: Option<Res<crate::worldplay::ExitGuide>>,
     flow: Option<Res<State<GameFlow>>>,
     prefs: Option<Res<crate::settings::GamePreferences>>,
+    strain: Res<DoorStrain>,
     player: Single<
         &Transform,
         (
@@ -933,7 +961,11 @@ fn show_doors(
                 angle: if is_open { 1.0 } else { 0.0 },
             };
             let in_building = inside == Some(id);
-            let tf = leaf_transform(d, &mut leaf, is_open, 0.0, in_building);
+            let tf = if strain.broken.contains(&id) {
+                fallen_leaf(d)
+            } else {
+                leaf_transform(d, &mut leaf, is_open, 0.0, in_building)
+            };
             commands
                 .spawn((
                     leaf,
@@ -955,8 +987,14 @@ fn show_doors(
         let d = world.blds[leaf.id as usize].door.unwrap();
         let open = obstacles.doors().is_open(leaf.id);
         let in_building = inside == Some(leaf.id);
-        *tf = leaf_transform(d, &mut leaf, open, time.delta_secs(), in_building);
-        *visibility = if obstacles.doors().is_barricaded(leaf.id) {
+        let broken = strain.broken.contains(&leaf.id);
+        *tf = if broken {
+            fallen_leaf(d)
+        } else {
+            let swung = leaf_transform(d, &mut leaf, open, time.delta_secs(), in_building);
+            shaken(swung, d, strain.shudder(leaf.id, time.elapsed_secs()))
+        };
+        *visibility = if obstacles.doors().is_barricaded(leaf.id) && !broken {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -998,6 +1036,8 @@ fn show_barricades(
     obstacles: Res<Obstacles>,
     art: Res<DoorArt>,
     doors: Res<DoorViews>,
+    time: Res<Time>,
+    strain: Res<DoorStrain>,
     mut views: ResMut<BarricadeViews>,
     player: Single<&Transform, (With<Player>, Without<BarricadeView>)>,
     walls: Query<&BldWalls>,
@@ -1029,13 +1069,14 @@ fn show_barricades(
     });
     let transform = |id| {
         let door = world.blds[id as usize].door.unwrap();
-        Transform::from_xyz(door.p.x, 0.0, door.p.y)
+        let tf = Transform::from_xyz(door.p.x, 0.0, door.p.y)
             .with_rotation(Quat::from_rotation_y(door.n.x.atan2(door.n.y)))
             .with_scale(Vec3::new(
                 1.0,
                 if inside == Some(id) { 0.88 } else { 1.0 },
                 1.0,
-            ))
+            ));
+        shaken(tf, door, strain.shudder(id, time.elapsed_secs()))
     };
     let material = |id| {
         if faded.contains(&id) && inside != Some(id) {
@@ -1077,6 +1118,23 @@ fn leaf_transform(door: Door, leaf: &mut DoorLeaf, open: bool, dt: f32, inside: 
             door.n.x.atan2(door.n.y) - eased * 1.62,
         ))
         .with_scale(Vec3::new(1.0, sy, 1.0))
+}
+
+/// A leaf or its boards giving inwards under a blow.
+fn shaken(mut tf: Transform, door: Door, shudder: f32) -> Transform {
+    let give = door.n * (-0.05 * shudder);
+    tf.translation += Vec3::new(give.x, 0.0, give.y);
+    tf.rotate_local_x(-0.035 * shudder);
+    tf
+}
+
+/// A leaf that has given way, flat on the floor inside and a little askew.
+fn fallen_leaf(door: Door) -> Transform {
+    let at = door.p - door.tangent() * (LEAF_WIDTH * 0.5) - door.n * 0.2;
+    Transform::from_xyz(at.x, 0.07, at.y).with_rotation(
+        Quat::from_rotation_y(door.n.x.atan2(door.n.y) + 0.09)
+            * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2 - 0.012),
+    )
 }
 
 #[cfg(test)]
@@ -1162,6 +1220,41 @@ mod tests {
             assert!(!target.open);
         }
         assert!(nearest_door(door.p + door.n * 4.0, &obstacles).is_none_or(|d| d.id != id));
+    }
+
+    #[test]
+    fn a_broken_leaf_lies_inside_and_a_struck_one_shudders_then_settles() {
+        let door = Door {
+            p: Vec2::new(4.0, -7.0),
+            n: Vec2::from_angle(0.7),
+        };
+        let tf = fallen_leaf(door);
+        for (x, y) in [
+            (0.0, 0.0),
+            (LEAF_WIDTH, 0.0),
+            (0.0, LEAF_HEIGHT),
+            (LEAF_WIDTH, LEAF_HEIGHT),
+        ] {
+            let corner = tf.transform_point(Vec3::new(x, y, 0.0));
+            assert!((0.02..0.12).contains(&corner.y), "{corner:?}");
+            let depth = (door.p - corner.xz()).dot(door.n);
+            assert!((0.0..LEAF_HEIGHT + 0.4).contains(&depth), "{depth}");
+            let aside = (corner.xz() - door.p).dot(door.tangent()).abs();
+            assert!(aside < DOOR_W, "{aside}");
+        }
+        let strain = DoorStrain {
+            struck: Some((9, 12.0)),
+            ..default()
+        };
+        assert!(strain.shudder(9, 12.0) > 0.9);
+        assert_eq!(strain.shudder(8, 12.0), 0.0);
+        assert_eq!(strain.shudder(9, 12.5), 0.0);
+        let shut = leaf_transform(door, &mut DoorLeaf { id: 9, angle: 0.0 }, false, 0.0, false);
+        let hit = shaken(shut, door, 1.0);
+        let top = Vec3::new(LEAF_WIDTH * 0.5, LEAF_HEIGHT, 0.0);
+        let give = shut.transform_point(top) - hit.transform_point(top);
+        assert!((0.05..0.2).contains(&give.xz().dot(door.n)), "{give:?}");
+        assert_eq!(shaken(shut, door, 0.0), shut);
     }
 
     #[test]

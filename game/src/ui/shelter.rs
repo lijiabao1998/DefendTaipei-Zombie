@@ -2288,32 +2288,30 @@ pub(super) fn drive_panels(
                 };
             }
         }
-        Some(store @ (Action::StorePlank | Action::TakePlank)) => {
-            if shelter.at_home(pos) {
-                let moved = if store == Action::StorePlank {
-                    let left = inventory.take("plank", 1);
-                    if left {
-                        shelter.stash.add("plank", 1);
-                    }
-                    left
-                } else {
-                    let taken = shelter.stash.take("plank", 1);
-                    if taken {
-                        inventory.add("plank", 1);
-                    }
-                    taken
-                };
-                if moved {
-                    sound.write(SfxEvent::Pickup);
-                    let (bag, home) = (inventory.count("plank"), shelter.stash.count("plank"));
-                    notice.text = match *lang {
-                        Language::ZhTw => format!("木板：背包 {bag}、家裡 {home}。"),
-                        Language::En => format!("Planks: {bag} in bag, {home} at home."),
-                    };
+        Some(store @ (Action::StorePlank | Action::TakePlank)) if shelter.at_home(pos) => {
+            let moved = if store == Action::StorePlank {
+                let left = inventory.take("plank", 1);
+                if left {
+                    shelter.stash.add("plank", 1);
                 }
+                left
+            } else {
+                let taken = shelter.stash.take("plank", 1);
+                if taken {
+                    inventory.add("plank", 1);
+                }
+                taken
+            };
+            if moved {
+                sound.write(SfxEvent::Pickup);
+                let (bag, home) = (inventory.count("plank"), shelter.stash.count("plank"));
+                notice.text = match *lang {
+                    Language::ZhTw => format!("木板：背包 {bag}、家裡 {home}。"),
+                    Language::En => format!("Planks: {bag} in bag, {home} at home."),
+                };
             }
         }
-        None => {}
+        None | Some(Action::StorePlank | Action::TakePlank) => {}
     }
     if state.view != Some(View::Scavenge) {
         scavenge.target = None;
