@@ -196,7 +196,9 @@ pub(super) fn cover_the_street(
             change.exited == Some(GameFlow::Prologue) && change.entered == Some(GameFlow::Playing);
     }
     let compiling = compiling.map_or(0, |c| c.get());
-    if opened && screen.job.is_none() && (!near_full(ready.as_deref()) || compiling > 0) {
+    // with no streets wanted round the survivor, there is nothing to wait for
+    let (shown, wanted) = ready.map_or((0, 0), |r| r.near);
+    if opened && screen.job.is_none() && wanted > 0 && (shown < wanted || compiling > 0) {
         screen.start(LoadingJob::Streets);
         println!("DTLOADING job=Streets compiling={compiling}");
     }
@@ -333,7 +335,8 @@ const SETTLE_FRAMES: u32 = 8;
 const TITLE_FRAMES: u32 = 3;
 /// The longest the screen waits for pipelines once the streets are on screen,
 /// in real seconds: one that never compiles must not keep the run from starting.
-/// On the development laptop the wait was 4 to 11 seconds.
+/// On the development laptop the wait was 4 to 7 seconds, for a Continue two
+/// seconds after the title or an opening skipped at once.
 const DRAWING_SECS: f32 = 25.0;
 /// Where the bar goes over from the streets to drawing them, for a street that
 /// will be seen.
@@ -1246,15 +1249,16 @@ mod tests {
 
     #[test]
     fn an_opening_skipped_before_its_street_is_drawn_ends_on_the_loading_screen() {
-        for left in [0, 7] {
+        // streets on screen and pipelines compiling when it ends
+        for (shown, left) in [(9, 0), (9, 7), (3, 0)] {
             let mut app = app(GameFlow::Prologue);
-            app.world_mut().resource_mut::<MapReady>().near = (9, 9);
+            app.world_mut().resource_mut::<MapReady>().near = (shown, 9);
             app.update();
             compiling(&app, left);
             let before = clock(&app);
             app.world_mut().write_message(SkipPrologue);
             app.update();
-            let covered = left > 0;
+            let covered = shown < 9 || left > 0;
             for _ in 0..20 {
                 app.update();
                 assert_eq!(
@@ -1262,8 +1266,8 @@ mod tests {
                     &GameFlow::Playing
                 );
                 // from the run's first frame on
-                assert_eq!(paused(&app), covered, "{left} compiling");
-                assert_eq!(clock(&app) == before, covered, "{left} compiling");
+                assert_eq!(paused(&app), covered, "{shown} shown, {left} compiling");
+                assert_eq!(clock(&app) == before, covered, "{shown} shown");
             }
             assert_eq!(menus(&mut app), 0);
             if covered {
