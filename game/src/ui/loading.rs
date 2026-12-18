@@ -8,10 +8,24 @@
 //! starting point are still being built behind the title. Nothing on it is
 //! timed for show: when the work is done it fades out.
 //!
+//! On screen is not yet drawn. Until the graphics card has compiled a pipeline,
+//! whatever it draws is left out of the picture, and right after a load that
+//! can be whole streets for seconds. So before a street is shown the screen
+//! also waits for the pipelines ([`Compiling`]), for [`DRAWING_SECS`] at most.
+//! The title and the opening hide the city and the compiling carries on behind
+//! them; an opening that ends before its street can be drawn (skipped at once,
+//! say) brings the screen up ([`cover_the_street`]).
+//!
 //! The run underneath stands still until it has faded ([`hold_world`]): nobody
 //! is shot at, and no clock moves, before the street can be seen.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use bevy::prelude::*;
+use bevy::render::render_resource::PipelineCache;
+use bevy::render::{Render, RenderApp, RenderSystems};
+use bevy::state::state::StateTransitionEvent;
 use bevy::ui::UiTargetCamera;
 use bevy::window::{AppLifecycle, PrimaryWindow, WindowFocused};
 
@@ -46,6 +60,11 @@ pub struct LoadingScreen {
     loaded: bool,
     waited: u32,
     settled: u32,
+    /// Seconds the survivor's streets have been on screen, there to be seen,
+    /// while pipelines were still compiling.
+    drawing: f32,
+    /// The most pipelines compiling at once meanwhile.
+    peak: usize,
 }
 
 impl Default for LoadingScreen {
@@ -63,6 +82,8 @@ impl Default for LoadingScreen {
             loaded: false,
             waited: 0,
             settled: 0,
+            drawing: 0.0,
+            peak: 0,
         }
     }
 }
@@ -80,11 +101,106 @@ impl LoadingScreen {
         self.loaded = false;
         self.waited = 0;
         self.settled = 0;
+        self.drawing = 0.0;
+        self.peak = 0;
         self.tip = (self.tip + 1) % TIPS.len();
         self.tip_age = 0.0;
         if !BACKDROPS.is_empty() {
             self.backdrop = (self.backdrop + 1) % BACKDROPS.len();
         }
+    }
+
+    /// The survivor's streets are on screen and, where they can be seen, drawn:
+    /// no pipeline is left compiling, or the screen has waited [`DRAWING_SECS`].
+    /// `secs` is the real time since the last frame.
+    fn street_ready(&mut self, near_full: bool, seen: bool, compiling: usize, secs: f32) -> bool {
+        if !near_full {
+            return false;
+        }
+        if !seen || compiling == 0 {
+            return true;
+        }
+        self.drawing += secs;
+        self.peak = self.peak.max(compiling);
+        self.drawing > DRAWING_SECS
+    }
+
+    /// Ends the job, and says how long the drawing held it up.
+    fn finish(&mut self, compiling: usize) {
+        if let Some(job) = self.job
+            && self.drawing > 0.0
+        {
+            println!(
+                "DTLOADING drawn job={job:?} waited_ms={:.0} peak={} compiling={compiling}",
+                self.drawing * 1000.0,
+                self.peak
+            );
+        }
+        self.job = None;
+        self.progress = 1.0;
+    }
+}
+
+/// The streets wanted round the survivor are all on screen.
+fn near_full(ready: Option<&MapReady>) -> bool {
+    ready.is_some_and(|r| r.near.1 > 0 && r.near.0 == r.near.1)
+}
+
+/// Pipelines the render world has still to compile, counted after each frame it
+/// renders. Nothing renders in this module's tests: there it is 0 unless set.
+#[derive(Resource, Clone, Default)]
+pub(crate) struct Compiling(Arc<AtomicUsize>);
+
+impl Compiling {
+    pub(crate) fn get(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, compiling: usize) {
+        self.0.store(compiling, Ordering::Relaxed);
+    }
+}
+
+/// One count, kept by the render world and read by the game.
+pub(super) fn share_compiling(app: &mut App) {
+    let compiling = Compiling::default();
+    app.insert_resource(compiling.clone());
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(compiling).add_systems(
+            Render,
+            // after the frame's `PipelineCache::process_queue`, which takes in the
+            // pipelines asked for this frame and lets go of the finished ones
+            count_compiling.in_set(RenderSystems::Cleanup),
+        );
+    }
+}
+
+fn count_compiling(cache: Option<Res<PipelineCache>>, compiling: Res<Compiling>) {
+    if let Some(cache) = cache {
+        compiling.set(cache.waiting_pipelines().count());
+    }
+}
+
+/// The opening hides the city, so the street the run opens on may still be
+/// loading or compiling when it ends. The screen then comes up before the run's
+/// first frame, and waits as it does for a continued run.
+pub(super) fn cover_the_street(
+    mut changes: MessageReader<StateTransitionEvent<GameFlow>>,
+    mut screen: ResMut<LoadingScreen>,
+    ready: Option<Res<MapReady>>,
+    compiling: Option<Res<Compiling>>,
+) {
+    let mut opened = false;
+    for change in changes.read() {
+        opened |=
+            change.exited == Some(GameFlow::Prologue) && change.entered == Some(GameFlow::Playing);
+    }
+    let compiling = compiling.map_or(0, |c| c.get());
+    // with no streets wanted round the survivor, there is nothing to wait for
+    let (shown, wanted) = ready.map_or((0, 0), |r| r.near);
+    if opened && screen.job.is_none() && wanted > 0 && (shown < wanted || compiling > 0) {
+        screen.start(LoadingJob::Streets);
+        println!("DTLOADING job=Streets compiling={compiling}");
     }
 }
 
@@ -217,6 +333,16 @@ const FADE_SECS: f32 = 0.35;
 const SETTLE_FRAMES: u32 = 8;
 /// Frames after the boot for the title to be laid out and drawn underneath.
 const TITLE_FRAMES: u32 = 3;
+/// The longest the screen waits for pipelines once the streets are on screen,
+/// in real seconds: one that never compiles must not keep the run from starting.
+/// On the development laptop the street came 5 to 12 seconds after a Continue
+/// pressed two seconds after the title, or after an opening skipped at once.
+const DRAWING_SECS: f32 = 25.0;
+/// Where the bar goes over from the streets to drawing them, for a street that
+/// will be seen.
+const DRAWING_FROM: f32 = 0.85;
+const DRAWING_ZH: &str = "準備畫面";
+const DRAWING_EN: &str = "Preparing the graphics";
 
 #[derive(Component)]
 pub(super) struct LoadingRoot;
@@ -424,20 +550,31 @@ fn wash(part: Part, alpha: f32, portrait: bool) -> BackgroundGradient {
     }
 }
 
-/// What the bar says and how far it is.
+/// What the bar says and how far it is. `seen`: the street will be in view
+/// once the screen is gone, so drawing it takes the end of the bar.
 fn measure(
     screen: &LoadingScreen,
     boot: Option<&Boot>,
     ready: Option<&MapReady>,
+    (compiling, seen): (usize, bool),
     lang: Language,
 ) -> (String, f32) {
     let streets = |share_before: f32| {
+        if seen && near_full(ready) && compiling > 0 {
+            let peak = screen.peak.max(compiling);
+            let done = peak - compiling;
+            return (
+                format!("{}  {} / {}", tr(lang, DRAWING_ZH, DRAWING_EN), done, peak),
+                DRAWING_FROM + (1.0 - DRAWING_FROM) * done as f32 / peak as f32,
+            );
+        }
         let (shown, wanted) = ready.map_or((0, 1), |r| r.near);
         let fraction = if wanted == 0 {
             0.0
         } else {
             shown as f32 / wanted as f32
         };
+        let end = if seen { DRAWING_FROM } else { 1.0 };
         (
             format!(
                 "{}  {} / {}",
@@ -445,7 +582,7 @@ fn measure(
                 shown,
                 wanted.max(1)
             ),
-            share_before + (1.0 - share_before) * fraction,
+            share_before + (end - share_before) * fraction,
         )
     };
     match screen.job {
@@ -471,11 +608,12 @@ pub(super) fn update(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut screen: ResMut<LoadingScreen>,
-    (boot, ready, flow, status): (
+    (boot, ready, flow, status, compiling): (
         Option<Res<Boot>>,
         Option<Res<MapReady>>,
         Res<State<GameFlow>>,
         Option<Res<SaveStatus>>,
+        Option<Res<Compiling>>,
     ),
     (language, font): (Res<Language>, Res<UiFont>),
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -522,13 +660,8 @@ pub(super) fn update(
         screen.start(LoadingJob::Continue);
         println!("DTLOADING job=Continue");
     }
-    let near_full = |ready: &Option<Res<MapReady>>| {
-        ready
-            .as_ref()
-            .is_some_and(|r| r.near.1 > 0 && r.near.0 == r.near.1)
-    };
     // only a departure waits for streets: walking or driving never brings the screen up
-    if departed && free && !continued && !near_full(&ready) {
+    if departed && free && !continued && !near_full(ready.as_deref()) {
         screen.start(LoadingJob::Streets);
         println!("DTLOADING job=Streets");
     }
@@ -545,8 +678,19 @@ pub(super) fn update(
         }
     }
     let lang = *language;
-    let (step, progress) = measure(&screen, boot.as_deref(), ready.as_deref(), lang);
+    let compiling = compiling.as_deref().map_or(0, Compiling::get);
+    let playing = flow.get() == &GameFlow::Playing;
+    // behind the opening the street cannot be seen
+    let seen = screen.job == Some(LoadingJob::Continue) || playing;
+    let (step, progress) = measure(
+        &screen,
+        boot.as_deref(),
+        ready.as_deref(),
+        (compiling, seen),
+        lang,
+    );
     screen.progress = screen.progress.max(progress.clamp(0.0, 1.0));
+    let secs = time.delta_secs();
     // finished?
     match screen.job {
         Some(LoadingJob::Boot) => {
@@ -565,14 +709,13 @@ pub(super) fn update(
             }
         }
         Some(LoadingJob::Streets) => {
-            if near_full(&ready) {
+            if screen.street_ready(near_full(ready.as_deref()), playing, compiling, secs) {
                 screen.settled += 1;
             } else {
                 screen.settled = 0;
             }
             if screen.settled > SETTLE_FRAMES {
-                screen.job = None;
-                screen.progress = 1.0;
+                screen.finish(compiling);
                 println!(
                     "DTLOADING done job=Streets ms={}",
                     crate::boot::since_launch_ms()
@@ -581,8 +724,10 @@ pub(super) fn update(
         }
         Some(LoadingJob::Continue) => {
             screen.waited += 1;
-            let (shown, wanted) = ready.as_ref().map_or((0, 1), |r| r.near);
-            if screen.loaded && flow.get() == &GameFlow::Playing && wanted > 0 && shown == wanted {
+            if screen.loaded
+                && playing
+                && screen.street_ready(near_full(ready.as_deref()), true, compiling, secs)
+            {
                 screen.settled += 1;
             } else {
                 screen.settled = 0;
@@ -592,14 +737,13 @@ pub(super) fn update(
                 && (flow.get() == &GameFlow::Title
                     || status.as_ref().is_some_and(|s| s.error.is_some()));
             if screen.settled > SETTLE_FRAMES || failed {
-                screen.job = None;
-                screen.progress = 1.0;
+                screen.finish(compiling);
                 println!("DTLOADING done job=Continue failed={failed}");
             }
         }
         None => {}
     }
-    let dt = time.delta_secs().min(0.1);
+    let dt = secs.min(0.1);
     if screen.job.is_none() && screen.alpha > 0.0 {
         screen.alpha = (screen.alpha - dt / FADE_SECS).max(0.0);
     }
@@ -766,7 +910,7 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game_flow::{Campaign, FlowSet, GameFlowPlugin};
+    use crate::game_flow::{Campaign, FlowSet, GameFlowPlugin, SkipPrologue};
     use crate::input::{InputPlugin, InputSet, PlayerInput};
     use crate::ui::{FlowUiPlugin, TogglePause, UiModal, pause::PauseRoot, shelter};
     use crate::worldplay::WorldInputSet;
@@ -843,6 +987,15 @@ mod tests {
             app.update();
         }
         panic!("the loading screen never faded");
+    }
+
+    /// What the render world counts: pipelines it has still to compile.
+    fn compiling(app: &App, pipelines: usize) {
+        app.world().resource::<Compiling>().set(pipelines);
+    }
+
+    fn up(app: &App) -> bool {
+        app.world().resource::<LoadingScreen>().job.is_some()
     }
 
     fn clock(app: &App) -> f32 {
@@ -1014,5 +1167,126 @@ mod tests {
         app.update();
         assert!(paused(&app));
         assert_eq!(menus(&mut app), 1);
+    }
+
+    #[test]
+    fn a_continued_run_waits_until_its_street_can_be_drawn() {
+        let mut app = app(GameFlow::Playing);
+        app.update();
+        cover(&mut app, LoadingJob::Continue);
+        app.world_mut().resource_mut::<MapReady>().near = (9, 9);
+        compiling(&app, 26);
+        // every street is on screen and nothing of it drawn: twenty seconds on,
+        // the run still waits, and the bar has not reached its end
+        for _ in 0..200 {
+            app.update();
+            assert!(up(&app) && paused(&app));
+        }
+        let before = app.world().resource::<LoadingScreen>().progress;
+        assert!((DRAWING_FROM..1.0).contains(&before), "{before}");
+        compiling(&app, 3);
+        app.update();
+        let progress = app.world().resource::<LoadingScreen>().progress;
+        assert!(before < progress && progress < 1.0, "{before} {progress}");
+        assert!(up(&app));
+        compiling(&app, 0);
+        uncover(&mut app, |app| assert!(paused(app)));
+        assert!(!paused(&app));
+    }
+
+    #[test]
+    fn the_bar_names_the_drawing_once_the_streets_are_on_screen() {
+        let mut screen = LoadingScreen::default();
+        screen.start(LoadingJob::Continue);
+        screen.loaded = true;
+        let ready = |near| {
+            let mut ready = MapReady::default();
+            ready.near = near;
+            ready
+        };
+        let lang = Language::ZhTw;
+        let (step, progress) = measure(&screen, None, Some(&ready((3, 9))), (26, true), lang);
+        assert!(
+            step.starts_with(STREETS_ZH) && progress < DRAWING_FROM,
+            "{step}"
+        );
+        let (step, progress) = measure(&screen, None, Some(&ready((9, 9))), (0, true), lang);
+        assert!(step.starts_with(STREETS_ZH), "{step}");
+        assert!((progress - DRAWING_FROM).abs() < 1e-6, "{progress}");
+        screen.peak = 26;
+        let (step, progress) = measure(&screen, None, Some(&ready((9, 9))), (13, true), lang);
+        assert_eq!(step, format!("{DRAWING_ZH}  13 / 26"));
+        assert!((progress - (DRAWING_FROM + 1.0) / 2.0).abs() < 1e-6);
+        // behind the opening the streets take the whole bar
+        screen.start(LoadingJob::Streets);
+        let (step, progress) = measure(&screen, None, Some(&ready((9, 9))), (13, false), lang);
+        assert!(step.starts_with(STREETS_ZH), "{step}");
+        assert!((progress - 1.0).abs() < 1e-6, "{progress}");
+    }
+
+    #[test]
+    fn a_pipeline_that_never_compiles_holds_the_run_no_longer_than_the_limit() {
+        let mut app = app(GameFlow::Playing);
+        app.update();
+        cover(&mut app, LoadingJob::Continue);
+        app.world_mut().resource_mut::<MapReady>().near = (9, 9);
+        compiling(&app, 1);
+        let mut frames = 0;
+        while up(&app) {
+            app.update();
+            frames += 1;
+            assert!(frames < 400, "never lifted");
+        }
+        // a tenth of a second a frame
+        let waited = frames as f32 / 10.0;
+        assert!(
+            (DRAWING_SECS..DRAWING_SECS + 2.0).contains(&waited),
+            "lifted after {waited} s"
+        );
+        uncover(&mut app, |_| {});
+        assert!(!paused(&app));
+    }
+
+    #[test]
+    fn an_opening_skipped_before_its_street_is_drawn_ends_on_the_loading_screen() {
+        // streets on screen and pipelines compiling when it ends
+        for (shown, left) in [(9, 0), (9, 7), (3, 0)] {
+            let mut app = app(GameFlow::Prologue);
+            app.world_mut().resource_mut::<MapReady>().near = (shown, 9);
+            app.update();
+            compiling(&app, left);
+            let before = clock(&app);
+            app.world_mut().write_message(SkipPrologue);
+            app.update();
+            let covered = shown < 9 || left > 0;
+            for _ in 0..20 {
+                app.update();
+                assert_eq!(
+                    app.world().resource::<State<GameFlow>>().get(),
+                    &GameFlow::Playing
+                );
+                // from the run's first frame on
+                assert_eq!(paused(&app), covered, "{shown} shown, {left} compiling");
+                assert_eq!(clock(&app) == before, covered, "{shown} shown");
+            }
+            assert_eq!(menus(&mut app), 0);
+            if covered {
+                compiling(&app, 0);
+                uncover(&mut app, |app| assert_eq!(clock(app), before));
+                assert!(!paused(&app) && clock(&app) > before);
+            }
+        }
+    }
+
+    #[test]
+    fn the_opening_does_not_wait_for_what_it_hides() {
+        let mut app = app(GameFlow::Prologue);
+        cover(&mut app, LoadingJob::Streets);
+        app.update();
+        // the streets arrive; their pipelines compile behind the opening
+        compiling(&app, 7);
+        uncover(&mut app, |_| {});
+        app.update();
+        assert!(app.world().resource::<Campaign>().prologue_t > 0.0);
     }
 }

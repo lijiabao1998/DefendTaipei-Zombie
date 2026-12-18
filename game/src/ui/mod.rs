@@ -148,7 +148,9 @@ impl Plugin for FlowUiPlugin {
                 .before(TransformSystems::Propagate),
         );
         if app.world().contains_resource::<crate::boot::BootEnabled>() {
-            // The game's loading screen: up from the first frame, back for Continue.
+            // The game's loading screen: up from the first frame, back for Continue
+            // and over any street that cannot be drawn yet.
+            loading::share_compiling(app);
             app.init_resource::<loading::LoadingScreen>()
                 .add_systems(
                     crate::boot::BootStartup,
@@ -158,7 +160,8 @@ impl Plugin for FlowUiPlugin {
                 )
                 .add_systems(
                     StateTransition,
-                    loading::hold_world
+                    (loading::cover_the_street, loading::hold_world)
+                        .chain()
                         .after(bevy::state::state::StateTransitionSystems::EnterSchedules),
                 )
                 .add_systems(PostUpdate, loading::update.in_set(UiBuildSet));
