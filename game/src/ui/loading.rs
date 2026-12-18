@@ -335,8 +335,8 @@ const SETTLE_FRAMES: u32 = 8;
 const TITLE_FRAMES: u32 = 3;
 /// The longest the screen waits for pipelines once the streets are on screen,
 /// in real seconds: one that never compiles must not keep the run from starting.
-/// On the development laptop the wait was 4 to 7 seconds, for a Continue two
-/// seconds after the title or an opening skipped at once.
+/// On the development laptop the street came 5 to 12 seconds after a Continue
+/// pressed two seconds after the title, or after an opening skipped at once.
 const DRAWING_SECS: f32 = 25.0;
 /// Where the bar goes over from the streets to drawing them, for a street that
 /// will be seen.
