@@ -195,6 +195,8 @@ wait_lifted
 capture 02-prologue-portrait 390 844
 # prologue_layout's 390x844 skip button spans (16,740)..(374,812).
 tap_wait 195 776 'DTUI action=Skip$' 'DTUI flow=Playing '
+# A street still compiling brings the loading screen back over the run.
+wait_lifted
 capture 03-playing-portrait 390 844
 
 # The map tool creates a note only when the finger is released. A regular short
