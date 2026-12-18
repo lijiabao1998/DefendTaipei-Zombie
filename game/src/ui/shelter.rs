@@ -130,6 +130,11 @@ pub(super) enum Action {
     Treat(String),
     /// Isolate / release companion (id).
     Isolate(String),
+    /// Ask the next one who can to keep watch at night, or nobody.
+    Watch,
+    /// Leave a plank at home, or take one back.
+    StorePlank,
+    TakePlank,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -848,10 +853,12 @@ fn shelter_rows(
             lang,
         ));
         rows.extend(companion_rows(shelter, inventory, outbreak, here, lang));
+        rows.extend(watch_rows(shelter, inventory, outbreak, here, lang));
     }
     rows.push(Row::heading(tr(lang, "整頓避難所", "Fix up the shelter")));
     for upgrade in [
         Upgrade::Boards,
+        Upgrade::Steel,
         Upgrade::Beds,
         Upgrade::Stove,
         Upgrade::Rain,
@@ -1295,17 +1302,27 @@ fn companion_rows(
             Action::Treat(survivor.id.clone()),
             here && doses > 0,
         ));
+        // The costs as they are charged (siege.rs).
+        let (now, others, hourly, low) = (
+            crate::outbreak::siege::ISOLATE_MOOD,
+            crate::outbreak::siege::ISOLATE_OTHERS_MOOD,
+            crate::outbreak::siege::ISOLATED_MOOD_PER_HOUR,
+            crate::outbreak::siege::LOW_MOOD,
+        );
+        let name = survivor.name(lang);
         rows.push(Row::action(
-            match lang {
-                Language::ZhTw => format!(
-                    "{}{}。隔離後，屍變時不會咬傷其他人，但心情會變差。",
-                    survivor.name(lang),
-                    if c.isolated { "正在隔離" } else { "沒有隔離" }
+            match (lang, c.isolated) {
+                (Language::ZhTw, false) => format!(
+                    "{name}沒有隔離。隔離後屍變不會咬到別人，但{name}心情先 −{now}，之後每小時 −{hourly}，其他人 −{others}。心情低於 {low}，感染惡化得更快。"
                 ),
-                Language::En => format!(
-                    "{} is {}. Isolated, a turning companion cannot bite anyone else, but morale suffers.",
-                    survivor.name(lang),
-                    if c.isolated { "isolated" } else { "not isolated" }
+                (Language::ZhTw, true) => format!(
+                    "{name}正在隔離，屍變不會咬到別人。心情每小時 −{hourly}；低於 {low}，感染惡化得更快。"
+                ),
+                (Language::En, false) => format!(
+                    "{name} is not isolated. Isolated, {name} cannot bite anyone on turning, but loses {now} mood at once and {hourly} an hour; everyone else loses {others}. Below {low} mood the infection grows faster."
+                ),
+                (Language::En, true) => format!(
+                    "{name} is isolated and cannot bite anyone on turning. Mood falls {hourly} an hour; below {low} the infection grows faster."
                 ),
             },
             if c.isolated {
@@ -1317,6 +1334,78 @@ fn companion_rows(
             here,
         ));
     }
+    rows
+}
+
+/// Wave 4: who keeps watch at night, and the planks left at home for it.
+fn watch_rows(
+    shelter: &Shelter,
+    inventory: &Inventory,
+    outbreak: &crate::outbreak::OutbreakState,
+    here: bool,
+    lang: Language,
+) -> Vec<Row> {
+    use crate::outbreak::siege;
+    let mut rows = Vec::new();
+    let home = || shelter.group.iter().filter(|g| g.here && !g.dead);
+    if home().next().is_some() {
+        let keeper = home().find(|g| g.id == outbreak.watch);
+        let who = match keeper {
+            Some(g) => {
+                let hurdle = siege::watch_hurdle(g, &outbreak.companions, lang);
+                match lang {
+                    Language::ZhTw => hurdle.map_or_else(
+                        || g.name(lang).to_owned(),
+                        |why| format!("{}（{why}，今晚顧不了）", g.name(lang)),
+                    ),
+                    Language::En => hurdle.map_or_else(
+                        || g.name(lang).to_owned(),
+                        |why| format!("{} ({why}: not tonight)", g.name(lang)),
+                    ),
+                }
+            }
+            None => tr(lang, "沒有人", "nobody").to_owned(),
+        };
+        let planks = siege::WATCH_PLANKS;
+        let mood = siege::WATCH_MOOD;
+        rows.push(Row::action(
+            match lang {
+                Language::ZhTw => format!(
+                    "守夜：{who}\n感染者撞門時，守夜的人用家裡的木板補門，每波最多 {planks} 塊（阿迪 {} 塊），心情 −{mood}。門破了，守夜的人最先被咬。",
+                    planks + 1
+                ),
+                Language::En => format!(
+                    "On watch: {who}\nWhile the infected batter the door, the watch nails planks from home over it: up to {planks} a wave (Adi {}), at {mood} mood. If the door breaks, the watch is bitten first.",
+                    planks + 1
+                ),
+            },
+            if keeper.is_some() {
+                tr(lang, "換人", "Change")
+            } else {
+                tr(lang, "派人", "Assign")
+            },
+            Action::Watch,
+            here && (keeper.is_some()
+                || !siege::next_watch("", &shelter.group, &outbreak.companions).is_empty()),
+        ));
+    }
+    let stored = shelter.stash.count("plank");
+    let carried = inventory.count("plank");
+    let mut planks = Row::action(
+        match lang {
+            Language::ZhTw => format!("家裡的木板 ×{stored}\n守夜和修門都會用到。"),
+            Language::En => format!("Planks at home ×{stored}\nFor the watch and for repairs."),
+        },
+        tr(lang, "放一塊", "Leave 1"),
+        Action::StorePlank,
+        here && carried > 0,
+    );
+    planks.buttons.push((
+        tr(lang, "拿一塊", "Take 1").to_owned(),
+        Action::TakePlank,
+        here && stored > 0,
+    ));
+    rows.push(planks);
     rows
 }
 
@@ -1350,16 +1439,30 @@ fn defense_rows(
             ""
         }
     );
-    let exposure = cover
+    let mut exposure = cover
         .and_then(|cover| cover.unsafe_night_notice(lang))
         .map_or_else(String::new, |notice| format!("{notice}\n"));
+    if broken {
+        exposure.push_str(tr(
+            lang,
+            "修好以前，每一波都會直接走進來，咬人、打翻存糧。\n",
+            "Until it is repaired every wave walks straight in, bites and tramples the stores.\n",
+        ));
+    }
     let planks = inventory.count("plank");
+    let stored = shelter.stash.count("plank");
     let plan = crate::outbreak::siege::next_wave_minute(now).map_or_else(String::new, |at| {
         let hour = at / 60 % 24;
         let minute = at % 60;
         match lang {
-            Language::ZhTw => format!("下波 {hour:02}:{minute:02} · 背包木板 {planks}\n"),
-            Language::En => format!("Next wave {hour:02}:{minute:02} · Planks in bag: {planks}\n"),
+            Language::ZhTw => {
+                format!("下波 {hour:02}:{minute:02} · 木板：背包 {planks}、家裡 {stored}\n")
+            }
+            Language::En => {
+                format!(
+                    "Next wave {hour:02}:{minute:02} · Planks: {planks} in bag, {stored} at home\n"
+                )
+            }
         }
     });
     vec![Row::action(
@@ -1367,13 +1470,13 @@ fn defense_rows(
             "{state}\n{exposure}{plan}{}",
             tr(
                 lang,
-                "每塊木板修復 30 點；封門（槌子＋木板）與「釘木板封窗」提高耐久上限。",
-                "Each plank repairs 30. A barricade (hammer + plank) and \"Board up the windows\" raise the cap.",
+                "每塊木板修復 30 點。封門（槌子＋木板）、釘木板封窗、鐵板加固大門都會提高上限。",
+                "Each plank repairs 30. A barricade (hammer + plank), boarded windows and steel plates all raise the cap.",
             )
         ),
         tr(lang, "修門", "Repair"),
         Action::RepairDoor,
-        here && damage > 0.0 && inventory.count("plank") > 0,
+        here && damage > 0.0 && planks + stored > 0,
     )]
 }
 
@@ -2099,14 +2202,15 @@ pub(super) fn drive_panels(
                     )
                     .to_owned()
                 } else {
+                    let max = crate::outbreak::siege::shelter_door_max(&shelter, home_barricaded);
                     match crate::outbreak::siege::repair_door(
                         &mut outbreak.door_damage,
+                        max,
                         &mut inventory,
+                        &mut shelter.stash,
                     ) {
                         Ok(fixed) => {
                             sound.write(SfxEvent::Build);
-                            let max =
-                                crate::outbreak::siege::shelter_door_max(&shelter, home_barricaded);
                             format!(
                                 "{} +{fixed:.0} · {:.0}/{max:.0}",
                                 tr(*lang, "修好了門板", "Door repaired"),
@@ -2142,24 +2246,71 @@ pub(super) fn drive_panels(
         }
         Some(Action::Isolate(id)) => {
             if let Some(outbreak) = outbreak.as_deref_mut()
-                && let Some(isolated) =
-                    crate::outbreak::siege::toggle_isolation(&mut outbreak.companions, &id)
+                && let Some(isolated) = crate::outbreak::siege::toggle_isolation(
+                    &mut outbreak.companions,
+                    &mut shelter.group,
+                    &id,
+                )
             {
                 sound.write(SfxEvent::Ui { confirm: true });
-                notice.text = tr(
-                    *lang,
-                    if isolated {
-                        "已隔離。"
-                    } else {
-                        "已解除隔離。"
+                notice.text = if isolated {
+                    let (cost, others) = (
+                        crate::outbreak::siege::ISOLATE_MOOD,
+                        crate::outbreak::siege::ISOLATE_OTHERS_MOOD,
+                    );
+                    match *lang {
+                        Language::ZhTw => format!("已隔離。心情 −{cost}，其他人 −{others}。"),
+                        Language::En => {
+                            format!("Isolated. Mood −{cost}, and −{others} for everyone else.")
+                        }
+                    }
+                } else {
+                    tr(*lang, "已解除隔離。", "Released from isolation.").to_owned()
+                };
+            }
+        }
+        Some(Action::Watch) => {
+            if let Some(outbreak) = outbreak.as_deref_mut()
+                && shelter.at_home(pos)
+            {
+                outbreak.watch = crate::outbreak::siege::next_watch(
+                    &outbreak.watch,
+                    &shelter.group,
+                    &outbreak.companions,
+                );
+                sound.write(SfxEvent::Ui { confirm: true });
+                notice.text = match shelter.group.iter().find(|g| g.id == outbreak.watch) {
+                    Some(g) => match *lang {
+                        Language::ZhTw => format!("今晚由{}守夜。", g.name(*lang)),
+                        Language::En => format!("{} keeps watch tonight.", g.name(*lang)),
                     },
-                    if isolated {
-                        "Isolated."
-                    } else {
-                        "Released from isolation."
-                    },
-                )
-                .to_owned();
+                    None => tr(*lang, "今晚沒有人守夜。", "Nobody keeps watch tonight.").to_owned(),
+                };
+            }
+        }
+        Some(store @ (Action::StorePlank | Action::TakePlank)) => {
+            if shelter.at_home(pos) {
+                let moved = if store == Action::StorePlank {
+                    let left = inventory.take("plank", 1);
+                    if left {
+                        shelter.stash.add("plank", 1);
+                    }
+                    left
+                } else {
+                    let taken = shelter.stash.take("plank", 1);
+                    if taken {
+                        inventory.add("plank", 1);
+                    }
+                    taken
+                };
+                if moved {
+                    sound.write(SfxEvent::Pickup);
+                    let (bag, home) = (inventory.count("plank"), shelter.stash.count("plank"));
+                    notice.text = match *lang {
+                        Language::ZhTw => format!("木板：背包 {bag}、家裡 {home}。"),
+                        Language::En => format!("Planks: {bag} in bag, {home} at home."),
+                    };
+                }
             }
         }
         None => {}
@@ -2542,8 +2693,22 @@ mod tests {
         assert!(modal.blocks_input());
     }
 
+    /// A bad night: the door broken, one companion shut away, one bitten.
+    fn bad_night() -> crate::outbreak::OutbreakState {
+        let mut outbreak = crate::outbreak::OutbreakState {
+            door_damage: crate::outbreak::siege::DOOR_BASE,
+            watch: "mei".into(),
+            ..default()
+        };
+        crate::outbreak::siege::bite_companion(&mut outbreak.companions, "ama", 70.0);
+        crate::outbreak::siege::bite_companion(&mut outbreak.companions, "mei", 25.0);
+        outbreak.companions[0].isolated = true;
+        outbreak
+    }
+
     #[test]
     fn every_panel_action_stays_inside_the_viewport() {
+        let outbreak = bad_night();
         let shelter = Shelter {
             home: Some([0.0, 0.0]),
             ..default()
@@ -2567,7 +2732,12 @@ mod tests {
                 View::Journal,
                 View::Moral,
             ] {
-                for lang in [Language::ZhTw, Language::En] {
+                for (lang, outbreak) in [
+                    (Language::ZhTw, None),
+                    (Language::En, None),
+                    (Language::ZhTw, Some(&outbreak)),
+                    (Language::En, Some(&outbreak)),
+                ] {
                     for step in 0..40 {
                         let state = PanelState {
                             scroll: step as f32 * 90.0,
@@ -2584,7 +2754,10 @@ mod tests {
                             lang,
                             &notice,
                             &save,
-                            PanelExtras::default(),
+                            PanelExtras {
+                                outbreak,
+                                ..default()
+                            },
                         );
                         let actions: Vec<_> = frame
                             .widgets
@@ -2613,9 +2786,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shelter_deposit_click_moves_supplies_and_keeps_world_unpaused() {
-        use bevy::ecs::message::{MessageCursor, Messages};
+    /// The panels' driver with the survivor at home, in a 1280 × 720 window.
+    fn panel_app(view: View) -> App {
         use bevy::state::app::StatesPlugin;
 
         let mut app = App::new();
@@ -2626,7 +2798,7 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ConsumedPresses>()
             .init_resource::<UiModal>()
-            .insert_resource(PanelState::showing(View::Shelter))
+            .insert_resource(PanelState::showing(view))
             .add_message::<bevy::input::mouse::MouseWheel>()
             .init_resource::<Shelter>()
             .init_resource::<Inventory>()
@@ -2652,6 +2824,129 @@ mod tests {
             .add_systems(Update, drive_panels);
         app.world_mut().spawn((Player, Transform::default()));
         app.world_mut().resource_mut::<Shelter>().home = Some([0.0, 0.0]);
+        app
+    }
+
+    /// Scrolls the shelter panel to the button for `action` and presses it.
+    /// `false` when it is greyed out.
+    fn press(app: &mut App, action: &Action) -> bool {
+        let frame = |app: &App| {
+            let world = app.world();
+            make_frame(
+                Vec2::new(1280.0, 720.0),
+                world.resource::<PanelState>(),
+                world.resource::<Shelter>(),
+                world.resource::<Inventory>(),
+                world.resource::<Campaign>(),
+                world.resource::<PlayerNeeds>(),
+                [0.0, 0.0],
+                Language::ZhTw,
+                world.resource::<WorldNotice>(),
+                world.resource::<SaveStatus>(),
+                PanelExtras {
+                    outbreak: world.get_resource::<crate::outbreak::OutbreakState>(),
+                    ..default()
+                },
+            )
+        };
+        let find = |frame: &Frame| {
+            frame
+                .widgets
+                .iter()
+                .find(|w| w.action.as_ref() == Some(action))
+                .unwrap_or_else(|| panic!("no button for {action:?}"))
+                .clone()
+        };
+        let top = find(&frame(app)).rect.min.y;
+        app.world_mut().resource_mut::<PanelState>().scroll = (top - 200.0).max(0.0);
+        let frame = frame(app);
+        let button = find(&frame);
+        let point = frame.shown(&button).unwrap().center();
+        let mut presses = app.world_mut().resource_mut::<ConsumedPresses>();
+        presses.points.clear();
+        presses.points.push(point);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ConsumedPresses>()
+            .points
+            .clear();
+        button.enabled
+    }
+
+    #[test]
+    fn the_night_watch_home_planks_repairs_and_isolation_work_from_the_panel() {
+        use crate::outbreak::{OutbreakState, siege};
+
+        let mut app = panel_app(View::Shelter);
+        app.insert_resource(OutbreakState {
+            door_damage: siege::DOOR_BASE,
+            ..default()
+        });
+        let outbreak = |app: &App| app.world().resource::<OutbreakState>().clone();
+        let planks = |app: &App| {
+            (
+                app.world().resource::<Inventory>().count("plank"),
+                app.world().resource::<Shelter>().stash.count("plank"),
+            )
+        };
+        // 派人, 換人 … 沒有人.
+        for keeper in ["ama", "mei", "", "ama"] {
+            assert!(press(&mut app, &Action::Watch));
+            assert_eq!(outbreak(&app).watch, keeper);
+        }
+        assert!(app.world().resource::<WorldNotice>().text.contains("守夜"));
+        // Nothing to leave or take, then planks go over and come back.
+        assert!(!press(&mut app, &Action::StorePlank));
+        assert!(!press(&mut app, &Action::TakePlank));
+        assert!(!press(&mut app, &Action::RepairDoor));
+        app.world_mut().resource_mut::<Inventory>().add("plank", 2);
+        assert!(press(&mut app, &Action::StorePlank));
+        assert!(press(&mut app, &Action::StorePlank));
+        assert_eq!(planks(&app), (0, 2));
+        assert!(press(&mut app, &Action::TakePlank));
+        assert_eq!(planks(&app), (1, 1));
+        // The door takes the one in the pack, then the one at home.
+        assert!(press(&mut app, &Action::RepairDoor));
+        assert_eq!(planks(&app), (0, 1));
+        assert!(press(&mut app, &Action::RepairDoor));
+        assert_eq!(planks(&app), (0, 0));
+        assert_eq!(
+            outbreak(&app).door_damage,
+            siege::DOOR_BASE - 2.0 * siege::REPAIR_PER_PLANK
+        );
+        // Isolation costs what the row says it costs.
+        siege::bite_companion(
+            &mut app.world_mut().resource_mut::<OutbreakState>().companions,
+            "mei",
+            20.0,
+        );
+        let mood = |app: &App, id: &str| {
+            let shelter = app.world().resource::<Shelter>();
+            shelter.group.iter().find(|g| g.id == id).unwrap().mood
+        };
+        let (mei, ama) = (mood(&app, "mei"), mood(&app, "ama"));
+        assert!(press(&mut app, &Action::Isolate("mei".into())));
+        assert!(outbreak(&app).companions[0].isolated);
+        assert_eq!(mood(&app, "mei"), mei - siege::ISOLATE_MOOD);
+        assert_eq!(mood(&app, "ama"), ama - siege::ISOLATE_OTHERS_MOOD);
+        let rows: String = companion_rows(
+            app.world().resource::<Shelter>(),
+            app.world().resource::<Inventory>(),
+            &outbreak(&app),
+            true,
+            Language::ZhTw,
+        )
+        .into_iter()
+        .map(|row| row.text)
+        .collect();
+        assert!(rows.contains("正在隔離") && rows.contains("−1.5"), "{rows}");
+    }
+
+    #[test]
+    fn shelter_deposit_click_moves_supplies_and_keeps_world_unpaused() {
+        use bevy::ecs::message::{MessageCursor, Messages};
+
+        let mut app = panel_app(View::Shelter);
         app.world_mut().resource_mut::<Inventory>().add("rice", 3);
         app.world_mut().resource_mut::<Inventory>().add("plank", 2);
         let world = app.world();

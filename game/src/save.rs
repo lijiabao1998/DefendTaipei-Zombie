@@ -1163,7 +1163,7 @@ mod tests {
             saved.shelter.stash.add("antiviral", 1);
             saved.outbreak.siege_waves = vec![first as u32, second as u32, third as u32];
             saved.outbreak.door_damage = if breached {
-                siege::door_max(false, false)
+                siege::DoorBuild::default().max()
             } else {
                 12.0
             };

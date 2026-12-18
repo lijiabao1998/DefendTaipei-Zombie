@@ -81,6 +81,8 @@ pub struct OutbreakState {
     pub breaches: u32,
     /// Companions carrying the infection.
     pub companions: Vec<siege::CompanionInfection>,
+    /// The companion asked to keep watch at night (empty: nobody).
+    pub watch: String,
     /// Last game minute the infection clock processed (transient between frames).
     #[serde(skip)]
     pub last_min: Option<f32>,
@@ -219,6 +221,7 @@ impl OutbreakState {
             && self.door_damage.is_finite()
             && (0.0..=1000.0).contains(&self.door_damage)
             && self.siege_waves.len() <= 64
+            && self.watch.len() <= 64
             && self.companions.len() <= 8
             && self
                 .companions
