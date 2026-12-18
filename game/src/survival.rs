@@ -98,6 +98,29 @@ impl Stash {
         keys.iter().any(|key| self.take(key, 1))
     }
 
+    /// Spills up to `units` of the food and drink, a unit at a time from
+    /// whichever stack is the biggest; returns how many were lost.
+    pub fn trample(&mut self, units: u32) -> u32 {
+        use crate::inventory::ItemKind;
+        for lost in 0..units {
+            let mut biggest: Option<&mut (String, u32)> = None;
+            for stack in &mut self.0 {
+                if stack.1 > 0
+                    && item(&stack.0)
+                        .is_some_and(|d| matches!(d.kind, ItemKind::Food | ItemKind::Drink))
+                    && biggest.as_ref().is_none_or(|b| stack.1 > b.1)
+                {
+                    biggest = Some(stack);
+                }
+            }
+            let Some(stack) = biggest else {
+                return lost;
+            };
+            stack.1 -= 1;
+        }
+        units
+    }
+
     fn raid(&mut self) -> Option<bool> {
         let (key, count) = self.0.iter_mut().find(|(_, n)| *n > 0)?;
         *count = count.saturating_sub(2);
@@ -179,15 +202,18 @@ pub enum Upgrade {
     Stove,
     Rain,
     Planter,
+    /// Wave 4 (this game's own): steel plates over the shelter door.
+    Steel,
 }
 
 impl Upgrade {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Boards,
         Self::Beds,
         Self::Stove,
         Self::Rain,
         Self::Planter,
+        Self::Steel,
     ];
 
     pub const fn cost(self) -> &'static [(&'static str, u32)] {
@@ -197,6 +223,7 @@ impl Upgrade {
             Self::Stove => &[("scrap", 2), ("butane", 2)],
             Self::Rain => &[("scrap", 2), ("bucket", 1)],
             Self::Planter => &[("plank", 1), ("seeds", 1)],
+            Self::Steel => &[("scrap", 4), ("plank", 2)],
         }
     }
 
@@ -207,6 +234,7 @@ impl Upgrade {
             Self::Stove => tr(lang, "瓦斯爐", "Gas stove"),
             Self::Rain => tr(lang, "頂樓集雨桶", "Rooftop rain barrel"),
             Self::Planter => tr(lang, "陽台菜圃", "Balcony vegetable garden"),
+            Self::Steel => tr(lang, "鐵板加固大門", "Steel plates on the door"),
         }
     }
 
@@ -214,8 +242,8 @@ impl Upgrade {
         match self {
             Self::Boards => tr(
                 lang,
-                "夜裡被搶的機會大減",
-                "Greatly reduces the risk of overnight theft",
+                "夜裡被搶的機會大減；大門耐久 +60",
+                "Greatly reduces the risk of overnight theft; the door takes 60 more",
             ),
             Self::Beds => tr(
                 lang,
@@ -236,6 +264,11 @@ impl Upgrade {
                 lang,
                 "每兩天收一把地瓜葉",
                 "Harvest sweet potato leaves every two days",
+            ),
+            Self::Steel => tr(
+                lang,
+                "大門耐久 +80，每次撞擊的傷害少三分之一",
+                "The door takes 80 more, and each blow does a third less",
             ),
         }
     }

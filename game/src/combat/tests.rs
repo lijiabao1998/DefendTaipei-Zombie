@@ -1099,6 +1099,30 @@ fn all_catalog_guns_have_tuning_and_models() {
 }
 
 #[test]
+fn militia_lob_a_grenade_at_a_survivor_who_stays_put_and_the_infected_do_not() {
+    for (kind, thrown) in [
+        (EnemyKind::Patrol, true),
+        (EnemyKind::Walker, false),
+        (EnemyKind::Runner, false),
+    ] {
+        let mut app = test_app();
+        app.add_systems(Update, grenades);
+        let hunter = soldier_at(&mut app, 3, Vec2::new(12.0, 0.0));
+        let mut seen = 0;
+        for _ in 0..100 {
+            let mut enemy = app.world_mut().get_mut::<Enemy>(hunter).unwrap();
+            enemy.0.kind = kind;
+            enemy.0.state = SolState::Combat;
+            enemy.0.last_seen = Some(Vec2::ZERO);
+            step(&mut app, 0.1);
+            let mut live = app.world_mut().query::<&Grenade>();
+            seen = seen.max(live.iter(app.world()).count());
+        }
+        assert_eq!(seen > 0, thrown, "{kind:?}");
+    }
+}
+
+#[test]
 fn worn_armor_reduces_gunfire_and_grenade_damage() {
     let setup = |equipped_armor: bool| {
         let mut app = test_app();

@@ -267,7 +267,7 @@ pub(super) fn hold_world(
 }
 
 /// Things worth knowing about the outbreak streets, each true of this build.
-pub const TIPS: [(&str, &str); 14] = [
+pub const TIPS: [(&str, &str); 16] = [
     (
         "感染者聽覺敏銳，開槍或碰撞會引來周圍屍群；能用近戰或走位甩開就別白白開火。",
         "Infected are drawn to gunfire and noise. Use melee or weave around corners whenever a shot would only summon more.",
@@ -285,8 +285,16 @@ pub const TIPS: [(&str, &str); 14] = [
         "Boarding up doors and windows protects the shelter at night, though hammering can draw nearby infected.",
     ),
     (
-        "單扇門關上能阻隔視線與部分聲響，但騎樓只是開放走廊，並不算室內掩蔽。",
-        "Closing a door blocks sightlines and dampens sound, while a street arcade is still outdoors and offers no shelter.",
+        "門關上能擋住視線，但看見或聽見你進去的感染者會撞門。蹲低別出聲，牠們找不到人就會走。騎樓不算室內。",
+        "A shut door hides you, but infected that saw or heard you go in will beat on it. Stay low and quiet and they give up. A street arcade is still outdoors.",
+    ),
+    (
+        "上樓能躲，牠們爬不上來，但會在樓梯口守一陣子；蹲著走，腳步聲才不會留住牠們。",
+        "Upstairs is safe, they cannot climb, but they wait at the foot of the stairs for a while. Crouch, or your steps will keep them there.",
+    ),
+    (
+        "避難所的門撞壞了要馬上用木板修，不然夜裡每一波都會直接走進來。家裡留幾塊木板，守夜的人會補。",
+        "Mend the shelter door with planks as soon as it breaks, or every wave of the night walks straight in. Leave planks at home and whoever keeps watch will nail them up.",
     ),
     (
         "停電之後，冰箱與容器內的新鮮食物會逐漸腐敗；趁新鮮先吃，或拿去以物易物。",

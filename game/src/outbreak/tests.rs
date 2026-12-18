@@ -255,6 +255,7 @@ fn a_gunfire_horde_spawns_unseen_and_closes_in_on_the_shooter() {
             rain: 0.0,
             player: PlayerMark::at(*here),
             player_speed: 0.0,
+            hideout: None,
             world: &obstacles,
         };
         for _ in 0..600 {

@@ -936,7 +936,9 @@ fn grenades(
     let mut hunters = 0;
     for (ent, e, _) in &enemies {
         let s = &e.0;
+        // The infected wait a survivor out too, with nothing to throw.
         let hunting = s.alive()
+            && !s.kind.is_infected()
             && s.active(env.night)
             && ((s.state == SolState::Combat && near(s.last_seen))
                 || (s.state == SolState::Investigate && s.alert >= 0.5 && near(s.target)));

@@ -1,36 +1,66 @@
 //! Wave 4: the shelter under siege.
 //!
 //! Every night three waves of infected come for the shelter (22:30, 01:30,
-//! 04:00). They gather at the home door and batter it. The door's integrity
-//! comes from the door itself, the "board up the windows" upgrade and the
-//! hammer-and-plank barricade; planks repair it. When it breaks, the infected
-//! pour in and the companions inside can be bitten.
+//! 04:00). They gather at the home door and batter it. What it stands
+//! ([`DoorBuild`]) comes from the door itself, the "board up the windows" and
+//! steel-plate upgrades and the hammer-and-plank barricade; planks repair it.
+//! When it breaks, the infected pour in and the companions inside can be
+//! bitten. A broken door stays open: until it is repaired every wave after it
+//! walks straight in.
 //!
 //! - With the survivor nearby a wave is **live**: real infected walk to the
 //!   door (by the navigation field), bang on it and break in.
-//! - With the survivor away a wave is **resolved at once**: the door takes the
-//!   wave's damage and, if it breaks, the companions take their chances.
+//! - With the survivor away a wave is **resolved at once**
+//!   ([`resolve_offscreen`]): the door takes the wave's damage and, once they
+//!   are in, the companions take their chances and stores are trampled.
+//! - A companion **on watch** ([`on_watch`]) nails planks from the stores over
+//!   the damage in either case, and is the first they reach if they get in.
 //!
 //! A bitten companion carries the same infection as the survivor. The
 //! antiviral pushes it back and holds it; isolation stops a turning companion
-//! from taking anyone with them. Nothing cures it.
+//! from taking anyone with them, and weighs on everyone's mood. Nothing cures it.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::break_in;
 use crate::city::Lcg;
 use crate::combat::EnemyKind;
 use crate::i18n::{Language, tr};
 use crate::inventory::Inventory;
 use crate::map::{Obstacles, data::Door};
-use crate::survival::{Shelter, Stash, Survivor, Upgrade};
+use crate::survival::{Shelter, Skill, Stash, Survivor, Upgrade};
 
-pub const DOOR_BASE: f32 = 60.0;
+/// The shelter's own steel gate, kept in repair by the people behind it. Shut
+/// and left at that, it lasts the first night and not the second.
+pub const DOOR_BASE: f32 = 90.0;
 /// "Board up the windows" (the existing shelter upgrade) also braces the door.
 pub const DOOR_BOARDS: f32 = 60.0;
+/// Steel plates over the door.
+pub const DOOR_STEEL: f32 = 80.0;
 /// The hammer-and-plank barricade across the doorway.
 pub const DOOR_BARRICADE: f32 = 50.0;
+/// The share of each blow that still reaches the door behind a barricade…
+pub const BARRICADE_SOAK: f32 = 0.6;
+/// …and behind steel plates.
+pub const STEEL_SOAK: f32 = 0.65;
 pub const REPAIR_PER_PLANK: f32 = 30.0;
+/// Planks someone on watch can nail up in one wave; a builder manages one more.
+pub const WATCH_PLANKS: u32 = 2;
+/// What a wave on watch costs a companion's mood.
+pub const WATCH_MOOD: f64 = 2.0;
+/// Chance that whoever is on watch is bitten when they get in, and what is
+/// left of everyone else's chance: the watch holds them up.
+const WATCH_BITE: f32 = 0.9;
+const WATCH_COVER: f32 = 0.5;
+/// Being shut away alone: the mood it costs at once, what it costs the others
+/// to do it, and what every hour of it costs.
+pub const ISOLATE_MOOD: f64 = 12.0;
+pub const ISOLATE_OTHERS_MOOD: f64 = 3.0;
+pub const ISOLATED_MOOD_PER_HOUR: f64 = 1.5;
+/// Below this mood a companion's infection grows faster.
+pub const LOW_MOOD: f64 = 30.0;
+pub const LOW_MOOD_GROWTH: f32 = 1.25;
 /// The survivor counts as "home" for a live wave within this range of the door.
 pub const LIVE_RANGE: f32 = 75.0;
 /// A wave older than this when first noticed (e.g. after fast sleep) is resolved off-screen.
@@ -58,11 +88,47 @@ impl CompanionInfection {
     }
 }
 
-/// The home door's integrity cap.
-pub fn door_max(boards: bool, barricaded: bool) -> f32 {
-    DOOR_BASE
-        + if boards { DOOR_BOARDS } else { 0.0 }
-        + if barricaded { DOOR_BARRICADE } else { 0.0 }
+/// What stands between the infected and the household.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DoorBuild {
+    /// The "board up the windows" upgrade.
+    pub boards: bool,
+    /// The steel-plate upgrade.
+    pub steel: bool,
+    /// The hammer-and-plank barricade.
+    pub barricaded: bool,
+}
+
+impl DoorBuild {
+    pub fn of(shelter: &Shelter, barricaded: bool) -> Self {
+        Self {
+            boards: shelter.has(Upgrade::Boards),
+            steel: shelter.has(Upgrade::Steel),
+            barricaded,
+        }
+    }
+
+    /// The damage it takes to break it.
+    pub fn max(self) -> f32 {
+        DOOR_BASE
+            + if self.boards { DOOR_BOARDS } else { 0.0 }
+            + if self.steel { DOOR_STEEL } else { 0.0 }
+            + if self.barricaded { DOOR_BARRICADE } else { 0.0 }
+    }
+
+    /// The share of a blow that reaches the door.
+    pub fn soak(self) -> f32 {
+        (if self.barricaded { BARRICADE_SOAK } else { 1.0 })
+            * if self.steel { STEEL_SOAK } else { 1.0 }
+    }
+
+    /// The same door once its barricade has been torn off.
+    pub fn stripped(self) -> Self {
+        Self {
+            barricaded: false,
+            ..self
+        }
+    }
 }
 
 /// The night that starts on `day` (1-based) brings waves at these game minutes.
@@ -125,8 +191,8 @@ pub fn bang_dps(kind: EnemyKind) -> f32 {
 }
 
 /// Damage a wave does to the door when the survivor is not there to see it.
-pub fn offscreen_damage(size: usize, barricaded: bool) -> f32 {
-    size as f32 * 7.0 * if barricaded { 0.6 } else { 1.0 }
+pub fn offscreen_damage(size: usize, build: DoorBuild) -> f32 {
+    size as f32 * 7.0 * build.soak()
 }
 
 /// Chance that a breach reaches a given companion.
@@ -134,14 +200,22 @@ pub fn breach_bite_chance(size: usize) -> f32 {
     (0.3 + size as f32 * 0.02).min(0.8)
 }
 
-/// Repairs the door with one plank from the pack.
-pub fn repair_door(damage: &mut f32, inventory: &mut Inventory) -> Result<f32, RepairError> {
+/// Repairs a door that stands `max` with one plank from the pack, or else
+/// from the stores. What a barricade since taken down had borne beyond `max`
+/// is gone with it, so the first plank always shows.
+pub fn repair_door(
+    damage: &mut f32,
+    max: f32,
+    inventory: &mut Inventory,
+    stash: &mut Stash,
+) -> Result<f32, RepairError> {
     if *damage <= 0.0 {
         return Err(RepairError::Intact);
     }
-    if !inventory.take("plank", 1) {
+    if !inventory.take("plank", 1) && !stash.take("plank", 1) {
         return Err(RepairError::NoPlank);
     }
+    *damage = damage.min(max);
     let fixed = damage.min(REPAIR_PER_PLANK);
     *damage -= fixed;
     Ok(fixed)
@@ -159,8 +233,8 @@ impl RepairError {
             Self::Intact => tr(lang, "門完好，不需要修。", "The door is sound."),
             Self::NoPlank => tr(
                 lang,
-                "背包裡沒有木板可以修門。",
-                "You have no plank to repair the door.",
+                "背包和家裡都沒有木板可以修門。",
+                "There is no plank in your pack or at home to repair the door.",
             ),
         }
     }
@@ -199,6 +273,7 @@ impl TreatError {
 }
 
 /// Gives companion `id` an antiviral from the pack, or else the stockpile.
+/// Cured outright, they are let out of isolation.
 pub fn treat_companion(
     list: &mut [CompanionInfection],
     id: &str,
@@ -214,13 +289,31 @@ pub fn treat_companion(
     }
     c.infection = (c.infection - super::ANTIVIRAL_DROP).max(0.0);
     c.held_until = c.held_until.max(now + super::ANTIVIRAL_HOLD_MIN);
+    // Rid of it, there is nothing left to be shut away for.
+    c.isolated &= c.infection > 0.0;
     Ok(c.infection)
 }
 
-/// Flips isolation for companion `id`; returns the new state.
-pub fn toggle_isolation(list: &mut [CompanionInfection], id: &str) -> Option<bool> {
+/// Shuts companion `id` away, or lets them out; returns the new state. Being
+/// shut away hurts at once and goes on hurting ([`companion_clock`]); letting
+/// someone out gives none of that back.
+pub fn toggle_isolation(
+    list: &mut [CompanionInfection],
+    group: &mut [Survivor],
+    id: &str,
+) -> Option<bool> {
     let c = list.iter_mut().find(|c| c.id == id && c.infection > 0.0)?;
     c.isolated = !c.isolated;
+    if c.isolated {
+        for g in group.iter_mut().filter(|g| g.here && !g.dead) {
+            let cost = if g.id == id {
+                ISOLATE_MOOD
+            } else {
+                ISOLATE_OTHERS_MOOD
+            };
+            g.mood = (g.mood - cost).max(0.0);
+        }
+    }
     Some(c.isolated)
 }
 
@@ -238,13 +331,16 @@ pub fn advance_companion(
     now: f32,
     speed: f32,
 ) -> CompanionTurn {
-    if minutes <= 0.0 || c.infection <= 0.0 || c.infection >= 100.0 {
+    if minutes <= 0.0 || c.infection <= 0.0 {
         return CompanionTurn::None;
     }
-    let start = now - minutes;
-    let free = (now - c.held_until.max(start)).clamp(0.0, minutes) / 60.0;
-    c.infection =
-        (c.infection + super::growth_per_hour(c.infection) * speed.max(0.0) * free).min(100.0);
+    // Bites alone can take someone all the way; nothing holds them then.
+    if c.infection < 100.0 {
+        let start = now - minutes;
+        let free = (now - c.held_until.max(start)).clamp(0.0, minutes) / 60.0;
+        c.infection =
+            (c.infection + super::growth_per_hour(c.infection) * speed.max(0.0) * free).min(100.0);
+    }
     if c.infection >= 100.0 {
         CompanionTurn::Turned {
             isolated: c.isolated,
@@ -262,6 +358,62 @@ pub fn exposed(group: &[Survivor], list: &[CompanionInfection]) -> Vec<String> {
         .filter(|g| !list.iter().any(|c| c.id == g.id && c.isolated))
         .map(|g| g.id.clone())
         .collect()
+}
+
+/// What keeps someone at home from staying up and minding the door.
+pub fn watch_hurdle(
+    g: &Survivor,
+    list: &[CompanionInfection],
+    lang: Language,
+) -> Option<&'static str> {
+    let infection = list.iter().find(|c| c.id == g.id);
+    if infection.is_some_and(|c| c.isolated) {
+        Some(tr(lang, "隔離中", "isolated"))
+    } else if infection.is_some_and(|c| c.infection >= 60.0) {
+        Some(tr(lang, "感染太重", "too far gone"))
+    } else if g.sick >= 60.0 {
+        Some(tr(lang, "病得太重", "too ill"))
+    } else if g.hurt >= 60.0 {
+        Some(tr(lang, "傷得太重", "too badly hurt"))
+    } else if g.mood < 15.0 {
+        Some(tr(lang, "心情太差", "in despair"))
+    } else {
+        None
+    }
+}
+
+/// Whether someone can mind the door tonight: at home, and nothing in the way.
+pub fn can_watch(g: &Survivor, list: &[CompanionInfection]) -> bool {
+    g.here && !g.dead && watch_hurdle(g, list, Language::En).is_none()
+}
+
+/// Whoever was asked to keep watch tonight, if they still can.
+pub fn on_watch<'a>(
+    watch: &str,
+    group: &'a [Survivor],
+    list: &[CompanionInfection],
+) -> Option<&'a Survivor> {
+    group
+        .iter()
+        .find(|g| g.id == watch)
+        .filter(|g| can_watch(g, list))
+}
+
+/// The next one who can keep watch after `watch`, then nobody, then round again.
+pub fn next_watch(watch: &str, group: &[Survivor], list: &[CompanionInfection]) -> String {
+    let from = group
+        .iter()
+        .position(|g| g.id == watch)
+        .map_or(0, |i| i + 1);
+    group[from..]
+        .iter()
+        .find(|g| can_watch(g, list))
+        .map_or_else(String::new, |g| g.id.clone())
+}
+
+/// Planks this companion can nail up in one wave.
+pub fn watch_planks(g: &Survivor) -> u32 {
+    WATCH_PLANKS + u32::from(g.skill == Skill::Build)
 }
 
 /// The default residential shelter building's door: exact entrance of
@@ -353,77 +505,189 @@ pub fn door_outside(door: Door) -> Vec2 {
     door.p + door.n * 1.3
 }
 
+/// How near that spot a blow counts as one on this door (m).
+pub const AT_DOOR: f32 = 1.6;
+
 /// The door's current cap for this shelter.
 pub fn shelter_door_max(shelter: &Shelter, barricaded: bool) -> f32 {
-    door_max(shelter.has(Upgrade::Boards), barricaded)
+    DoorBuild::of(shelter, barricaded).max()
 }
 
-/// Resolves a wave the survivor was not there for. Returns the log lines.
+/// A wave that comes while the survivor is away.
+#[derive(Clone, Copy, Debug)]
+pub struct Raid<'a> {
+    pub size: usize,
+    pub build: DoorBuild,
+    /// The door stands open and nobody is at home to shut it.
+    pub open: bool,
+    /// Who was asked to keep watch (empty: nobody).
+    pub watch: &'a str,
+}
+
+/// How such a wave ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaidEnd {
+    /// The door held, or whoever was on watch had it standing again in time.
+    Held,
+    /// The door gave way.
+    Broke,
+    /// There was no door to break: it was broken already, or stood open.
+    WalkedIn,
+}
+
+/// Resolves a wave the survivor was not there for: the door, the planks of
+/// whoever is on watch, and once they are in, bites and trampled stores.
+/// Returns how it ended and the log lines.
 pub fn resolve_offscreen(
+    raid: Raid,
     damage: &mut f32,
-    max: f32,
-    size: usize,
-    barricaded: bool,
-    group: &[Survivor],
+    shelter: &mut Shelter,
     list: &mut Vec<CompanionInfection>,
     rng: &mut Lcg,
     lang: Language,
-) -> (bool, Vec<String>) {
+) -> (RaidEnd, Vec<String>) {
     let mut log = Vec::new();
-    let before = *damage;
-    *damage = (*damage + offscreen_damage(size, barricaded)).min(max);
-    let breached = before < max && *damage >= max;
-    if !breached {
+    let max = raid.build.max();
+    let watch = on_watch(raid.watch, &shelter.group, list)
+        .map(|g| (g.id.clone(), g.name(lang).to_owned(), watch_planks(g)));
+    if let Some((id, ..)) = &watch {
+        tire_watch(&mut shelter.group, id);
+    }
+    // Planks it takes to have the door still standing after this wave.
+    let after = *damage + offscreen_damage(raid.size, raid.build);
+    let needed = if after >= max {
+        ((after - max) / REPAIR_PER_PLANK) as u32 + 1
+    } else {
+        0
+    };
+    let hands = watch.as_ref().map_or(0, |(.., planks)| {
+        (*planks).min(shelter.stash.count("plank"))
+    });
+    if !raid.open && needed <= hands {
+        // What is left of their planks goes on the damage, none of it wasted.
+        let left = after - needed as f32 * REPAIR_PER_PLANK;
+        let mended = ((left / REPAIR_PER_PLANK) as u32).min(hands - needed);
+        let used = needed + mended;
+        shelter.stash.take("plank", used);
+        *damage = left - mended as f32 * REPAIR_PER_PLANK;
+        let standing = format!("{:.0}/{max:.0}", (max - *damage).max(1.0));
+        log.push(match (lang, &watch) {
+            (Language::ZhTw, Some((_, name, _))) if used > 0 => {
+                format!("夜裡感染者來撞門，{name}守夜補了 {used} 塊木板，門撐住了（{standing}）。")
+            }
+            (Language::En, Some((_, name, _))) if used > 0 => format!(
+                "Infected battered the shelter door in the night. {name} nailed up {used} on watch and it held ({standing})."
+            ),
+            (Language::ZhTw, _) => {
+                format!("夜裡感染者撞了避難所的門，門撐住了（{standing}）。")
+            }
+            (Language::En, _) => {
+                format!("Infected battered the shelter door in the night. It held ({standing}).")
+            }
+        });
+        return (RaidEnd::Held, log);
+    }
+    let end = if raid.open {
         log.push(
             tr(
                 lang,
-                "夜裡感染者撞了避難所的門，門撐住了。",
-                "Infected battered the shelter door in the night. It held.",
+                "避難所的門沒關，感染者直接走了進來。",
+                "The shelter door stood open. The infected walked straight in.",
             )
             .to_owned(),
         );
-        return (false, log);
-    }
-    log.push(
-        tr(
-            lang,
-            "感染者撞破了避難所的門！",
-            "The infected broke down the shelter door!",
-        )
-        .to_owned(),
-    );
-    let chance = breach_bite_chance(size);
-    for id in exposed(group, list) {
+        RaidEnd::WalkedIn
+    } else if *damage >= max {
+        log.push(
+            tr(
+                lang,
+                "避難所的門還是壞的，感染者直接走了進來。",
+                "The shelter door is still broken. The infected walked straight in.",
+            )
+            .to_owned(),
+        );
+        RaidEnd::WalkedIn
+    } else {
+        log.push(
+            tr(
+                lang,
+                "感染者撞破了避難所的門！",
+                "The infected broke down the shelter door!",
+            )
+            .to_owned(),
+        );
+        *damage = raid.build.stripped().max();
+        RaidEnd::Broke
+    };
+    let chance = breach_bite_chance(raid.size);
+    for id in exposed(&shelter.group, list) {
+        let chance = match &watch {
+            Some((on_watch, ..)) if *on_watch == id => WATCH_BITE,
+            Some(_) => chance * WATCH_COVER,
+            None => chance,
+        };
         if rng.next_f32() < chance {
             bite_companion(list, &id, 20.0 + rng.next_f32() * 15.0);
-            let name = group
+            let name = shelter
+                .group
                 .iter()
                 .find(|g| g.id == id)
-                .map_or(id.as_str(), |g| g.name(lang))
-                .to_owned();
+                .map_or(id.as_str(), |g| g.name(lang));
             log.push(match lang {
                 Language::ZhTw => format!("{name}被咬傷了。"),
                 Language::En => format!("{name} was bitten."),
             });
         }
     }
-    (true, log)
+    let spilt = shelter.stash.trample((1 + raid.size as u32 / 8).min(4));
+    if spilt > 0 {
+        log.push(match lang {
+            Language::ZhTw => format!("存糧被打翻了 {spilt} 份。"),
+            Language::En => format!("They trampled {spilt} of the stores."),
+        });
+    }
+    (end, log)
+}
+
+/// A wave spent on watch takes it out of whoever keeps it.
+fn tire_watch(group: &mut [Survivor], id: &str) {
+    if let Some(g) = group.iter_mut().find(|g| g.id == id) {
+        g.mood = (g.mood - WATCH_MOOD).max(0.0);
+    }
 }
 
 // ── Systems ─────────────────────────────────────────────────────────────
 
-/// Siege runtime (not saved): who is battering the door this frame.
+/// Seconds between the planks nailed up by whoever is on watch.
+const NAIL_SECS: f32 = 6.0;
+/// A bitten companion keeps out of reach this long (s).
+const HIDE_SECS: f32 = 60.0;
+/// Blows after a lull this long are news again (s).
+pub(super) const LULL_SECS: f32 = 20.0;
+
+/// Siege runtime (not saved).
 #[derive(Resource, Default)]
 pub struct SiegeRuntime {
+    /// Every infected battering a door this frame, and where it stands: the
+    /// shelter's, or the one the survivor has shut behind them.
     pub bangers: Vec<(EnemyKind, Vec2)>,
     bang_sound: f32,
+    /// Seconds since the last blow on the shelter door, once there was one.
+    lull: Option<f32>,
+    /// It has been said that the door is about to go.
+    going: bool,
     bite_t: f32,
-    warned_wave: Option<u32>,
+    /// Bitten companions out of reach, and for how long yet.
+    hidden: Vec<(String, f32)>,
     current_wave: Option<u32>,
+    /// Planks whoever is on watch can still nail up in this wave, and the
+    /// seconds to the next one.
+    nails: u32,
+    nail_t: f32,
 }
 
-/// Breaks the shelter door open (barricade and all) and records it.
-fn break_door(
+/// Breaks a door open (barricade and all) and records it.
+pub(super) fn break_door(
     obstacles: &crate::map::Obstacles,
     progress: &mut crate::worldplay::ScavengeState,
     id: u32,
@@ -474,8 +738,7 @@ pub(super) fn siege_schedule(
         return;
     };
     let lang = *w.lang;
-    let barricaded = obstacles.doors().is_barricaded(door_id);
-    let max = shelter_door_max(&w.shelter, barricaded);
+    let build = DoorBuild::of(&w.shelter, obstacles.doors().is_barricaded(door_id));
     let size = wave_size(w.shelter.day, w.env.power, w.difficulty.density);
     let here = player.single().map(|t| t.translation.xz()).ok();
     let live = !stale && here.is_some_and(|p| p.distance(door.p) < LIVE_RANGE);
@@ -492,6 +755,7 @@ pub(super) fn siege_schedule(
             let id = w.director.take_id();
             let mut s = super::new_infected(id, kind, p, (outside - p).to_angle());
             s.post = Some(outside);
+            s.route = vec![door.p];
             s.state = crate::combat::soldier::SolState::Investigate;
             s.target = Some(outside);
             s.timer = 600.0;
@@ -500,6 +764,14 @@ pub(super) fn siege_schedule(
         w.director.rng = Lcg(rng.0);
         w.nav.build_siege(outside);
         w.runtime.current_wave = Some(wave);
+        w.runtime.lull = None;
+        let on_watch = on_watch(&w.outbreak.watch, &w.shelter.group, &w.outbreak.companions)
+            .map(|g| (g.id.clone(), watch_planks(g)));
+        w.runtime.nails = on_watch.as_ref().map_or(0, |(_, planks)| *planks);
+        w.runtime.nail_t = NAIL_SECS;
+        if let Some((id, _)) = on_watch {
+            tire_watch(&mut w.shelter.group, &id);
+        }
         w.notice.text = tr(
             lang,
             "門外傳來拖行的腳步聲……感染者朝避難所聚過來了。關好門，準備木板。",
@@ -509,24 +781,33 @@ pub(super) fn siege_schedule(
         return;
     }
     let mut rng = Lcg(w.director.rng.0 ^ 0x51e6e ^ u64::from(wave));
-    let group = w.shelter.group.clone();
-    let mut damage = w.outbreak.door_damage;
-    let mut list = std::mem::take(&mut w.outbreak.companions);
-    let (breached, log) = resolve_offscreen(
-        &mut damage,
-        max,
-        size,
-        barricaded,
-        &group,
-        &mut list,
+    let outbreak = &mut *w.outbreak;
+    let manned = w.shelter.group.iter().any(|g| g.here && !g.dead);
+    let (end, log) = resolve_offscreen(
+        Raid {
+            size,
+            build,
+            open: !manned && obstacles.doors().is_open(door_id),
+            watch: &outbreak.watch,
+        },
+        &mut outbreak.door_damage,
+        &mut w.shelter,
+        &mut outbreak.companions,
         &mut rng,
         lang,
     );
-    w.outbreak.companions = list;
-    w.outbreak.door_damage = damage;
-    if breached {
-        w.outbreak.breaches += 1;
-        break_door(obstacles, &mut w.progress, door_id);
+    match end {
+        // Whoever is at home had it shut, and has nailed it up if it was broken.
+        RaidEnd::Held if manned => {
+            obstacles.doors().set_open(door_id, false);
+            w.progress.closed_doors = obstacles.doors().closed_ids();
+        }
+        RaidEnd::Held => {}
+        RaidEnd::Broke => {
+            outbreak.breaches += 1;
+            break_door(obstacles, &mut w.progress, door_id);
+        }
+        RaidEnd::WalkedIn => outbreak.breaches += 1,
     }
     for line in log.iter().rev() {
         w.shelter.log.insert(0, line.clone());
@@ -548,6 +829,7 @@ pub(super) fn siege_doors(
     player: Query<&Transform, With<crate::player::Player>>,
     mut infected: Query<&mut crate::combat::Enemy, With<super::Infected>>,
     mut sound: MessageWriter<crate::audio::SfxEvent>,
+    mut strain: ResMut<crate::doors::DoorStrain>,
 ) {
     let Some(obstacles) = w.obstacles.as_deref() else {
         return;
@@ -558,8 +840,8 @@ pub(super) fn siege_doors(
     let lang = *w.lang;
     let dt = time.delta_secs();
     let open = obstacles.doors().is_open(door_id);
-    let barricaded = obstacles.doors().is_barricaded(door_id);
-    let max = shelter_door_max(&w.shelter, barricaded);
+    let build = DoorBuild::of(&w.shelter, obstacles.doors().is_barricaded(door_id));
+    let max = build.max();
     let here = player
         .single()
         .map(|t| t.translation.xz())
@@ -580,13 +862,13 @@ pub(super) fn siege_doors(
             }
         }
     };
-    // Dawn: the siege lifts.
+    // Dawn: the siege lifts. Anyone still at the door has followed somebody home.
     if let Some(campaign) = w.campaign.as_deref()
         && !crate::survival::is_night(f64::from(campaign.game_min))
     {
         release(&mut infected, None);
         w.runtime.current_wave = None;
-        return;
+        w.runtime.nails = 0;
     }
     if open {
         // An open (or broken) doorway: nothing to batter, so they come in.
@@ -609,21 +891,55 @@ pub(super) fn siege_doors(
         .into();
         return;
     }
-    if w.runtime.bangers.is_empty() {
+    // Whoever is on watch nails planks from the stores over the worst of it.
+    w.runtime.nail_t -= dt;
+    if w.runtime.nails > 0
+        && w.runtime.nail_t <= 0.0
+        && w.outbreak.door_damage >= REPAIR_PER_PLANK
+        && let Some(name) = on_watch(&w.outbreak.watch, &w.shelter.group, &w.outbreak.companions)
+            .map(|g| g.name(lang).to_owned())
+        && w.shelter.stash.take("plank", 1)
+    {
+        w.runtime.nails -= 1;
+        w.runtime.nail_t = NAIL_SECS;
+        w.outbreak.door_damage -= REPAIR_PER_PLANK;
+        let left = max - w.outbreak.door_damage;
+        w.notice.text = match lang {
+            Language::ZhTw => format!("{name}在門後補了一塊木板。門的耐久 {left:.0}/{max:.0}"),
+            Language::En => format!("{name} nails a plank over the door. Door {left:.0}/{max:.0}"),
+        };
+        sound.write(crate::audio::SfxEvent::Barricade {
+            remove: false,
+            dist: here.distance(door.p),
+        });
+    }
+    let outside = door_outside(door);
+    let dps: f32 = w
+        .runtime
+        .bangers
+        .iter()
+        .filter(|(_, at)| at.distance(outside) < AT_DOOR)
+        .map(|(kind, _)| bang_dps(*kind))
+        .sum();
+    if dps <= 0.0 {
+        if let Some(lull) = &mut w.runtime.lull {
+            *lull += dt;
+        }
         return;
     }
-    let dps: f32 = w.runtime.bangers.iter().map(|(k, _)| bang_dps(*k)).sum();
-    w.outbreak.door_damage = (w.outbreak.door_damage + dps * dt).min(max);
+    w.outbreak.door_damage = (w.outbreak.door_damage + dps * build.soak() * dt).min(max);
     w.runtime.bang_sound -= dt;
     if w.runtime.bang_sound <= 0.0 {
-        w.runtime.bang_sound = 0.45;
+        w.runtime.bang_sound = break_in::BLOW_SECS;
+        strain.struck = Some((door_id, time.elapsed_secs()));
         sound.write(crate::audio::SfxEvent::MeleeHit {
             dist: here.distance(door.p),
             blunt: true,
         });
     }
-    if w.runtime.warned_wave != w.runtime.current_wave.or(Some(0)) {
-        w.runtime.warned_wave = w.runtime.current_wave.or(Some(0));
+    let left = max - w.outbreak.door_damage;
+    if w.runtime.lull.replace(0.0).is_none_or(|t| t > LULL_SECS) {
+        w.runtime.going = false;
         w.notice.text = format!(
             "{} {:.0}/{:.0}",
             tr(
@@ -631,7 +947,7 @@ pub(super) fn siege_doors(
                 "牠們在撞避難所的門！門的耐久",
                 "They are battering the shelter door! Door",
             ),
-            (max - w.outbreak.door_damage).max(0.0),
+            left.max(0.0),
             max
         );
         // Nobody sleeps through this.
@@ -639,11 +955,26 @@ pub(super) fn siege_doors(
             campaign.sleeping = false;
             campaign.speed = 1;
         }
+    } else if left > 0.0 && left < max * break_in::GOING && !w.runtime.going {
+        w.runtime.going = true;
+        w.notice.text = tr(
+            lang,
+            "避難所的門快撐不住了！",
+            "The shelter door is about to give!",
+        )
+        .into();
+    } else if left > max * 0.5 {
+        // Mended since: it is news again when it gets that far.
+        w.runtime.going = false;
     }
-    if w.outbreak.door_damage >= max {
+    if left <= 0.0 {
+        // The barricade is gone with it; the door itself is what is left to mend.
+        w.outbreak.door_damage = build.stripped().max();
         w.outbreak.breaches += 1;
+        w.runtime.going = false;
         break_door(obstacles, &mut w.progress, door_id);
         release(&mut infected, Some(inside));
+        break_in::surge(&mut infected, door);
         w.notice.text = tr(
             lang,
             "門被撞開了！牠們要進來了！",
@@ -666,6 +997,11 @@ pub(super) fn siege_bites(
     let Some((door_id, _)) = home_door_for(w.shelter.home) else {
         return;
     };
+    let dt = time.delta_secs();
+    w.runtime.hidden.retain_mut(|(_, left)| {
+        *left -= dt;
+        *left > 0.0
+    });
     let world = crate::map::world();
     let inside = infected
         .iter()
@@ -675,7 +1011,7 @@ pub(super) fn siege_bites(
         w.runtime.bite_t = 0.0;
         return;
     }
-    w.runtime.bite_t += time.delta_secs();
+    w.runtime.bite_t += dt;
     if w.runtime.bite_t < 2.5 {
         return;
     }
@@ -691,18 +1027,28 @@ pub(super) fn siege_bites(
         return;
     }
     let lang = *w.lang;
-    let group = w.shelter.group.clone();
-    let exposed = exposed(&group, &w.outbreak.companions);
+    // Someone just bitten has got away from them for now; whoever is on watch
+    // stands in their way and is reached first.
+    let mut exposed = exposed(&w.shelter.group, &w.outbreak.companions);
+    exposed.retain(|id| !w.runtime.hidden.iter().any(|(hidden, _)| hidden == id));
     if exposed.is_empty() {
         return;
     }
-    let id = exposed[(rng.next_f32() * exposed.len() as f32) as usize % exposed.len()].clone();
+    let first = on_watch(&w.outbreak.watch, &w.shelter.group, &w.outbreak.companions)
+        .map(|g| g.id.clone())
+        .filter(|id| exposed.contains(id));
+    let id = first.unwrap_or_else(|| {
+        exposed[(rng.next_f32() * exposed.len() as f32) as usize % exposed.len()].clone()
+    });
     bite_companion(
         &mut w.outbreak.companions,
         &id,
         20.0 + rng.next_f32() * 15.0,
     );
-    let name = group
+    w.runtime.hidden.push((id.clone(), HIDE_SECS));
+    let name = w
+        .shelter
+        .group
         .iter()
         .find(|g| g.id == id)
         .map_or(id.clone(), |g| g.name(lang).to_owned());
@@ -741,17 +1087,26 @@ pub(super) fn companion_clock(
     let lang = *w.lang;
     let speed = w.difficulty.infection_speed;
     let mut turned: Vec<(String, bool)> = Vec::new();
-    let present: Vec<String> = w
-        .shelter
-        .group
-        .iter()
-        .filter(|g| g.here && !g.dead)
-        .map(|g| g.id.clone())
-        .collect();
     for c in &mut w.outbreak.companions {
-        if !present.contains(&c.id) {
+        let Some(g) = w
+            .shelter
+            .group
+            .iter_mut()
+            .find(|g| g.id == c.id && g.here && !g.dead)
+        else {
             continue;
+        };
+        // Saves from before a cure let people out may hold one still shut away.
+        c.isolated &= c.infection > 0.0;
+        if c.isolated {
+            g.mood = (g.mood - ISOLATED_MOOD_PER_HOUR * f64::from(minutes) / 60.0).max(0.0);
         }
+        let speed = speed
+            * if g.mood < LOW_MOOD {
+                LOW_MOOD_GROWTH
+            } else {
+                1.0
+            };
         if let CompanionTurn::Turned { isolated } = advance_companion(c, minutes, now, speed) {
             turned.push((c.id.clone(), isolated));
         }
@@ -909,61 +1264,128 @@ mod tests {
         assert!(wave_size(4, false, 0.5) < wave_size(4, false, 1.0));
     }
 
+    const PLAIN: DoorBuild = DoorBuild {
+        boards: false,
+        steel: false,
+        barricaded: false,
+    };
+
+    fn raid(size: usize, build: DoorBuild) -> Raid<'static> {
+        Raid {
+            size,
+            build,
+            open: false,
+            watch: "",
+        }
+    }
+
     #[test]
     fn upgrades_and_the_barricade_raise_the_door_and_planks_repair_it() {
-        assert_eq!(door_max(false, false), DOOR_BASE);
-        assert!(door_max(true, true) > door_max(true, false));
-        assert!(door_max(true, false) > door_max(false, false));
+        let boarded = DoorBuild {
+            boards: true,
+            ..PLAIN
+        };
+        let barricaded = DoorBuild {
+            barricaded: true,
+            ..boarded
+        };
+        let steel = DoorBuild {
+            steel: true,
+            ..barricaded
+        };
+        assert_eq!(PLAIN.max(), DOOR_BASE);
+        assert_eq!(PLAIN.soak(), 1.0);
+        assert!(PLAIN.max() < boarded.max());
+        assert!(boarded.max() < barricaded.max() && boarded.soak() > barricaded.soak());
+        assert!(barricaded.max() < steel.max() && barricaded.soak() > steel.soak());
+        assert_eq!(barricaded.stripped(), boarded);
+        let mut shelter = Shelter::default();
+        shelter.upgrades.push(Upgrade::Steel);
+        assert_eq!(
+            DoorBuild::of(&shelter, true),
+            DoorBuild {
+                boards: false,
+                ..steel
+            }
+        );
+
         let mut bag = Inventory::default();
+        let mut stash = Stash::default();
         let mut damage = 0.0;
-        assert_eq!(repair_door(&mut damage, &mut bag), Err(RepairError::Intact));
+        assert_eq!(
+            repair_door(&mut damage, 90.0, &mut bag, &mut stash),
+            Err(RepairError::Intact)
+        );
         damage = 45.0;
         assert_eq!(
-            repair_door(&mut damage, &mut bag),
+            repair_door(&mut damage, 90.0, &mut bag, &mut stash),
             Err(RepairError::NoPlank)
         );
-        bag.add("plank", 2);
-        assert_eq!(repair_door(&mut damage, &mut bag), Ok(REPAIR_PER_PLANK));
-        assert_eq!(repair_door(&mut damage, &mut bag), Ok(15.0));
-        assert_eq!(damage, 0.0);
-        assert_eq!(bag.count("plank"), 0);
+        // The pack's planks go first, then the ones at home.
+        bag.add("plank", 1);
+        stash.add("plank", 2);
+        assert_eq!(
+            repair_door(&mut damage, 90.0, &mut bag, &mut stash),
+            Ok(REPAIR_PER_PLANK)
+        );
+        assert_eq!((bag.count("plank"), stash.count("plank")), (0, 2));
+        assert_eq!(
+            repair_door(&mut damage, 90.0, &mut bag, &mut stash),
+            Ok(15.0)
+        );
+        assert_eq!((damage, stash.count("plank")), (0.0, 1));
+        // A barricade bore this much; without it the first plank still counts.
+        damage = 130.0;
+        assert_eq!(
+            repair_door(&mut damage, 90.0, &mut bag, &mut stash),
+            Ok(REPAIR_PER_PLANK)
+        );
+        assert_eq!(damage, 60.0);
     }
 
     #[test]
     fn a_held_door_protects_everyone_and_a_breach_endangers_the_exposed() {
-        let g = group();
+        let build = DoorBuild {
+            boards: true,
+            barricaded: true,
+            ..PLAIN
+        };
+        let mut shelter = Shelter::default();
+        let stores = shelter.stash.clone();
         let mut list = Vec::new();
-        let mut rng = Lcg(3);
         let mut damage = 0.0;
-        let max = door_max(true, true);
-        let (breached, log) = resolve_offscreen(
+        let (end, log) = resolve_offscreen(
+            raid(3, build),
             &mut damage,
-            max,
-            3,
-            true,
-            &g,
+            &mut shelter,
             &mut list,
-            &mut rng,
+            &mut Lcg(3),
             Language::En,
         );
-        assert!(!breached && list.is_empty() && damage > 0.0);
-        assert!(log[0].contains("held"));
+        assert_eq!(end, RaidEnd::Held);
+        assert!(list.is_empty() && damage > 0.0);
+        assert_eq!(shelter.stash, stores, "nobody got in");
+        assert!(log[0].contains("held (187/200)"), "{log:?}");
         let mut bitten = 0;
         for seed in 0..40 {
+            let mut shelter = Shelter::default();
             let mut list = Vec::new();
             let mut damage = 0.0;
-            let mut rng = Lcg(seed);
-            let (breached, _) = resolve_offscreen(
+            let (end, log) = resolve_offscreen(
+                raid(50, build),
                 &mut damage,
-                40.0,
-                20,
-                false,
-                &g,
+                &mut shelter,
                 &mut list,
-                &mut rng,
+                &mut Lcg(seed),
                 Language::ZhTw,
             );
-            assert!(breached);
+            assert_eq!(end, RaidEnd::Broke);
+            assert!(log[0].contains("撞破"));
+            assert_eq!(
+                damage,
+                build.stripped().max(),
+                "the barricade is gone with the door, so a plank on what is left counts"
+            );
             assert!(list.iter().all(|c| c.infection >= 20.0 && c.is_valid()));
             // Only companions who are here can be bitten (Grandma and Xiaomei at the start).
             assert!(list.iter().all(|c| c.id == "ama" || c.id == "mei"));
@@ -973,17 +1395,229 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_or_open_door_lets_every_wave_walk_in() {
+        for open in [false, true] {
+            let mut bitten = 0;
+            let mut spilt = 0;
+            for seed in 0..40 {
+                let mut shelter = Shelter::default();
+                let before: u32 = shelter.stash.stacks().iter().map(|(_, n)| n).sum();
+                let mut list = Vec::new();
+                let mut damage = if open { 0.0 } else { PLAIN.max() };
+                let standing = damage;
+                let mut rng = Lcg(seed);
+                // Night after night, until somebody mends it.
+                for _ in 0..3 {
+                    let (end, log) = resolve_offscreen(
+                        Raid {
+                            open,
+                            ..raid(10, PLAIN)
+                        },
+                        &mut damage,
+                        &mut shelter,
+                        &mut list,
+                        &mut rng,
+                        Language::ZhTw,
+                    );
+                    assert_eq!(end, RaidEnd::WalkedIn);
+                    assert!(log[0].contains("直接走了進來"), "{log:?}");
+                }
+                assert_eq!(damage, standing);
+                bitten += list.len();
+                spilt += before - shelter.stash.stacks().iter().map(|(_, n)| n).sum::<u32>();
+            }
+            assert!(bitten > 60, "two are home, three waves: {bitten}");
+            assert!(spilt > 80, "{spilt}");
+        }
+    }
+
+    #[test]
+    fn whoever_keeps_watch_nails_planks_up_and_is_reached_first() {
+        let mut shelter = Shelter::default();
+        for g in &mut shelter.group {
+            g.here = true;
+        }
+        shelter.stash.add("plank", 4);
+        let mut list = Vec::new();
+        let watched = |size, watch| Raid {
+            watch,
+            ..raid(size, PLAIN)
+        };
+        // 14 of them do 98: without a plank the door is gone.
+        let mut damage = 0.0;
+        let (end, log) = resolve_offscreen(
+            watched(14, "adi"),
+            &mut damage,
+            &mut shelter,
+            &mut list,
+            &mut Lcg(1),
+            Language::En,
+        );
+        assert_eq!(end, RaidEnd::Held, "{log:?}");
+        // One to keep it standing, two more on what was left (Adi manages three).
+        assert_eq!(damage, 8.0);
+        assert_eq!(shelter.stash.count("plank"), 1);
+        assert!(log[0].contains("Adi nailed up 3 on watch"), "{log:?}");
+        let adi = shelter.group.iter().find(|g| g.id == "adi").unwrap();
+        assert_eq!(adi.mood, 70.0 - WATCH_MOOD);
+
+        // Too many for the one plank left: it breaks, and the watch is there.
+        let (mut first, mut others, mut unwatched) = (0, 0, 0);
+        for seed in 0..60 {
+            for watch in ["adi", ""] {
+                let mut shelter = shelter.clone();
+                let mut list = Vec::new();
+                let mut damage = 0.0;
+                let (end, _) = resolve_offscreen(
+                    watched(30, watch),
+                    &mut damage,
+                    &mut shelter,
+                    &mut list,
+                    &mut Lcg(seed),
+                    Language::En,
+                );
+                assert_eq!(end, RaidEnd::Broke);
+                assert_eq!(shelter.stash.count("plank"), 1, "no plank is wasted on it");
+                let adi = list.iter().filter(|c| c.id == "adi").count();
+                if watch.is_empty() {
+                    unwatched += list.len() - adi;
+                } else {
+                    first += adi;
+                    others += list.len() - adi;
+                }
+            }
+        }
+        assert!(first > 45, "{first} of 60");
+        assert!(others * 3 < unwatched * 2, "{others} / {unwatched}");
+    }
+
+    #[test]
+    fn only_somebody_fit_for_it_keeps_watch() {
+        let mut group = group();
+        let mut list = Vec::new();
+        // Grandma and Xiaomei are home at the start: they take turns, then nobody.
+        assert_eq!(next_watch("", &group, &list), "ama");
+        assert_eq!(next_watch("ama", &group, &list), "mei");
+        assert_eq!(next_watch("mei", &group, &list), "");
+        assert!(on_watch("ama", &group, &list).is_some());
+        assert!(on_watch("adi", &group, &list).is_none(), "not here yet");
+        assert!(on_watch("", &group, &list).is_none());
+        group[0].mood = 10.0;
+        assert!(watch_hurdle(&group[0], &list, Language::ZhTw).is_some());
+        assert_eq!(next_watch("", &group, &list), "mei");
+        bite_companion(&mut list, "mei", 20.0);
+        assert!(on_watch("mei", &group, &list).is_some(), "a fresh bite");
+        bite_companion(&mut list, "mei", 45.0);
+        assert!(on_watch("mei", &group, &list).is_none());
+        assert_eq!(next_watch("", &group, &list), "");
+    }
+
+    /// What a door can take over the eight nights when the survivor is away for
+    /// all of them: the table in `docs/SHELTER-WAVE4.md` (`--nocapture` prints it).
+    #[test]
+    fn work_on_the_door_holds_the_week_and_neglect_does_not() {
+        // The first night it fails, or 9 if it never does.
+        let falls = |build: DoorBuild, watch: &str, density: f32, lights: bool| {
+            let mut shelter = Shelter::default();
+            for g in &mut shelter.group {
+                g.here = true;
+            }
+            shelter.stash.add("plank", 999);
+            let mut list = Vec::new();
+            for night in 1..=8 {
+                // Every evening it is whole again; by dawn the planks are spent.
+                let mut damage = 0.0;
+                for g in &mut shelter.group {
+                    g.mood = 70.0;
+                }
+                for _ in 0..3 {
+                    let (end, _) = resolve_offscreen(
+                        Raid {
+                            watch,
+                            ..raid(wave_size(night, lights, density), build)
+                        },
+                        &mut damage,
+                        &mut shelter,
+                        &mut list,
+                        &mut Lcg(7),
+                        Language::En,
+                    );
+                    if end != RaidEnd::Held {
+                        return night;
+                    }
+                }
+            }
+            9
+        };
+        let shut = PLAIN;
+        let barricade = DoorBuild {
+            barricaded: true,
+            ..shut
+        };
+        let boards = DoorBuild {
+            boards: true,
+            ..barricade
+        };
+        let steel = DoorBuild {
+            steel: true,
+            ..boards
+        };
+        println!("night the door gives way (9 = never), lights on / off");
+        for density in super::super::OutbreakDifficulty::DENSITIES {
+            for (name, build, watch) in [
+                ("shut", shut, ""),
+                ("barricade", barricade, ""),
+                ("boards + barricade", boards, ""),
+                ("boards + barricade + watch", boards, "mei"),
+                ("steel + boards + barricade", steel, ""),
+                ("steel + boards + barricade + watch", steel, "mei"),
+                ("steel + boards + barricade + Adi", steel, "adi"),
+            ] {
+                println!(
+                    "x{density} {name}: {} / {}",
+                    falls(build, watch, density, true),
+                    falls(build, watch, density, false)
+                );
+            }
+        }
+        // As it comes (x1, lights on): the bare door sees the first night through
+        // and no more; every step of work buys nights; all of it holds the week.
+        assert_eq!(falls(shut, "", 1.0, true), 2);
+        assert!(falls(barricade, "", 1.0, true) > 3);
+        assert!(falls(boards, "", 1.0, true) > 4);
+        assert!(falls(boards, "mei", 1.0, true) > falls(boards, "", 1.0, true) + 2);
+        assert_eq!(falls(steel, "", 1.0, true), 9);
+        // Lights out buys time.
+        assert!(falls(boards, "", 1.0, false) > falls(boards, "", 1.0, true));
+        // Crowded streets ask for the watch too.
+        assert!(falls(steel, "", 1.8, true) < 8);
+        assert_eq!(falls(steel, "adi", 1.8, true), 9);
+    }
+
+    #[test]
     fn isolated_companions_are_safe_from_breaches_and_turn_alone() {
-        let g = group();
+        let mut g = group();
         let mut list = vec![CompanionInfection {
             id: "ama".into(),
             infection: 10.0,
-            isolated: true,
             ..default()
         }];
+        // Shutting someone away costs them and everyone else at home.
+        assert_eq!(toggle_isolation(&mut list, &mut g, "ama"), Some(true));
+        assert_eq!(g[0].mood, 70.0 - ISOLATE_MOOD);
+        let mei = g.iter().find(|g| g.id == "mei").unwrap();
+        assert_eq!(mei.mood, 70.0 - ISOLATE_OTHERS_MOOD);
+        let adi = g.iter().find(|g| g.id == "adi").unwrap();
+        assert_eq!(adi.mood, 70.0, "not here yet");
         assert_eq!(exposed(&g, &list), vec!["mei".to_owned()]);
-        assert_eq!(toggle_isolation(&mut list, "ama"), Some(false));
-        assert_eq!(toggle_isolation(&mut list, "mei"), None, "not infected");
+        // Letting them out gives nothing back, and shutting them in again costs again.
+        assert_eq!(toggle_isolation(&mut list, &mut g, "ama"), Some(false));
+        assert_eq!(g[0].mood, 70.0 - ISOLATE_MOOD);
+        assert_eq!(
+            toggle_isolation(&mut list, &mut g, "mei"),
+            None,
+            "not infected"
+        );
         list[0].isolated = true;
         let mut turned = None;
         let mut now = 0.0;
@@ -997,6 +1631,16 @@ mod tests {
             }
         }
         assert_eq!(turned, Some(true));
+        // Bites alone can take someone all the way; the next tick finds them turned.
+        let mut bitten = CompanionInfection {
+            infection: 100.0,
+            held_until: now + 600.0,
+            ..default()
+        };
+        assert_eq!(
+            advance_companion(&mut bitten, 1.0, now + 1.0, 1.0),
+            CompanionTurn::Turned { isolated: false }
+        );
     }
 
     #[test]
@@ -1027,6 +1671,273 @@ mod tests {
             treat_companion(&mut list, "ama", &mut bag, &mut stash, 100.0),
             Err(TreatError::NotInfected)
         );
+    }
+
+    /// The siege systems on the real map at `game_min`, a tenth of a second a
+    /// frame, with the survivor `back` metres inside their own door (outside it
+    /// if negative).
+    fn siege_app(game_min: f32, back: f32) -> App {
+        let (id, door) = home_door().unwrap();
+        let at = door.p - door.n * back;
+        let obstacles = Obstacles::new(crate::map::world().clone());
+        obstacles.doors().set_open(id, false);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(100),
+            ))
+            .insert_resource(crate::game_flow::Campaign {
+                game_min,
+                ..default()
+            })
+            .insert_resource(obstacles)
+            .init_resource::<crate::survival::ShelterEnvironment>()
+            .init_resource::<Shelter>()
+            .init_resource::<super::super::OutbreakState>()
+            .init_resource::<super::super::OutbreakDirector>()
+            .init_resource::<super::super::OutbreakDifficulty>()
+            .init_resource::<super::super::NavFields>()
+            .init_resource::<crate::worldplay::ScavengeState>()
+            .init_resource::<crate::worldplay::WorldNotice>()
+            .init_resource::<Language>()
+            .init_resource::<SiegeRuntime>()
+            .init_resource::<crate::doors::DoorStrain>()
+            .add_message::<crate::audio::SfxEvent>()
+            .add_systems(Update, (siege_schedule, siege_doors, siege_bites).chain());
+        app.world_mut()
+            .spawn((crate::player::Player, Transform::from_xyz(at.x, 0.0, at.y)));
+        app.update();
+        app
+    }
+
+    fn doors(app: &App) -> crate::doors::DoorRuntime {
+        app.world().resource::<Obstacles>().doors().clone()
+    }
+
+    fn notice(app: &App) -> &str {
+        &app.world().resource::<crate::worldplay::WorldNotice>().text
+    }
+
+    #[test]
+    fn a_cure_lets_a_companion_out_of_isolation() {
+        let mut group = Shelter::default().group;
+        for g in &mut group {
+            g.here = true;
+        }
+        let id = group[0].id.clone();
+        let mut list = Vec::new();
+        bite_companion(&mut list, &id, 60.0);
+        assert_eq!(toggle_isolation(&mut list, &mut group, &id), Some(true));
+        let mut bag = Inventory::default();
+        bag.add("antiviral", 2);
+        let mut treat = |list: &mut Vec<CompanionInfection>| {
+            treat_companion(list, &id, &mut bag, &mut Stash::default(), 0.0).unwrap()
+        };
+        assert!(treat(&mut list) > 0.0);
+        assert!(list[0].isolated, "better, but not rid of it");
+        assert_eq!(treat(&mut list), 0.0);
+        assert!(!list[0].isolated);
+        assert!(exposed(&group, &list).contains(&id));
+
+        // One an older save left shut away for nothing is let out by the clock,
+        // and it costs them no more; one still infected stays and pays.
+        for (infection, held) in [(0.0, false), (10.0, true)] {
+            let mut app = siege_app(12.0 * 60.0, 2.0);
+            app.insert_resource(State::new(crate::game_flow::GameFlow::Playing));
+            let world = app.world_mut();
+            world
+                .resource_mut::<super::super::OutbreakState>()
+                .companions = vec![CompanionInfection {
+                id: id.clone(),
+                infection,
+                isolated: true,
+                ..default()
+            }];
+            let mut shelter = world.resource_mut::<Shelter>();
+            shelter.group[0].here = true;
+            let mood = shelter.group[0].mood;
+            let clock = world.register_system(companion_clock);
+            world.run_system(clock).unwrap();
+            world.resource_mut::<crate::game_flow::Campaign>().game_min += 60.0;
+            world.run_system(clock).unwrap();
+            let outbreak = world.resource::<super::super::OutbreakState>();
+            assert_eq!(outbreak.companions[0].isolated, held);
+            let lost = mood - world.resource::<Shelter>().group[0].mood;
+            let cost = if held { ISOLATED_MOOD_PER_HOUR } else { 0.0 };
+            assert!((lost - cost).abs() < 1e-6, "{lost}");
+        }
+    }
+
+    #[test]
+    fn a_broken_door_will_not_shut_by_day_either_until_it_is_mended() {
+        let (id, _) = home_door().unwrap();
+        // Noon: no siege on, and the door was broken in the night.
+        let mut app = siege_app(36.0 * 60.0, 2.0);
+        for wave in wave_minutes(1) {
+            let mut outbreak = app
+                .world_mut()
+                .resource_mut::<super::super::OutbreakState>();
+            outbreak.siege_waves.push(wave as u32);
+            outbreak.door_damage = DOOR_BASE;
+        }
+        doors(&app).set_open(id, false);
+        app.update();
+        assert!(doors(&app).is_open(id), "it swings open again");
+        assert!(notice(&app).contains("關不上"), "{}", notice(&app));
+        // Boards across it hold what they can, whatever the door is worth.
+        doors(&app).set_barricaded(id, true);
+        app.update();
+        assert!(!doors(&app).is_open(id));
+        doors(&app).set_barricaded(id, false);
+        app.update();
+        assert!(
+            doors(&app).is_open(id),
+            "without them it is broken as before"
+        );
+        // One plank and it shuts.
+        let mut bag = Inventory::default();
+        bag.add("plank", 1);
+        let mut outbreak = app
+            .world_mut()
+            .resource_mut::<super::super::OutbreakState>();
+        repair_door(
+            &mut outbreak.door_damage,
+            DOOR_BASE,
+            &mut bag,
+            &mut Stash::default(),
+        )
+        .unwrap();
+        doors(&app).set_open(id, false);
+        app.update();
+        assert!(!doors(&app).is_open(id));
+    }
+
+    #[test]
+    fn a_live_wave_batters_the_door_and_the_watch_nails_planks_over_it() {
+        let (id, door) = home_door().unwrap();
+        let mut app = siege_app(21.0 * 60.0, 2.0);
+        doors(&app).set_barricaded(id, true);
+        app.world_mut()
+            .resource_mut::<Shelter>()
+            .stash
+            .add("plank", 9);
+        app.world_mut()
+            .resource_mut::<super::super::OutbreakState>()
+            .watch = "mei".into();
+        app.world_mut()
+            .resource_mut::<crate::game_flow::Campaign>()
+            .game_min = wave_minutes(1)[0] + 1.0;
+        app.update();
+        let (wave, power) = {
+            let world = app.world_mut();
+            let wave = world
+                .query_filtered::<&crate::combat::Enemy, With<super::super::Infected>>()
+                .iter(world)
+                .filter(|e| e.0.post.is_some())
+                .count();
+            (
+                wave,
+                world
+                    .resource::<crate::survival::ShelterEnvironment>()
+                    .power,
+            )
+        };
+        assert!(wave >= 2 && wave <= wave_size(1, power, 1.0), "{wave}");
+        let mei = |app: &App| {
+            let shelter = app.world().resource::<Shelter>();
+            shelter.group.iter().find(|g| g.id == "mei").unwrap().mood
+        };
+        assert_eq!(mei(&app), 70.0 - WATCH_MOOD);
+        // Four walkers at the door, one more battering somebody else's down the
+        // street: the barricade lets through its share of four.
+        let mut runtime = app.world_mut().resource_mut::<SiegeRuntime>();
+        for n in 0..4 {
+            let at = door_outside(door) + door.tangent() * (n as f32 * 0.3 - 0.45);
+            runtime.bangers.push((EnemyKind::Walker, at));
+        }
+        runtime
+            .bangers
+            .push((EnemyKind::Brute, door.p + door.n * 20.0));
+        app.world_mut()
+            .resource_mut::<crate::game_flow::Campaign>()
+            .speed = 3;
+        for _ in 0..50 {
+            app.update();
+        }
+        let damage = |app: &App| {
+            app.world()
+                .resource::<super::super::OutbreakState>()
+                .door_damage
+        };
+        let rate = 4.0 * bang_dps(EnemyKind::Walker) * BARRICADE_SOAK;
+        assert!((damage(&app) - 5.0 * rate).abs() < 0.5, "{}", damage(&app));
+        assert!(notice(&app).contains("撞避難所的門"));
+        assert_eq!(
+            app.world().resource::<crate::game_flow::Campaign>().speed,
+            1,
+            "nobody sleeps through it"
+        );
+        // Once a plank's worth is broken the watch nails one over it, twice a wave.
+        for _ in 0..400 {
+            app.update();
+        }
+        let stash = |app: &App| app.world().resource::<Shelter>().stash.count("plank");
+        assert_eq!(stash(&app), 9 - WATCH_PLANKS);
+        let taken = 45.0 * rate - WATCH_PLANKS as f32 * REPAIR_PER_PLANK;
+        assert!((damage(&app) - taken).abs() < 1.0, "{}", damage(&app));
+        assert!(!doors(&app).is_open(id), "and it stands");
+    }
+
+    #[test]
+    fn a_live_break_takes_the_barricade_and_lets_them_at_the_household() {
+        let (id, door) = home_door().unwrap();
+        let mut app = siege_app(21.0 * 60.0, 2.0);
+        doors(&app).set_barricaded(id, true);
+        app.world_mut()
+            .resource_mut::<crate::game_flow::Campaign>()
+            .game_min = wave_minutes(1)[0] + 1.0;
+        app.world_mut()
+            .resource_mut::<SiegeRuntime>()
+            .bangers
+            .extend([(EnemyKind::Brute, door_outside(door)); 6]);
+        for _ in 0..80 {
+            app.update();
+        }
+        let outbreak = app.world().resource::<super::super::OutbreakState>();
+        assert_eq!(outbreak.breaches, 1);
+        assert_eq!(outbreak.door_damage, DOOR_BASE, "the barricade is gone");
+        assert!(doors(&app).is_open(id) && !doors(&app).is_barricaded(id));
+        let world = app.world_mut();
+        let released = world
+            .query_filtered::<&crate::combat::Enemy, With<super::super::Infected>>()
+            .iter(world)
+            .all(|e| e.0.post.is_none());
+        assert!(released, "they come in instead of standing at an open door");
+        // One of them among the household: somebody is bitten, then the other;
+        // a bitten companion is out of reach for a while.
+        let mut s = super::super::new_infected(1, EnemyKind::Walker, door.p - door.n * 2.0, 0.0);
+        s.state = crate::combat::soldier::SolState::Investigate;
+        for id in 0..4 {
+            world.spawn((
+                super::super::Infected,
+                crate::combat::Enemy(crate::combat::soldier::Soldier { id, ..s.clone() }),
+            ));
+        }
+        let mut seen = Vec::new();
+        for _ in 0..500 {
+            app.update();
+            for c in &app
+                .world()
+                .resource::<super::super::OutbreakState>()
+                .companions
+            {
+                if !seen.contains(&c.id) {
+                    seen.push(c.id.clone());
+                }
+                assert!(c.infection <= 35.0, "reached once in 50 s: {c:?}");
+            }
+        }
+        assert_eq!(seen.len(), 2, "both who are home: {seen:?}");
     }
 
     #[test]

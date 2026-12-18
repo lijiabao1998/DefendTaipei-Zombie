@@ -11,11 +11,14 @@
 //! - **Noise** is the core rule: gunfire carries farther for them than for the
 //!   militia, sprinting is heard through walls, screamers call everything within
 //!   75 m, and sustained gunfire pulls a horde onto the shooter.
+//! - A shut door buys time, not safety: those that know where the survivor
+//!   went beat on it ([`break_in`]; the shelter's own door is [`siege`]'s).
 //! - **Infection** ([`OutbreakState`], saved) enters through bites and grows by
 //!   the in-game hour. The broad-spectrum antiviral pushes it back and pauses
 //!   it; nothing cures it. At 100 % the survivor turns.
 
 pub mod ai;
+pub mod break_in;
 pub mod nav;
 pub mod siege;
 
@@ -81,6 +84,10 @@ pub struct OutbreakState {
     pub breaches: u32,
     /// Companions carrying the infection.
     pub companions: Vec<siege::CompanionInfection>,
+    /// The companion asked to keep watch at night (empty: nobody).
+    pub watch: String,
+    /// The other doors they have battered.
+    pub doors: Vec<break_in::DoorDamage>,
     /// Last game minute the infection clock processed (transient between frames).
     #[serde(skip)]
     pub last_min: Option<f32>,
@@ -219,6 +226,8 @@ impl OutbreakState {
             && self.door_damage.is_finite()
             && (0.0..=1000.0).contains(&self.door_damage)
             && self.siege_waves.len() <= 64
+            && self.watch.len() <= 64
+            && break_in::are_valid(&self.doors)
             && self.companions.len() <= 8
             && self
                 .companions
@@ -422,7 +431,7 @@ pub fn spawn_infected(commands: &mut Commands, s: Soldier) -> Entity {
 }
 
 impl OutbreakDirector {
-    fn take_id(&mut self) -> u32 {
+    pub(crate) fn take_id(&mut self) -> u32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(FIRST_INFECTED_ID);
         id
@@ -441,6 +450,8 @@ impl Plugin for OutbreakPlugin {
             .init_resource::<OutbreakDifficulty>()
             .init_resource::<NavFields>()
             .init_resource::<siege::SiegeRuntime>()
+            .init_resource::<break_in::Refuge>()
+            .init_resource::<crate::doors::DoorStrain>()
             .add_message::<ItemConsumed>()
             .add_message::<StartGame>()
             .add_message::<LoadCompleted>()
@@ -456,9 +467,12 @@ impl Plugin for OutbreakPlugin {
                     (
                         siege::siege_schedule,
                         director,
+                        break_in::find_refuge,
                         refresh_nav,
                         infected_think,
                         siege::siege_doors,
+                        break_in::batter_doors,
+                        break_in::listen_below,
                         siege::siege_bites,
                         militia_defend,
                         separate_infected,
@@ -469,6 +483,7 @@ impl Plugin for OutbreakPlugin {
                         .run_if(outbreak_running),
                     infection_clock,
                     siege::companion_clock,
+                    break_in::mark_broken,
                     treatments,
                     count_down,
                 )
@@ -727,11 +742,13 @@ impl NavFields {
 }
 
 /// Carries on building the next fields, and starts a new one round the
-/// survivor when someone is hunting them and they have moved.
+/// survivor (or the way in to them) when someone is hunting them and they
+/// have moved.
 fn refresh_nav(
     time: Res<Time>,
     mut nav: ResMut<NavFields>,
     obstacles: Option<Res<Obstacles>>,
+    refuge: Res<break_in::Refuge>,
     player: Query<&Transform, With<Player>>,
     infected: Query<&Enemy, With<Infected>>,
 ) {
@@ -749,7 +766,7 @@ fn refresh_nav(
     let Ok(player) = player.single() else {
         return;
     };
-    let here = player.translation.xz();
+    let here = refuge.way_in().unwrap_or(player.translation.xz());
     let hunted = infected.iter().any(|e| {
         e.0.alive()
             && e.0.post.is_none()
@@ -784,6 +801,7 @@ struct ThinkWorld<'w> {
     stance: Res<'w, PlayerStance>,
     world: Res<'w, CombatWorldRes>,
     obstacles: Option<Res<'w, Obstacles>>,
+    refuge: Res<'w, break_in::Refuge>,
     vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
     lang: Res<'w, Language>,
     nav: Res<'w, NavFields>,
@@ -862,6 +880,7 @@ fn infected_think(
             stealth: 0,
         },
         player_speed: if speed > 12.0 { 0.0 } else { speed },
+        hideout: None,
         world: w.world.0.as_ref(),
     };
     let frame = director.frame;
@@ -903,6 +922,7 @@ fn infected_think(
             sense_dt = (dt * 3.0).min(0.25);
         }
         let c = ai::Sense {
+            hideout: w.refuge.seen_by(s.pos),
             dt: sense_dt,
             ..sense
         };
@@ -917,6 +937,7 @@ fn infected_think(
         {
             s.state = SolState::Investigate;
             s.target = Some(at);
+            s.last_seen = None;
             s.timer = s.timer.max(6.0);
             if at.distance(s.pos) < 1.3 && s.m_cd <= 0.0 && s.stun <= 0.0 {
                 s.m_cd = ai::spec(s.kind).map_or(1.5, |sp| sp.cooldown);
@@ -934,6 +955,7 @@ fn infected_think(
         {
             s.state = SolState::Investigate;
             s.target = Some(at);
+            s.last_seen = None;
             s.timer = s.timer.max(6.0);
             if at.distance(s.pos) < 1.1 && s.m_cd <= 0.0 && s.stun <= 0.0 {
                 s.m_cd = 2.5;
