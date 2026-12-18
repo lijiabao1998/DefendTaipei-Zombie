@@ -4,7 +4,9 @@ An **Android-first Rust + Bevy** survival game with a shared desktop development
 
 ## Wave 4: holding the shelter
 
-The shelter is no longer a safe room. **Every night three waves of infected (22:30, 01:30, 04:00) come for the shelter door** and batter it; the door's integrity comes from the door, the board-up upgrade and the barricade, and planks repair it. Break it and they pour in — and the companions inside can be bitten. A bitten companion carries the same infection as the survivor: give them an antiviral from your pack or the stockpile, or isolate them so that if they turn they take no one with them. Away from home, the night's waves are resolved without you, and you come back to whatever is left.
+The shelter is no longer a safe room. **Every night three waves of infected (22:30, 01:30, 04:00) come for the shelter door** and batter it; the door's integrity comes from the door, the board-up and steel-plate upgrades and the barricade, and planks repair it. Break it and they pour in — and the companions inside can be bitten. Until it is mended every wave after it walks straight in. A companion can keep watch and nail planks up during the night. A bitten companion carries the same infection as the survivor: give them an antiviral from your pack or the stockpile, or isolate them so that if they turn they take no one with them. Away from home, the night's waves are resolved without you, and you come back to whatever is left.
+
+Every other door buys time, not safety: infected that saw or heard you go in beat on it, and one that has given way never shuts again. Upstairs they cannot reach you, but they wait at the foot of the stairs for a while.
 
 Infected now navigate streets and open doorways (closed doors seal a building), and Settings → Game → **Outbreak** sets how many infected roam and besiege you and how fast infection grows. See [the Wave 4 design](docs/SHELTER-WAVE4.md).
 

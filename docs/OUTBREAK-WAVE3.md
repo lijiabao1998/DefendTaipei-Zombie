@@ -15,7 +15,8 @@ The design and every number below are implementation choices for this game.
    street. Day 1 is a scattering; by day 7 the streets are thick with them and
    every night is worse.
 2. **Noise is the core rule.** Guns win fights but announce you. Melee, sneaking
-   and closed doors keep you alive. Sustained gunfire pulls a horde.
+   and a door shut before anyone saw you go in keep you alive. Sustained
+   gunfire pulls a horde.
 3. **A bite is a clock, not instant death.** Infection grows by the in-game hour.
    The only treatment pushes it back and buys time; nothing cures it.
 4. **The old fight still matters.** The Cordon Militia still hold the fifteen
@@ -58,7 +59,9 @@ and may pass the infection (15–25 % by kind). Inside a car the body and doors
 take it (35 % damage, no infection); on two wheels the survivor is exposed.
 
 Upper floors remain a refuge: the infected, like the militia, cannot follow the
-survivor upstairs.
+survivor upstairs. Since 2026-12-18 those that saw or heard where the survivor
+went beat on that door, and wait for a while at the foot of the stairs; see
+[every other door](SHELTER-WAVE4.md#every-other-door).
 
 ### The infected and the militia
 
@@ -163,7 +166,11 @@ on Continue, out of sight.
   HUD after a real bite (and checks the bite reached the save file), the
   director's own population on the street, a horde drawn by gunfire heat, a
   night group, and the turned ending reached through the production infection
-  clock. CI checks the report (all four kinds seen, a saved bite, a director
+  clock ([Wave 4](SHELTER-WAVE4.md#verification) adds the doors). Soldiers
+  holding a position cut down a horde that comes past them, so the run stands
+  on the street farthest from anyone with a gun, and draws another horde after
+  45 s if the first does not arrive.
+  CI checks the report (all four kinds seen, a saved bite, a director
   population at 80 %+ of target, a horde hunting the survivor, the turned
   heading). See `game/src/outbreak_qa.rs` for its fixtures.
 - The inherited capture suites (`--qa`, world QA) run with the director off so
@@ -176,5 +183,5 @@ struggles.
 
 ## Not in this wave
 
-Infected inside buildings' upper floors, door-breaking sieges on the shelter,
-animal infection and a cure.
+Infected inside buildings' upper floors, door-breaking sieges on the shelter
+(added in [Wave 4](SHELTER-WAVE4.md)), animal infection and a cure.

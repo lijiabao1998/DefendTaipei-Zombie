@@ -1440,6 +1440,8 @@ fn defense_rows(
         }
     );
     let mut exposure = cover
+        // A broken door cannot be shut: what to do about it comes next.
+        .filter(|cover| !broken || *cover != crate::outbreak::siege::ShelterCover::DoorOpen)
         .and_then(|cover| cover.unsafe_night_notice(lang))
         .map_or_else(String::new, |notice| format!("{notice}\n"));
     if broken {

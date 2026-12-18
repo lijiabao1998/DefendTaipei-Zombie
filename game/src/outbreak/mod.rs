@@ -431,7 +431,7 @@ pub fn spawn_infected(commands: &mut Commands, s: Soldier) -> Entity {
 }
 
 impl OutbreakDirector {
-    fn take_id(&mut self) -> u32 {
+    pub(crate) fn take_id(&mut self) -> u32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(FIRST_INFECTED_ID);
         id
@@ -481,9 +481,9 @@ impl Plugin for OutbreakPlugin {
                     )
                         .chain()
                         .run_if(outbreak_running),
-                    break_in::mark_broken,
                     infection_clock,
                     siege::companion_clock,
+                    break_in::mark_broken,
                     treatments,
                     count_down,
                 )
@@ -801,11 +801,11 @@ struct ThinkWorld<'w> {
     stance: Res<'w, PlayerStance>,
     world: Res<'w, CombatWorldRes>,
     obstacles: Option<Res<'w, Obstacles>>,
+    refuge: Res<'w, break_in::Refuge>,
     vehicles: Option<Res<'w, crate::vehicles::VehicleFleet>>,
     lang: Res<'w, Language>,
     nav: Res<'w, NavFields>,
     inventory: Option<Res<'w, crate::inventory::Inventory>>,
-    refuge: Res<'w, break_in::Refuge>,
 }
 
 /// Scales an infected strike's physical damage and bite viral load for vehicle cover and worn tactical armor.
@@ -922,8 +922,8 @@ fn infected_think(
             sense_dt = (dt * 3.0).min(0.25);
         }
         let c = ai::Sense {
-            dt: sense_dt,
             hideout: w.refuge.seen_by(s.pos),
+            dt: sense_dt,
             ..sense
         };
         // Not hunting the player: a militia soldier close by is prey too.

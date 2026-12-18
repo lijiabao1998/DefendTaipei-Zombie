@@ -2,10 +2,11 @@
 //!
 //! The run starts a production campaign (title → briefing → prologue → play)
 //! with the population director switched on. Fixture inputs are limited to the
-//! clock, a few infected placed beside the survivor so the camera can see them
-//! up close, horde heat, the survivor's health floor while being attacked, and
-//! the infection level for the final turning. Every bite, scream, horde,
-//! notice, save and ending comes from production systems.
+//! clock, a few infected placed beside the survivor (or outside a house they
+//! saw the survivor go into) so the camera can see them up close, horde heat,
+//! the survivor's health floor while being attacked, and the infection level
+//! for the final turning. Every bite, scream, horde, blow on a door, notice,
+//! save and ending comes from production systems.
 
 use std::{
     collections::HashSet,
@@ -26,7 +27,11 @@ use crate::{
     combat::{Enemy, EnemyKind, GameState, soldier::SolState},
     game_flow::{Campaign, Ending, GameFlow, SkipPrologue},
     i18n::Language,
-    outbreak::{self, Infected, OutbreakDirector, OutbreakState},
+    map::{
+        MapReady, Obstacles,
+        data::{Door, WorldData},
+    },
+    outbreak::{self, Infected, OutbreakDirector, OutbreakState, break_in},
     player::Player,
     ui::{TitleAction, TitleMenu, TitlePage},
 };
@@ -37,8 +42,10 @@ enum Stage {
     CloseUp,
     Bitten,
     Director,
-    Night,
     Horde,
+    HouseDoor,
+    HouseBroken,
+    Night,
     Siege,
     Breach,
     ShelterPanel,
@@ -46,11 +53,13 @@ enum Stage {
     Done,
 }
 
-const SHOTS: [(Stage, &str, [u32; 2]); 9] = [
+const SHOTS: [(Stage, &str, [u32; 2]); 11] = [
     (Stage::CloseUp, "infected-day", [1280, 720]),
     (Stage::Bitten, "bitten-hud", [390, 844]),
     (Stage::Director, "director-street", [1280, 720]),
     (Stage::Horde, "horde", [800, 360]),
+    (Stage::HouseDoor, "house-door", [1280, 720]),
+    (Stage::HouseBroken, "house-broken", [1280, 720]),
     (Stage::Night, "infected-night", [1280, 720]),
     (Stage::Siege, "siege-door", [1280, 720]),
     (Stage::Breach, "siege-breach", [390, 844]),
@@ -74,6 +83,11 @@ struct Capture {
     door_damage: f32,
     door_bangers: usize,
     breaches: u32,
+    /// The house the survivor hid in: blows on its door, whether it has given
+    /// way, and how many are in there.
+    house_damage: f32,
+    house_broken: bool,
+    house_infected: usize,
     companions_infected: usize,
     sampled_colors: usize,
     visible_text: Vec<String>,
@@ -104,6 +118,11 @@ struct Run {
     finished: bool,
     boot_step: u8,
     placed: bool,
+    /// The street the survivor left to hide, the house, and whether the
+    /// infected that saw them go in are there yet.
+    street: Option<Vec2>,
+    house: Option<(u32, Door)>,
+    chased: bool,
     /// A capture whose render target is set and is settling for a few frames.
     pending: Option<(usize, u32)>,
     report: Report,
@@ -143,13 +162,16 @@ impl Plugin for OutbreakQaPlugin {
             finished: false,
             boot_step: 0,
             placed: false,
+            street: None,
+            house: None,
+            chased: false,
             pending: None,
             report: Report {
                 scope: "outbreak_wave3",
                 fixtures: [
-                    "Infected placed 5–10 m from the survivor for close-ups; the survivor is moved onto open street 60–110 m from the shelter for the director, night and horde scenes",
+                    "Infected placed 5–10 m from the survivor for close-ups; the survivor is moved onto open street 60–110 m from the shelter for the director, night and horde scenes, and into the nearest house with its door shut and five infected outside who saw it for the house scenes",
                     "Survivor health is restored every frame and infection held at 50 % or less while the crowd attacks, so the run reaches the turning stage (bites, infection and saves are still real)",
-                    "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly; for the siege the survivor is placed home with the door barricaded and the clock just before 22:30, then the door is set one blow from breaking",
+                    "Clock jumps to 22:00 the same day for the night scene (needs refilled); horde heat and the horde cooldown are set directly; for the siege the survivor is placed home with the door barricaded and the clock just before 22:30, then the door is set one blow from breaking; for the panel they are back home with five planks and the street is cleared",
                     "Infection is set to 99.5 before the final hour so the production clock turns the survivor",
                 ],
                 ..default()
@@ -204,7 +226,9 @@ fn next_stage(stage: Stage) -> Stage {
         Stage::CloseUp => Stage::Bitten,
         Stage::Bitten => Stage::Director,
         Stage::Director => Stage::Horde,
-        Stage::Horde => Stage::Night,
+        Stage::Horde => Stage::HouseDoor,
+        Stage::HouseDoor => Stage::HouseBroken,
+        Stage::HouseBroken => Stage::Night,
         Stage::Night => Stage::Siege,
         Stage::Siege => Stage::Breach,
         Stage::Breach => Stage::ShelterPanel,
@@ -219,6 +243,147 @@ fn player_pos(world: &mut World) -> Option<Vec2> {
         .iter(world)
         .next()
         .map(|t| t.translation.xz())
+}
+
+fn move_player(world: &mut World, to: Vec2) {
+    for mut t in world
+        .query_filtered::<&mut Transform, With<Player>>()
+        .iter_mut(world)
+    {
+        t.translation.x = to.x;
+        t.translation.z = to.y;
+    }
+}
+
+/// Puts the survivor in the middle of the shelter.
+fn go_home(world: &mut World) -> Result<(), String> {
+    let home = world
+        .resource::<crate::survival::Shelter>()
+        .home
+        .map(Vec2::from_array)
+        .ok_or("Shelter has no home")?;
+    move_player(world, home);
+    Ok(())
+}
+
+fn clear_infected(world: &mut World) {
+    let all: Vec<Entity> = world
+        .query_filtered::<Entity, With<Infected>>()
+        .iter(world)
+        .collect();
+    for e in all {
+        world.despawn(e);
+    }
+}
+
+fn set_clock(world: &mut World, fps: f64) {
+    world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1.0 / fps,
+    )));
+}
+
+/// How deep inside its door the survivor hides (m).
+const HIDING: f32 = 2.2;
+
+/// The flat nearest `here` to hide in: not the shelter, its door in a wall the
+/// camera sees the front of, open street before it, and nobody with a gun
+/// (`guns`) near enough to spoil the scene.
+fn house_to_hide_in(
+    data: &WorldData,
+    obstacles: &Obstacles,
+    here: Vec2,
+    guns: &[Vec2],
+) -> Option<(u32, Door)> {
+    const OUT_OF_RANGE: f32 = 50.0;
+    let home = crate::outbreak::siege::home_door().map(|(id, _)| id);
+    let camera = crate::camera::CAM_OFFSET.xz().normalize();
+    data.blds
+        .iter()
+        .filter(|b| Some(b.id) != home && b.kind == "home" && !data.is_replaced(b.id))
+        .filter_map(|b| Some((b, b.door?)))
+        .filter(|(b, door)| {
+            door.n.dot(camera) > 0.5
+                && b.is_indoors(door.p - door.n * HIDING)
+                && obstacles.static_clear(door.p - door.n * HIDING, 0.4)
+                && obstacles.los_static(door.p + door.n * 0.5, door.p + door.n * 6.0)
+                && !obstacles.blocked(door.p + door.n * 3.5, 1.0)
+                && guns.iter().all(|g| g.distance(door.p) > OUT_OF_RANGE)
+        })
+        .min_by(|a, b| {
+            let from = |d: &Door| d.p.distance_squared(here);
+            from(&a.1).total_cmp(&from(&b.1))
+        })
+        .map(|(b, door)| (b.id, door))
+}
+
+/// Everyone in the city with a gun: the militia, and the soldiers still
+/// holding a position.
+fn guns(world: &mut World) -> Vec<Vec2> {
+    world
+        .query_filtered::<&Enemy, Without<Infected>>()
+        .iter(world)
+        .filter(|e| e.0.alive())
+        .map(|e| e.0.pos)
+        .chain(crate::map::world().remnants.iter().map(|site| site.p))
+        .collect()
+}
+
+/// Every street wanted round the survivor is on screen.
+fn streets_shown(world: &World) -> bool {
+    let (shown, wanted) = world.resource::<MapReady>().near;
+    wanted > 0 && shown == wanted
+}
+
+/// Open spots in the street round the shut `door`, for a handful of infected.
+fn spots_before(obstacles: &Obstacles, door: Door) -> Vec<Vec2> {
+    let step = door.p + door.n * 0.6;
+    (0..5)
+        .filter_map(|i| {
+            (0..40)
+                .map(|t| {
+                    let a = (i as f32 - 2.0) * 0.45 + t as f32 * 0.11;
+                    let out = Vec2::from_angle(a).rotate(door.n);
+                    door.p + out * (3.4 + ((i + t) % 4) as f32 * 0.7)
+                })
+                .find(|p| !obstacles.blocked(*p, 0.5) && obstacles.los_static(*p, step))
+        })
+        .collect()
+}
+
+/// Infected in the street outside `door` that have just seen the survivor go
+/// in and shut it.
+fn chased_to(world: &mut World, door: Door) -> Result<(), String> {
+    let spots = spots_before(world.resource::<Obstacles>(), door);
+    if spots.len() < 3 {
+        return Err("No street in front of the house".into());
+    }
+    for (i, p) in spots.into_iter().enumerate() {
+        let kind = if i == 2 {
+            EnemyKind::Runner
+        } else {
+            EnemyKind::Walker
+        };
+        let id = world.resource_mut::<OutbreakDirector>().take_id();
+        let mut s = outbreak::new_infected(id, kind, p, (door.p - p).to_angle());
+        s.state = SolState::Combat;
+        s.alert = 1.0;
+        s.last_seen = Some(door.p);
+        s.timer = outbreak::ai::CHASE_MEMORY;
+        let mut commands = world.commands();
+        outbreak::spawn_infected(&mut commands, s);
+    }
+    world.flush();
+    Ok(())
+}
+
+/// How many are in building `id`.
+fn infected_in(world: &mut World, id: u32) -> usize {
+    let data = crate::map::world();
+    world
+        .query_filtered::<&Enemy, With<Infected>>()
+        .iter(world)
+        .filter(|e| e.0.alive() && data.indoor_bld_at(e.0.pos).is_some_and(|b| b.id == id))
+        .count()
 }
 
 /// A small mixed group around the survivor, on free ground.
@@ -258,8 +423,46 @@ fn place_group(world: &mut World, kinds: &[EnemyKind], radius: (f32, f32)) -> Re
     Ok(())
 }
 
-/// Moves the survivor onto open street 60–110 m from the shelter, where the
-/// director is allowed to fill the neighbourhood and no militia patrol camps on top of the horde.
+/// Open street 60–110 m from the shelter, where the director may fill the
+/// neighbourhood, as far as can be from everyone with a gun (`guns`): they cut a
+/// horde down on its way.
+fn open_street(data: &WorldData, obstacles: &Obstacles, home: Vec2, guns: &[Vec2]) -> Option<Vec2> {
+    let from_guns = |p: Vec2| {
+        guns.iter()
+            .map(|g| g.distance_squared(p))
+            .min_by(f32::total_cmp)
+            .unwrap_or(f32::MAX)
+    };
+    let in_ring = |p: &Vec2| (60.0..110.0).contains(&p.distance(home));
+    let wide: Vec<Vec2> = data
+        .roads
+        .iter()
+        .filter(|road| road.w >= 12.0)
+        .flat_map(|road| {
+            road.p.windows(2).flat_map(|pair| {
+                let len = pair[0].distance(pair[1]);
+                let steps = (len / 10.0).ceil().max(1.0) as usize;
+                (0..=steps).map(move |s| pair[0].lerp(pair[1], s as f32 / steps as f32))
+            })
+        })
+        .filter(in_ring)
+        .collect();
+    let widest = |room: f32| {
+        wide.iter()
+            .copied()
+            .filter(|p| !obstacles.blocked(*p, room))
+            .max_by(|a, b| from_guns(*a).total_cmp(&from_guns(*b)))
+    };
+    widest(2.5).or_else(|| widest(2.0)).or_else(|| {
+        data.roads
+            .iter()
+            .flat_map(|road| road.p.iter().copied())
+            .filter(|p| in_ring(p) && !obstacles.blocked(*p, 1.0))
+            .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
+    })
+}
+
+/// Moves the survivor onto [`open_street`].
 fn step_outside(world: &mut World) -> Result<(), String> {
     let here = player_pos(world).ok_or("No player")?;
     let home = world
@@ -267,70 +470,15 @@ fn step_outside(world: &mut World) -> Result<(), String> {
         .home
         .map(Vec2::from_array)
         .unwrap_or(here);
-    let militia: Vec<Vec2> = world
-        .query_filtered::<&crate::combat::Enemy, Without<Infected>>()
-        .iter(world)
-        .filter(|e| e.0.alive())
-        .map(|e| e.0.pos)
-        .collect();
-    let min_militia = |p: Vec2| {
-        militia
-            .iter()
-            .map(|m| m.distance_squared(p))
-            .min_by(f32::total_cmp)
-            .unwrap_or(f32::MAX)
-    };
-    let spot = {
-        let obstacles = world.resource::<crate::map::Obstacles>();
-        let data = crate::map::world();
-        let wide_points: Vec<Vec2> = data
-            .roads
-            .iter()
-            .filter(|road| road.w >= 12.0)
-            .flat_map(|road| {
-                road.p.windows(2).flat_map(|pair| {
-                    let len = pair[0].distance(pair[1]);
-                    let steps = (len / 10.0).ceil().max(1.0) as usize;
-                    (0..=steps).map(move |s| pair[0].lerp(pair[1], s as f32 / steps as f32))
-                })
-            })
-            .collect();
-        wide_points
-            .iter()
-            .copied()
-            .filter(|p| {
-                (60.0..110.0).contains(&p.distance(home))
-                    && !obstacles.blocked(*p, 2.5)
-                    && min_militia(*p) >= 55.0 * 55.0
-            })
-            .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
-            .or_else(|| {
-                wide_points
-                    .iter()
-                    .copied()
-                    .filter(|p| {
-                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 2.0)
-                    })
-                    .max_by(|a, b| min_militia(*a).total_cmp(&min_militia(*b)))
-            })
-            .or_else(|| {
-                data.roads
-                    .iter()
-                    .flat_map(|road| road.p.iter().copied())
-                    .filter(|p| {
-                        (60.0..110.0).contains(&p.distance(home)) && !obstacles.blocked(*p, 1.0)
-                    })
-                    .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
-            })
-    }
+    let guns = guns(world);
+    let spot = open_street(
+        crate::map::world(),
+        world.resource::<Obstacles>(),
+        home,
+        &guns,
+    )
     .ok_or("No open street near the shelter")?;
-    for mut t in world
-        .query_filtered::<&mut Transform, With<Player>>()
-        .iter_mut(world)
-    {
-        t.translation.x = spot.x;
-        t.translation.z = spot.y;
-    }
+    move_player(world, spot);
     Ok(())
 }
 
@@ -459,13 +607,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                     .resource::<crate::map::Obstacles>()
                     .blocked(street, 0.5)
                 {
-                    for mut t in world
-                        .query_filtered::<&mut Transform, With<Player>>()
-                        .iter_mut(world)
-                    {
-                        t.translation.x = street.x;
-                        t.translation.z = street.y;
-                    }
+                    move_player(world, street);
                 } else {
                     step_outside(world)?;
                 }
@@ -485,7 +627,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 run.placed = true;
             }
             if run.frames == 55 {
-                return capture(world, run, 0);
+                return capture(world, run);
             }
         }
         Stage::Bitten => {
@@ -514,7 +656,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                     return Err("Saved infection is zero after a bite".into());
                 }
                 run.report.saved_infection = Some(infection as f32);
-                return capture(world, run, 1);
+                return capture(world, run);
             }
             if run.frames == 3000 {
                 return Err("The crowd never bit the survivor".into());
@@ -529,13 +671,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             }
             // Clear the close-up group so the director's own population shows.
             if !run.placed {
-                let fixture: Vec<Entity> = world
-                    .query_filtered::<Entity, With<Infected>>()
-                    .iter(world)
-                    .collect();
-                for e in fixture {
-                    world.despawn(e);
-                }
+                clear_infected(world);
                 step_outside(world)?;
                 world.resource_mut::<crate::camera::CameraZoom>().0 = 1.3;
                 run.placed = true;
@@ -543,14 +679,75 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
             let director = world.resource::<OutbreakDirector>();
             let (alive, target) = (director.alive, director.target);
             if run.frames > 300 && target > 0 && alive * 10 >= target * 8 {
-                return capture(world, run, 2);
+                return capture(world, run);
             }
             if run.frames == 3000 {
                 return Err(format!("Director reached {alive} of {target}"));
             }
         }
+        Stage::HouseDoor => {
+            if !run.placed {
+                let here = player_pos(world).ok_or("No player")?;
+                run.street = Some(here);
+                clear_infected(world);
+                let guns = guns(world);
+                let obstacles = world.resource::<Obstacles>().clone();
+                let (id, door) = house_to_hide_in(crate::map::world(), &obstacles, here, &guns)
+                    .ok_or("No house to hide in")?;
+                println!(
+                    "DTOUTBREAKQA hiding in {id} at {:.0},{:.0}, {:.0} m away",
+                    door.p.x,
+                    door.p.y,
+                    door.p.distance(here)
+                );
+                move_player(world, door.p - door.n * HIDING);
+                obstacles.doors().set_open(id, false);
+                world
+                    .resource_mut::<crate::worldplay::ScavengeState>()
+                    .closed_doors = obstacles.doors().closed_ids();
+                world.resource_mut::<crate::camera::CameraZoom>().0 = 2.6;
+                run.house = Some((id, door));
+                run.placed = true;
+            }
+            let (_, door) = run.house.ok_or("No house")?;
+            if !run.chased && run.frames > 30 && streets_shown(world) {
+                chased_to(world, door)?;
+                run.chased = true;
+            }
+            let bangers = world
+                .resource::<crate::outbreak::siege::SiegeRuntime>()
+                .bangers
+                .len();
+            if run.chased && bangers >= 2 {
+                return capture(world, run);
+            }
+            if run.frames == 1500 {
+                return Err(format!(
+                    "Nobody went for the house door (streets shown {})",
+                    run.chased
+                ));
+            }
+        }
+        Stage::HouseBroken => {
+            let (id, _) = run.house.ok_or("No house")?;
+            let broken = world
+                .resource::<OutbreakState>()
+                .doors
+                .iter()
+                .any(|d| d.id == id && d.broken());
+            if broken && infected_in(world, id) >= 1 {
+                return capture(world, run);
+            }
+            if run.frames == 1500 {
+                return Err(format!("The house door held (broken {broken})"));
+            }
+        }
         Stage::Night => {
             if !run.placed {
+                // Back out on the street the horde was drawn to.
+                set_clock(world, 60.0);
+                clear_infected(world);
+                move_player(world, run.street.ok_or("No street to go back to")?);
                 world.resource_mut::<crate::camera::CameraZoom>().0 = 2.6;
                 // Same-day jump to 22:00: a multi-day jump would starve the survivor in one frame.
                 world.resource_mut::<Campaign>().game_min = 22.0 * 60.0;
@@ -578,32 +775,15 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 }
             }
             if run.frames == 120 {
-                return capture(world, run, 4);
+                return capture(world, run);
             }
         }
         Stage::Siege => {
             if !run.placed {
                 // Home, door shut and barricaded, a clean street, and the clock just
                 // before the production schedule's 22:30 wave.
-                let stray: Vec<Entity> = world
-                    .query_filtered::<Entity, With<Infected>>()
-                    .iter(world)
-                    .collect();
-                for e in stray {
-                    world.despawn(e);
-                }
-                let home = world
-                    .resource::<crate::survival::Shelter>()
-                    .home
-                    .map(Vec2::from_array)
-                    .ok_or("Shelter has no home")?;
-                for mut t in world
-                    .query_filtered::<&mut Transform, With<Player>>()
-                    .iter_mut(world)
-                {
-                    t.translation.x = home.x;
-                    t.translation.z = home.y;
-                }
+                clear_infected(world);
+                go_home(world)?;
                 let (door_id, _) = crate::outbreak::siege::home_door().ok_or("No shelter door")?;
                 {
                     let obstacles = world.resource::<crate::map::Obstacles>().clone();
@@ -615,9 +795,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 world.resource_mut::<OutbreakState>().door_damage = 0.0;
                 world.resource_mut::<Campaign>().game_min = 22.5 * 60.0 - 0.2;
                 world.resource_mut::<crate::camera::CameraZoom>().0 = 2.2;
-                world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                    1.0 / 20.0,
-                )));
+                set_clock(world, 20.0);
                 run.placed = true;
             }
             let bangers = world
@@ -626,7 +804,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 .len();
             if bangers > 0 && world.resource::<OutbreakState>().door_damage > 0.0 && run.frames > 60
             {
-                return capture(world, run, 5);
+                return capture(world, run);
             }
             if run.frames == 3000 {
                 return Err("No infected reached the shelter door".into());
@@ -655,7 +833,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 && outbreak.companions.iter().any(|c| c.infection > 0.0)
                 && run.frames > 30
             {
-                return capture(world, run, 6);
+                return capture(world, run);
             }
             if run.frames == 3500 {
                 return Err(format!(
@@ -667,23 +845,36 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
         }
         Stage::ShelterPanel => {
             if !run.placed {
-                world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                    1.0 / 60.0,
-                )));
+                // Rid of them and back inside, with planks to put the door right.
+                clear_infected(world);
+                go_home(world)?;
+                world
+                    .resource_mut::<crate::inventory::Inventory>()
+                    .add("plank", 2);
+                world
+                    .resource_mut::<crate::survival::Shelter>()
+                    .stash
+                    .add("plank", 3);
+                set_clock(world, 60.0);
                 world.write_message(crate::ui::OpenPanel(crate::ui::PanelKind::Shelter));
                 run.placed = true;
             }
             if run.frames == 45 {
-                return capture(world, run, 7);
+                return capture(world, run);
             }
         }
         Stage::Horde => {
             if !run.placed {
                 world.resource_mut::<crate::camera::CameraZoom>().0 = 1.3;
+                set_clock(world, 20.0);
+                run.placed = true;
+            }
+            // A horde that comes past the soldiers still holding a position is
+            // cut down on the way: gunfire draws another after 45 s.
+            if run.frames % 900 == 1 {
                 let mut director = world.resource_mut::<OutbreakDirector>();
                 director.heat = 30.0;
                 director.horde_cd = 0.0;
-                run.placed = true;
             }
             {
                 let mut game = world.resource_mut::<GameState>();
@@ -691,11 +882,11 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                     game.hp = 80.0;
                 }
             }
-            if world.resource::<OutbreakState>().hordes == 0 && run.frames > 2000 {
+            if world.resource::<OutbreakState>().hordes == 0 && run.frames > 600 {
                 return Err("Horde heat did not draw a horde".into());
             }
             // Capture once the horde has actually closed in around the survivor.
-            if world.resource::<OutbreakState>().hordes > 0 && run.frames > 300 {
+            if world.resource::<OutbreakState>().hordes > 0 && run.frames > 100 {
                 let here = player_pos(world).ok_or("No player")?;
                 let closing = world
                     .query_filtered::<&Enemy, With<Infected>>()
@@ -707,9 +898,9 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                     })
                     .count();
                 if closing >= 8 {
-                    return capture(world, run, 3);
+                    return capture(world, run);
                 }
-                if run.frames == 3500 {
+                if run.frames == 3600 {
                     return Err(format!("The horde never closed in ({closing} within 25 m)"));
                 }
             }
@@ -737,7 +928,7 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
                 if run.boot_step < 40 {
                     run.boot_step += 1;
                 } else {
-                    return capture(world, run, 8);
+                    return capture(world, run);
                 }
             }
         }
@@ -746,8 +937,13 @@ fn step(world: &mut World, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
-/// Switches to the capture's size and lets the renderer settle before reading it back.
-fn capture(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
+/// Switches to the stage's picture size and lets the renderer settle before
+/// reading it back.
+fn capture(world: &mut World, run: &mut Run) -> Result<(), String> {
+    let shot = SHOTS
+        .iter()
+        .position(|(stage, ..)| *stage == run.stage)
+        .ok_or("This stage has no picture")?;
     let (_, name, size) = SHOTS[shot];
     run.target = Some(crate::qa::render_target(world, size)?);
     run.pending = Some((shot, 20));
@@ -774,7 +970,11 @@ fn shoot(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
         .filter(|(t, v)| v.get() && !t.is_empty())
         .map(|(t, _)| t.0.clone())
         .collect();
+    let house_infected = run.house.map_or(0, |(id, _)| infected_in(world, id));
     let outbreak = world.resource::<OutbreakState>().clone();
+    let house = run
+        .house
+        .and_then(|(id, _)| outbreak.doors.iter().find(|d| d.id == id));
     let director = world.resource::<OutbreakDirector>();
     run.report.captures.push(Capture {
         stage: name,
@@ -794,6 +994,9 @@ fn shoot(world: &mut World, run: &mut Run, shot: usize) -> Result<(), String> {
             .bangers
             .len(),
         breaches: outbreak.breaches,
+        house_damage: house.map_or(0.0, |d| d.damage),
+        house_broken: house.is_some_and(break_in::DoorDamage::broken),
+        house_infected,
         companions_infected: outbreak
             .companions
             .iter()
@@ -846,6 +1049,35 @@ fn captured(event: On<ScreenshotCaptured>, tickets: Query<&Ticket>, mut run: Res
         Err(e) => {
             run.report.error = Some(e);
             run.captured = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_house_to_hide_in_near_the_streets_the_run_stands_on() {
+        let data = crate::map::world();
+        let obstacles = Obstacles::new(data.clone());
+        let soldiers: Vec<Vec2> = data.remnants.iter().map(|site| site.p).collect();
+        let street = open_street(data, &obstacles, data.spawn, &soldiers).expect("no street");
+        let reach = |p: &Vec2| p.distance(street);
+        let nearest = soldiers.iter().map(reach).min_by(f32::total_cmp).unwrap();
+        assert!(nearest > 75.0, "{street} is {nearest:.0} m from soldiers");
+        for here in [data.spawn, street] {
+            let (id, door) =
+                house_to_hide_in(data, &obstacles, here, &soldiers).expect("no house to hide in");
+            assert_eq!(data.blds[id as usize].kind, "home");
+            obstacles.doors().set_open(id, false);
+            let spots = spots_before(&obstacles, door);
+            assert_eq!(spots.len(), 5, "{id}: {spots:?}");
+            assert!(
+                door.p.distance(here) < 150.0,
+                "{id} is {:.0} m from {here}",
+                door.p.distance(here)
+            );
         }
     }
 }
