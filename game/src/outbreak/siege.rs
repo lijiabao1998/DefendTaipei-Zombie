@@ -273,6 +273,7 @@ impl TreatError {
 }
 
 /// Gives companion `id` an antiviral from the pack, or else the stockpile.
+/// Cured outright, they are let out of isolation.
 pub fn treat_companion(
     list: &mut [CompanionInfection],
     id: &str,
@@ -288,6 +289,8 @@ pub fn treat_companion(
     }
     c.infection = (c.infection - super::ANTIVIRAL_DROP).max(0.0);
     c.held_until = c.held_until.max(now + super::ANTIVIRAL_HOLD_MIN);
+    // Rid of it, there is nothing left to be shut away for.
+    c.isolated &= c.infection > 0.0;
     Ok(c.infection)
 }
 
@@ -1093,6 +1096,8 @@ pub(super) fn companion_clock(
         else {
             continue;
         };
+        // Saves from before a cure let people out may hold one still shut away.
+        c.isolated &= c.infection > 0.0;
         if c.isolated {
             g.mood = (g.mood - ISOLATED_MOOD_PER_HOUR * f64::from(minutes) / 60.0).max(0.0);
         }
@@ -1711,6 +1716,56 @@ mod tests {
 
     fn notice(app: &App) -> &str {
         &app.world().resource::<crate::worldplay::WorldNotice>().text
+    }
+
+    #[test]
+    fn a_cure_lets_a_companion_out_of_isolation() {
+        let mut group = Shelter::default().group;
+        for g in &mut group {
+            g.here = true;
+        }
+        let id = group[0].id.clone();
+        let mut list = Vec::new();
+        bite_companion(&mut list, &id, 60.0);
+        assert_eq!(toggle_isolation(&mut list, &mut group, &id), Some(true));
+        let mut bag = Inventory::default();
+        bag.add("antiviral", 2);
+        let mut treat = |list: &mut Vec<CompanionInfection>| {
+            treat_companion(list, &id, &mut bag, &mut Stash::default(), 0.0).unwrap()
+        };
+        assert!(treat(&mut list) > 0.0);
+        assert!(list[0].isolated, "better, but not rid of it");
+        assert_eq!(treat(&mut list), 0.0);
+        assert!(!list[0].isolated);
+        assert!(exposed(&group, &list).contains(&id));
+
+        // One an older save left shut away for nothing is let out by the clock,
+        // and it costs them no more; one still infected stays and pays.
+        for (infection, held) in [(0.0, false), (10.0, true)] {
+            let mut app = siege_app(12.0 * 60.0, 2.0);
+            app.insert_resource(State::new(crate::game_flow::GameFlow::Playing));
+            let world = app.world_mut();
+            world
+                .resource_mut::<super::super::OutbreakState>()
+                .companions = vec![CompanionInfection {
+                id: id.clone(),
+                infection,
+                isolated: true,
+                ..default()
+            }];
+            let mut shelter = world.resource_mut::<Shelter>();
+            shelter.group[0].here = true;
+            let mood = shelter.group[0].mood;
+            let clock = world.register_system(companion_clock);
+            world.run_system(clock).unwrap();
+            world.resource_mut::<crate::game_flow::Campaign>().game_min += 60.0;
+            world.run_system(clock).unwrap();
+            let outbreak = world.resource::<super::super::OutbreakState>();
+            assert_eq!(outbreak.companions[0].isolated, held);
+            let lost = mood - world.resource::<Shelter>().group[0].mood;
+            let cost = if held { ISOLATED_MOOD_PER_HOUR } else { 0.0 };
+            assert!((lost - cost).abs() < 1e-6, "{lost}");
+        }
     }
 
     #[test]

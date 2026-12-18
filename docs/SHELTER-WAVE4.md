@@ -130,7 +130,8 @@ and then each infected companion right after the daily deposit and prayer rows,
 ahead of the upgrades:
 
 - **Treat** — one broad-spectrum antiviral from the pack, or else the shared
-  stockpile: −40 and held for ten game hours.
+  stockpile: −40 and held for ten game hours. Cured outright, they come out of
+  isolation.
 - **Isolate / Release** — an isolated companion cannot be bitten again and, if
   they turn, takes no one with them. Being shut away costs them 12 mood at
   once and 1.5 an hour, and everyone else 3 for doing it. Letting them out
